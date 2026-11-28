@@ -165,7 +165,7 @@ __pycache__/
 # working scratch: build logs, kit/updater test trees, probe dumps (they hold machine paths - never commit)
 .scratch/
 scratch/
-# Strata task-run artefacts: live-test console logs, ladder outputs, build logs. Console logs carry the test
+# task-run artefacts: live-test console logs, ladder outputs, build logs. Console logs carry the test
 # box's machine paths, so nothing in here may ever reach GitHub (git-privacy-check refuses the push).
 task-runs/
 

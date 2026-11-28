@@ -220,7 +220,7 @@ def main():
     # or CG_Init's memset(cg, 0, <the grown size the tables themselves write>) zeroes live client globals - the
     # client dies seconds after the level loads while a dedicated server (no cgame) never notices. The 48-slot
     # set failed exactly this: growth 0x9B28 into a 0x5318 hole, 0x4810 bytes of globals and the first 12
-    # cg_entities entries clobbered (QWEN_REPORT.md, the client_process_up failure).
+    # cg_entities entries clobbered (the client_process_up failure).
     tail = next((a for a in src["arrays"] if a["name"] == "cg_tail"), None)
     if tail:
         shifts = {num(o["new"]) - num(o["old"]) for o in src["relocation_operands"] if o.get("fixed")}

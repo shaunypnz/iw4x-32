@@ -166,6 +166,22 @@ function Dll-Info($p) {
     }
     return $DllCache[$key]
 }
+function Pe-Machine($p) {
+    # 'x86' / 'x64' from a PE file's COFF header, $null for anything else. IW4x-32 2026-11-29: upstream IW4x r5423+
+    # ships a 64-bit iw4x.dll for the Steam x64 game; IW4x-32's build is 32-bit and runs on IW4x's 32-bit iw4x.exe.
+    if (-not $p -or -not (Test-Path -LiteralPath $p -PathType Leaf)) { return $null }
+    try {
+        $fs = [IO.File]::OpenRead($p)
+        try {
+            $h = New-Object byte[] 64; if ($fs.Read($h, 0, 64) -lt 64 -or $h[0] -ne 0x4D -or $h[1] -ne 0x5A) { return $null }
+            $off = [BitConverter]::ToInt32($h, 0x3c); if ($off -lt 0 -or $off -gt ($fs.Length - 6)) { return $null }
+            [void]$fs.Seek($off, 'Begin'); $pe = New-Object byte[] 6; if ($fs.Read($pe, 0, 6) -lt 6) { return $null }
+        } finally { $fs.Dispose() }
+    } catch { return $null }
+    if ($pe[0] -ne 0x50 -or $pe[1] -ne 0x45 -or $pe[2] -ne 0 -or $pe[3] -ne 0) { return $null }
+    switch ([BitConverter]::ToUInt16($pe, 4)) { 0x14c { return 'x86' } 0x8664 { return 'x64' } default { return $null } }
+}
+function Bits($p) { switch (Pe-Machine $p) { 'x64' { ' (64-bit)' } 'x86' { ' (32-bit)' } default { '' } } }
 function Built-For { $v = (Dll-Info (F 'iw4x.dll'))[0]; if ($v) { $v } else { $OFFICIAL_VER } }   # x
 function Official-Dll { if ((Dll-Info (G 'iw4x.dll'))[1]) { F 'backup/iw4x.dll' } else { G 'iw4x.dll' } }
 function Iw4x-Version {
@@ -180,6 +196,10 @@ function Version-Status {
     $x = Built-For; $y = Iw4x-Version
     if (-not $y) { return "IW4x-32 is built for IW4x $x - the version of your IW4x is unknown" }
     if ($y -eq $x) { return "IW4x-32 is built for IW4x $x, your IW4x is $y - they match" }
+    if ((Pe-Machine (Official-Dll)) -eq 'x64') {
+        # the official IW4x moved to the 64-bit Steam game (r5423): IW4x-32 keeps its own 32-bit build
+        return "your IW4x is $y (64-bit) - vanilla IW4x runs that; IW4x-32 runs its own 32-bit $x build (IW4x-32 servers and normal 32-bit IW4x servers). A 64-bit IW4x-32 is in development."
+    }
     $rel = if ((VNum $y) -gt (VNum $x)) { 'newer' } else { 'older' }
     return "IW4x-32 is built for IW4x $x, your IW4x is $y ($rel) - vanilla IW4x runs $y, IW4x-32 runs its own $x build"
 }
@@ -262,11 +282,40 @@ function Restore-Official {
 }
 
 # ---- updates and repairs ---------------------------------------------------------------------------------------
+function Ensure-X86Exe($officialExe) {
+    # IW4x-32 runs on IW4x's 32-bit iw4x.exe: keep a copy of the official one while it is there, put it back when it
+    # is missing or became a 64-bit file. IW4x-32 never downloads IW4x's own files: no copy = a clear message.
+    $exe = G 'iw4x.exe'; $bak = F 'backup/iw4x.exe'; $mark = F 'backup/iw4x.exe.sha256'
+    $known = @(@($officialExe, $OFFICIAL_EXE) | Where-Object { $_ })
+    if (Test-Path -LiteralPath $mark) { try { $known += ((Get-Content -LiteralPath $mark -Raw).Trim() -split '\s+')[0] } catch { } }
+    $have = Sha $exe
+    if ($have -and ($known -contains $have)) {
+        if ((Sha $bak) -ne $have) {
+            New-Item -ItemType Directory -Force -Path (F 'backup') | Out-Null
+            Copy-Item -LiteralPath $exe -Destination $bak -Force
+            Set-Content -LiteralPath $mark -Value $have -Encoding ASCII
+        }
+        return
+    }
+    if ($have -and (Pe-Machine $exe) -ne 'x64') { return }   # some other 32-bit / unknown iw4x.exe: not ours to judge
+    $why = if ($have) { 'now a 64-bit file' } else { 'missing' }
+    if ((Sha $bak) -and ($known -contains (Sha $bak))) {
+        Say "IW4x's 32-bit iw4x.exe is $why - putting the official 32-bit one back (IW4x-32 runs on it)"
+        $tmp = G 'iw4x.exe.iw4x32-new'
+        Copy-Item -LiteralPath (F 'backup/iw4x.exe') -Destination $tmp -Force   # a restore from backup/ only
+        Move-Item -LiteralPath $tmp -Destination $exe -Force
+        return
+    }
+    $script:NoX86Exe = $true
+    $what = if ($have) { 'a 64-bit file now' } else { 'missing' }
+    throw "IW4x-32 needs IW4x's official 32-bit iw4x.exe in the game folder, and it is $what. Run the official IW4x launcher once and pick the classic IW4x (x86) client, then start IW4x-32 again."
+}
 function Repair($m) {
     # IW4x-32's iw4x.dll belongs in the game folder whenever IW4x-32 starts: the official IW4x launcher (vanilla, its
     # file check) puts the official one back - a new official one becomes the backup. An IW4x older than the one
     # IW4x-32 is built for is updated first; a newer one stays (vanilla runs it, IW4x-32 runs its own build).
     Restore-V1Exe $(if ($m -and $m.official) { $m.official.'iw4x.exe' } else { $OFFICIAL_EXE })
+    Ensure-X86Exe $(if ($m -and $m.official) { $m.official.'iw4x.exe' } else { $null })
     if (-not (Test-Path -LiteralPath (G 'iw4x.dll'))) {
         Say 'iw4x.dll is missing - the official IW4x launcher repairs IW4x'; Install-Official | Out-Null
         if (-not (Test-Path -LiteralPath (G 'iw4x.dll'))) { throw 'IW4x is not installed in the game folder' }
@@ -276,7 +325,7 @@ function Repair($m) {
         if ((Sha (G 'iw4x.dll')) -eq (Sha (F 'backup/iw4x.dll'))) { Say 'the official IW4x iw4x.dll is back (IW4x launcher?) - putting IW4x-32 back' }
         else {
             $v = Iw4x-Version; if (-not $v) { $v = '(unknown version)' }
-            Say "the official IW4x launcher installed IW4x $v - kept as your vanilla IW4x"; Backup-Dll
+            Say "the official IW4x launcher installed IW4x $v$(Bits (G 'iw4x.dll')) - kept as your vanilla IW4x"; Backup-Dll
         }
     }
     Update-Iw4x
@@ -645,7 +694,7 @@ try {
 } catch {
     Say "ERROR: $($_.Exception.Message)"
     $rc = 1
-    if ($Game -and ($Mode -eq 'iw4x32' -or -not $Mode)) { Say 'starting the game anyway'; try { $rc = Start-Game } catch { } }
+    if ($Game -and ($Mode -eq 'iw4x32' -or -not $Mode) -and -not $script:NoX86Exe) { Say 'starting the game anyway'; try { $rc = Start-Game } catch { } }
     if ($rc -ne 0) { Wait-Close }
 }
 if ($Warned -and (Interactive)) { Start-Sleep -Seconds 5 }   # let a warning be read before the window closes

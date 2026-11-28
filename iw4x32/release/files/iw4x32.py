@@ -300,6 +300,31 @@ def dll_info(p):
     return _DLL[key]
 
 
+def pe_machine(p):
+    """'x86' / 'x64' from a PE file's COFF header, None for anything else (no file, not a PE, a test stand-in).
+    IW4x-32 2026-11-29: upstream IW4x r5423+ ships a 64-bit iw4x.dll for the Steam x64 game; IW4x-32's own build is
+    32-bit and runs on IW4x's 32-bit iw4x.exe, so both files' architecture matters."""
+    try:
+        with open(p, "rb") as f:
+            head = f.read(0x40)
+            if len(head) < 0x40 or head[:2] != b"MZ":
+                return None
+            off = int.from_bytes(head[0x3c:0x40], "little")
+            f.seek(off)
+            pe = f.read(6)
+    except (OSError, TypeError):
+        return None
+    if len(pe) < 6 or pe[:4] != b"PE\0\0":
+        return None
+    return {0x14c: "x86", 0x8664: "x64"}.get(int.from_bytes(pe[4:6], "little"))
+
+
+def bits(p):
+    """' (64-bit)' / ' (32-bit)' for a message, '' when the file says nothing"""
+    a = pe_machine(p)
+    return " (64-bit)" if a == "x64" else " (32-bit)" if a == "x86" else ""
+
+
 def built_for():
     """x: the IW4x release this IW4x-32's iw4x.dll is built on"""
     return dll_info(F("iw4x.dll"))[0] or OFFICIAL_VER
@@ -322,6 +347,11 @@ def version_status():
         return f"IW4x-32 is built for IW4x {x} - the version of your IW4x is unknown"
     if y == x:
         return f"IW4x-32 is built for IW4x {x}, your IW4x is {y} - they match"
+    if pe_machine(official_dll()) == "x64":
+        # IW4x-32: the official IW4x moved to the 64-bit Steam game (r5423, 2026-11-28). No 32-bit IW4x-32 will follow
+        # it: IW4x-32 keeps its own 32-bit build, and the 64-bit IW4x-32 is a separate release still in development.
+        return (f"your IW4x is {y} (64-bit) - vanilla IW4x runs that; IW4x-32 runs its own 32-bit {x} build "
+                f"(IW4x-32 servers and normal 32-bit IW4x servers). A 64-bit IW4x-32 is in development.")
     return (f"IW4x-32 is built for IW4x {x}, your IW4x is {y} ({'newer' if vtuple(y) > vtuple(x) else 'older'}) - "
             f"vanilla IW4x runs {y}, IW4x-32 runs its own {x} build")
 
@@ -438,11 +468,48 @@ def restore_official():
 
 
 # ---- updates and repairs ------------------------------------------------------------------------------------------
+class NoX86Exe(RuntimeError):
+    """IW4x's 32-bit iw4x.exe is gone and there is no copy: starting the game anyway would start nothing"""
+
+
+def ensure_x86_exe(official_exe):
+    """IW4x-32 runs on IW4x's 32-bit iw4x.exe. Keep a copy of the official one while it is there, and put it back when
+    it is missing or became a 64-bit file - the IW4x launcher now also installs the 64-bit client next to it, and a
+    player may tidy the folder. IW4x-32 never downloads IW4x's own files: no copy and no file = a clear message."""
+    exe, bak, mark = G("iw4x.exe"), F("backup/iw4x.exe"), F("backup/iw4x.exe.sha256")
+    known = {h for h in (official_exe, OFFICIAL_EXE) if h}
+    try:                                                 # the hash of the copy we made, when we made it
+        known.add(open(mark).read().split()[0])
+    except (OSError, IndexError):
+        pass
+    have = sha(exe)
+    if have in known:
+        if sha(bak) != have:
+            os.makedirs(F("backup"), exist_ok=True)
+            shutil.copy2(exe, bak)
+            open(mark, "w").write(have + "\n")
+        return
+    if have and pe_machine(exe) != "x64":
+        return                                           # some other 32-bit / unknown iw4x.exe: not ours to judge
+    if sha(bak) in known:
+        say("IW4x's 32-bit iw4x.exe is " + ("missing" if not have else "now a 64-bit file")
+            + " - putting the official 32-bit one back (IW4x-32 runs on it)")
+        tmp = G("iw4x.exe.iw4x32-new")
+        shutil.copy2(bak, tmp)
+        os.replace(tmp, exe)
+        return
+    raise NoX86Exe("IW4x-32 needs IW4x's official 32-bit iw4x.exe in the game folder, and it is "
+                       + ("missing" if not have else "a 64-bit file now")
+                       + ". Run the official IW4x launcher once and pick the classic IW4x (x86) client, then start "
+                         "IW4x-32 again.")
+
+
 def repair(m):
     """IW4x-32's iw4x.dll belongs in the game folder whenever IW4x-32 starts: the official IW4x launcher (vanilla, its
     file check) puts the official one back - a new official one becomes the backup. An IW4x older than the one
     IW4x-32 is built for is updated first; a newer one stays (vanilla runs it, IW4x-32 runs its own build)."""
     restore_v1_exe(((m or {}).get("official") or {}).get("iw4x.exe") or OFFICIAL_EXE)
+    ensure_x86_exe(((m or {}).get("official") or {}).get("iw4x.exe"))
     if not os.path.isfile(G("iw4x.dll")):
         say("iw4x.dll is missing - the official IW4x launcher repairs IW4x")
         install_official()
@@ -453,7 +520,8 @@ def repair(m):
         if sha(G("iw4x.dll")) == sha(F("backup/iw4x.dll")):
             say("the official IW4x iw4x.dll is back (IW4x launcher?) - putting IW4x-32 back")
         else:
-            say(f"the official IW4x launcher installed IW4x {iw4x_version() or '(unknown version)'} - kept as your vanilla IW4x")
+            say(f"the official IW4x launcher installed IW4x {iw4x_version() or '(unknown version)'}{bits(G('iw4x.dll'))}"
+                " - kept as your vanilla IW4x")
             backup_dll()
     update_iw4x()
     if sha(G("iw4x.dll")) != ours:
@@ -1599,6 +1667,36 @@ def self_test():
     out, rc = run_kit("--play", env=base)
     gate("update refused" in out and "command:" in out, "update: an unsigned release is refused and the game starts anyway")
 
+    # ---- IW4x moved to 64-bit (upstream r5423, 2026-11-28): the 32-bit IW4x-32 keeps working next to it --------
+    def fake_pe(machine, text):
+        return (b"MZ" + b"\0" * 0x3a + (0x40).to_bytes(4, "little") + b"PE\0\0" + machine.to_bytes(2, "little")
+                + b"\0" * 32 + text.encode())
+    gate(pe_machine(os.path.join(game, "iw4mp.exe")) is None, "pe_machine: a non-PE file says nothing")
+    x64dll = fake_pe(0x8664, "OFFICIAL-DLL IW4x r5423")
+    open(os.path.join(game, "iw4x.dll"), "wb").write(x64dll)           # the IW4x launcher installed the 64-bit IW4x
+    out, rc = run_kit("--play", env=base)
+    gate("(64-bit)" in out and sha(os.path.join(game, "iw4x.dll")) == sha(os.path.join(kit, "files", "iw4x.dll"))
+         and open(os.path.join(kit, "files", "backup", "iw4x.dll"), "rb").read() == x64dll and "command:" in out,
+         "x64 IW4x: the 64-bit official dll is kept as vanilla, IW4x-32's 32-bit dll goes in, the game starts")
+    gate("in development" in out and "for it is not ready" not in out,
+         "x64 IW4x: the message says IW4x went 64-bit, never that a 32-bit IW4x-32 for it will follow")
+    exe = os.path.join(game, "iw4x.exe")
+    gate(sha(os.path.join(kit, "files", "backup", "iw4x.exe")) == hashlib.sha256(b"OFFICIAL-EXE").hexdigest(),
+         "x64 IW4x: the official 32-bit iw4x.exe is backed up while it is there")
+    open(exe, "wb").write(fake_pe(0x8664, "SOMETHING-64"))            # iw4x.exe became a 64-bit file
+    out, rc = run_kit("--play", env=base)
+    gate(open(exe, "rb").read() == b"OFFICIAL-EXE" and "putting the official 32-bit one back" in out and "command:" in out,
+         "x64 IW4x: a 64-bit iw4x.exe is replaced by the backed-up official 32-bit one, the game starts")
+    os.remove(exe)
+    out, rc = run_kit("--play", env=base)
+    gate(open(exe, "rb").read() == b"OFFICIAL-EXE" and "missing" in out, "x64 IW4x: a missing iw4x.exe comes back from the backup")
+    os.remove(exe)
+    os.remove(os.path.join(kit, "files", "backup", "iw4x.exe"))
+    out, rc = run_kit("--play", env=base)
+    gate("needs IW4x's official 32-bit iw4x.exe" in out and "command:" not in out,
+         "control: no iw4x.exe and no backup - a clear message, and nothing is started on a missing exe")
+    open(exe, "wb").write(b"OFFICIAL-EXE")                            # leave the tree as the gates above found it
+
     print(f"\nself-test: {won[0]} passed, {won[1]} failed  (tree: {t})")
     return 0 if won[1] == 0 else 1
 
@@ -1672,7 +1770,7 @@ if __name__ == "__main__":
     except Exception as e:
         say(f"ERROR: {e}")
         rc = 1
-        if GAME and O.mode in (None, "iw4x32"):
+        if GAME and O.mode in (None, "iw4x32") and not isinstance(e, NoX86Exe):
             say("starting the game anyway")
             try:
                 rc = start_game()
