@@ -27,6 +27,8 @@ namespace Game
   CG_ScoresUp_f_t CG_ScoresUp_f = CG_ScoresUp_f_t(0x5802C0);
   CG_ScrollScoreboardUp_t CG_ScrollScoreboardUp = CG_ScrollScoreboardUp_t(0x47A5C0);
   CG_ScrollScoreboardDown_t CG_ScrollScoreboardDown = CG_ScrollScoreboardDown_t(0x493B50);
+  CG_CompassDrawEnemies_t CG_CompassDrawEnemies = CG_CompassDrawEnemies_t(0x46CCA0);
+  CG_CompassDrawVehicles_t CG_CompassDrawVehicles = CG_CompassDrawVehicles_t(0x409110);
   CG_GetTeamName_t CG_GetTeamName = CG_GetTeamName_t(0x4B6210);
   CG_SetupWeaponConfigString_t CG_SetupWeaponConfigString = CG_SetupWeaponConfigString_t(0x4BD520);
 
@@ -529,7 +531,7 @@ namespace Game
     else
       v3 = 0;
 
-    (*out)[0] = *reinterpret_cast<float*>(&v3);
+    (*out)[0] = std::bit_cast<float>(v3);
 
     if (HIWORD(in.packed))
       v3 = ((HIWORD(in.packed) & 0x8000) << 16) | (((((HIWORD(in.packed) & 0x3FFF) << 14)
@@ -537,7 +539,7 @@ namespace Game
     else
       v3 = 0;
 
-    (*out)[1] = *reinterpret_cast<float*>(&v3);
+    (*out)[1] = std::bit_cast<float>(v3);
   }
 
   void MatrixVecMultiply(const float (& mulMat)[3][3], const vec3_t& mulVec, vec3_t& solution)

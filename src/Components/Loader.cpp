@@ -27,6 +27,7 @@
 #include "Modules/Events.hpp"
 #include "Modules/Exception.hpp"
 #include "Modules/FastFiles.hpp"
+#include "Modules/ForceUAV.hpp"
 #include "Modules/Friends.hpp"
 #include "Modules/Huffman.hpp"
 #include "Modules/IPCPipe.hpp"
@@ -77,6 +78,7 @@
 #include "Modules/Vote.hpp"
 #include "Modules/Weapon.hpp"
 #include "Modules/Window.hpp"
+#include "Modules/WineD3D.hpp"
 #include "Modules/Sound.hpp"
 
 #include "Modules/BotLib/lPrecomp.hpp"
@@ -143,6 +145,7 @@ namespace Components
     Register(new Events());
     Register(new FastFiles());
     Register(new FileSystem());
+    Register(new ForceUAV());
     Register(new Friends());
     Register(new Rumble());
     Register(new Huffman());
@@ -195,6 +198,7 @@ namespace Components
     Register(new Vote());
     Register(new Weapon());
     Register(new Window());
+    Register(new WineD3D());
     Register(new Zones());
 
     Register(new GSC::GSC());
