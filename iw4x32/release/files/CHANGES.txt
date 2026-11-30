@@ -1,3 +1,5 @@
+v2.35-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
 v2.33-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
 v2.34-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
 
