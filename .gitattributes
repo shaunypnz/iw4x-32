@@ -6,3 +6,7 @@
 # IW4x-32 player kit: the bytes in the tree are the bytes GitHub raw serves and the updater hashes
 # (latest.json + SHA256SUMS.txt) - no line-ending conversion, ever.
 iw4x32/release/** -text
+
+# IW4x-32: the vendored Vulkan headers must match the pinned Khronos archive byte for byte
+# (iw4x32/tools/fetch_vulkan_headers.py checks them) - no line-ending conversion on checkout.
+deps/vulkan/** -text
