@@ -1,3 +1,45 @@
+v2.55-r5510: IW4x r5510 (now up to 128 players) - this kit is built for official IW4x r5510 and passed the live 128-player test.
+    - Fix Attach() to use System32 rundll32.exe
+    - Fix LoadServerCache() to not modify OnlineList
+    - Change oat submodule to latest commit
+    - Fix LoadWeaponFile() to keep empty last value
+    - Change oat submodule to latest commit
+    - Fix LoadMenuByName_Recursive() to accept empty files
+    - Fix FsRestartSync() to clear stream cache
+    - Change function comments to precede return types
+    - Fix IsUnsupported() to reject ID3 versions other than 2.3
+    - Change oat submodule to latest commit
+    - Change Menus_FindByName() to prefer exact name
+    - Fix DB_IsXAssetDefault() leaving database locked
+    - Change oat submodule to latest commit
+    - Add script memory usage to MT_AllocIndex() error
+    - Remove UserMapContainer destructor
+    - Remove printing from Pipe destructor
+    - Add unread entries check to FS_IsShippedIWD()
+    - Change oat to accept feeder on any menu item type
+    - Add LEGAL file
+    - Add bundled premake, protoc, and uasm for Linux
+    - Change premake version to 5.0.0
+    - Fix ZoneConvert to only convert .ff files
+    - Change build information to single version.hpp header
+    - Remove private key conversion scripts
+    - Change deps directory to upstream
+    - Change security vulnerability reporting and handling procedure
+    - Remove issue and remove pull request template
+    - Remove contributor covenant
+    - Change LICENSE format to markdown
+    - Remove CHANGELOG and CODESTYLE
+    - Add openscriptmenu command back on x64
+    - Fix server packets being processed on listen server's main thread
+    - Fix client command overflow from repeated notifies
+    - Fix out-of-bounds write in compass plane reuse
+    - Fix out-of-bounds write in compass missile reuse
+    - Fix server browser cells clipped to safe area
+    - Fix XP bar going off screen with adjusted safe area
+    - Update oat submodule
+    - Fix map not stopping party on dedicated server without party_enable
+    - Fix devmap stopping parties in wrong order
+
 v2.53-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
 v2.54-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
 

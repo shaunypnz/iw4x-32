@@ -53,7 +53,7 @@ import base64, glob, hashlib, io, json, os, re, select, shlex, shutil, signal, s
 import urllib.parse, urllib.request
 
 REPO = "shaunypnz/iw4x-32"
-OFFICIAL_VER = "r5318"
+OFFICIAL_VER = "r5510"
 # IW4x-32: the player count files/iw4x.dll is built for (Game::MAX_CLIENTS) - what "host" runs
 PLAYERS = 128
 # IW4x-32: the native Linux (Vulkan) loader. Promoting it is ONE switch in the release file set: a release that
@@ -76,7 +76,7 @@ I386_PKGS = {"libc.so.6": "libc6:i386", "libm.so.6": "libc6:i386", "libdl.so.2":
 I386_OTHER = "(rpm: glibc.i686, libstdc++.i686, SDL2.i686, vulkan-loader.i686)"
 VK_PKGS = {"amd": "mesa-vulkan-drivers (Radeon / RADV)", "intel": "mesa-vulkan-drivers (ANV)",
            "nvidia": "the nvidia driver package your card needs (it ships its own Vulkan ICD)"}
-OFFICIAL_DLL = "d9f1440a6e17f397b1eb8a7d770d1be8043b9ea276b9c8775a4677cdaa10615d"
+OFFICIAL_DLL = "16d3252d9f974fd4a997d3921554d8a26b20bb1d266c6f1aed706dba4c4f611b"
 OFFICIAL_EXE = "49ea90e34c9cd64d9d0ae7f4b399e4ecc5ea13976823b2b8667390a4b8767009"
 V1_EXE = "2609c2687dd2ffb3f32c7687ed04f57b38ef6879c14b1c546faf8bfd8f35ea6b"   # iw4x.exe of an IW4x-32 v1.x install
 # the IW4x-32 release key (RSA-3072, "modulus:exponent" in hex): an update is taken only from a latest.json signed
