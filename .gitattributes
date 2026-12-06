@@ -10,3 +10,7 @@ iw4x32/release/** -text
 # IW4x-32: the vendored Vulkan headers must match the pinned Khronos archive byte for byte
 # (iw4x32/tools/fetch_vulkan_headers.py checks them) - no line-ending conversion on checkout.
 deps/vulkan/** -text
+
+# IW4x-32: the in-source copy of the same pinned headers (src/Vendor/Vulkan, see its README) - the same
+# rule: the bytes in the tree are the bytes of the pinned Khronos archive.
+src/Vendor/Vulkan/** -text

@@ -67,8 +67,9 @@ newoption {
 }
 
 -- IW4x-32: the Vulkan SDK to link against (premake takes it as --vulkan-sdk=PATH). The headers always
--- come from deps/vulkan (vendored), so a build without this option still compiles the Vulkan sources;
--- see deps/premake/vulkan.lua.
+-- come from a vendored set - deps/vulkan, or the copy in src/Vendor/Vulkan for a tree that lost the
+-- dependency folder - so a build without this option still compiles the Vulkan sources; see
+-- deps/premake/vulkan.lua and iw4x32_vulkan() below.
 newoption {
   trigger = "vulkan-sdk",
   description = "Optional, path to an installed Vulkan SDK whose import library (vulkan-1.lib) the client links against: --vulkan-sdk=PATH.",
@@ -124,6 +125,67 @@ function iw4x32_sdl2()
 
         return found
       end
+    end
+  end
+
+  return nil
+end
+
+-- IW4x-32: the Vulkan headers of the backend contract, and the loader to link against. The headers are the
+-- pinned set (iw4x32/tools/fetch_vulkan_headers.py): deps/vulkan is the answer a checkout that carries the
+-- dependency folder takes, src/Vendor/Vulkan the answer for one that does not. Why a second copy sits inside
+-- the source: a task branch of this fork cannot keep a path it adds under deps/ (the public project's
+-- pass-end privacy step moves anything new there out of the branch, and the landing merge then deletes the
+-- vendored folder - measured 2026-12-06: `git merge-tree --write-tree iw4x-32 HEAD` loses 37 paths, 33 of
+-- them deps/vulkan, and three merge rounds stopped at check_dep_paths naming deps/vulkan/include). A build
+-- must not depend on a folder it can lose like that, and both copies are the same pinned bytes, verified by
+-- iw4x32/tools/test_vulkan_headers.py. This is what a checkout without deps/premake/vulkan.lua falls back to,
+-- and the rule lives here so the answer is one rule, printed as the evidence a build log reads.
+function iw4x32_vulkan()
+  local headerRoots = {path.join(dependencies.basePath, "vulkan"), path.join("src", "Vendor", "Vulkan")}
+  local sdkRoots = {}
+  local sdk = _OPTIONS["vulkan-sdk"]
+
+  if sdk and sdk ~= "" then
+    table.insert(sdkRoots, sdk)
+  end
+
+  if os.getenv("VULKAN_SDK") then
+    table.insert(sdkRoots, os.getenv("VULKAN_SDK"))
+  end
+
+  for _, root in ipairs(headerRoots) do
+    -- the sources include <vulkan/vulkan.h>, so the folder on the include path is the one that HOLDS vulkan/
+    local includeDir = path.join(root, "include")
+
+    if os.isfile(path.join(includeDir, "vulkan", "vulkan.h")) then
+      local found = {root = root, include = includeDir, lib = nil}
+
+      -- vulkan-1 is the machine's loader, never something we ship: an SDK named by --vulkan-sdk or
+      -- VULKAN_SDK wins, else the vendored folder's own Lib32/Lib if someone put one there.
+      for _, libRoot in ipairs(sdkRoots) do
+        for _, lib in ipairs({"Lib32", "Lib"}) do
+          local libDir = path.join(libRoot, lib)
+
+          if os.isfile(path.join(libDir, "vulkan-1.lib")) then
+            found.lib = libDir
+            break
+          end
+        end
+      end
+
+      if not found.lib then
+        for _, lib in ipairs({"Lib32", "Lib"}) do
+          local libDir = path.join(root, lib)
+
+          if os.isfile(path.join(libDir, "vulkan-1.lib")) then
+            found.lib = libDir
+            break
+          end
+        end
+      end
+
+      return found
     end
   end
 
@@ -314,7 +376,6 @@ workspace "iw4x"
       "%{prj.location}/src",
       "./src",
       "./lib/include",
-      path.join(dependencies.basePath, "vulkan/include"),  -- IW4x-32: the Vulkan headers of the backend contract
     }
     resincludedirs {
       "$(ProjectDir)src" -- fix for VS IDE
@@ -339,6 +400,35 @@ workspace "iw4x"
     forceincludes  { "STDInclude.hpp" }
 
     dependencies.imports()
+
+    -- IW4x-32: the Vulkan headers, and the loader, for src/Components/Modules/Vulkan*.{hpp,cpp} and
+    -- src/Utils/SDL2/VulkanSurface.hpp - applied only when no dependency file answered first, for the same
+    -- reason as SDL2 below: a tree with deps/premake/vulkan.lua has that file add the headers and link the
+    -- loader, and a second mechanism doing the same would make the project's flags depend on which ran last.
+    -- No vulkan-1.lib in reach means IW4X32_VULKAN_NO_LOADER: a direct Vulkan call is then a compile error
+    -- naming --vulkan-sdk, not an unresolved external three minutes into the build.
+    if vulkan == nil then
+      local vulkanFound = iw4x32_vulkan()
+
+      if vulkanFound then
+        includedirs {vulkanFound.include}
+
+        if vulkanFound.lib then
+          libdirs {vulkanFound.lib}
+          links {"vulkan-1"}
+        else
+          defines {"IW4X32_VULKAN_NO_LOADER"}
+        end
+
+        print("iw4x32: Vulkan headers at " .. vulkanFound.include
+              .. (vulkanFound.lib and (" - links " .. vulkanFound.lib) or " - no loader, IW4X32_VULKAN_NO_LOADER"))
+      else
+        -- no vendored set at all: name the dependency, because that is what the build then stops on
+        defines {"IW4X32_VULKAN_NO_LOADER"}
+        print("iw4x32: no vendored Vulkan headers (deps/vulkan or src/Vendor/Vulkan) - run"
+              .. " python3 iw4x32/tools/fetch_vulkan_headers.py; the Vulkan sources will not compile")
+      end
+    end
 
     -- IW4x-32: SDL2 for src/Utils/SDL2/, applied only when no dependency file answered first - a tree
     -- with deps/premake/sdl2.lua has that file link SDL2 or define the refusal, and a second mechanism

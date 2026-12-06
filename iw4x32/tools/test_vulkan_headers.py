@@ -51,6 +51,25 @@ class BootstrapTests(unittest.TestCase):
                 headers.install(blob, Path(root) / 'vulkan')
             self.assertFalse((Path(root) / 'escape.h').exists())
 
+    def test_in_source_copy_matches_the_vendored_one(self):
+        """src/Vendor/Vulkan is the same pinned set, for a tree that lost deps/vulkan (that folder's README says
+        why). Two copies drifting apart would hand a build two different contracts, so they are compared."""
+        vendored = headers.ROOT / 'deps' / 'vulkan'
+        in_source = headers.ROOT / 'src' / 'Vendor' / 'Vulkan'
+        if not (in_source / 'include' / 'vulkan' / 'vulkan.h').is_file():
+            self.skipTest('this branch carries no in-source header copy')
+        if not (vendored / 'include' / 'vulkan' / 'vulkan.h').is_file():
+            self.skipTest('nothing to compare with: deps/vulkan is not checked out here')
+        copied = sorted(p.relative_to(in_source) for p in in_source.rglob('*.h'))
+        self.assertTrue(copied)
+        for rel in copied:
+            self.assertEqual((in_source / rel).read_bytes(), (vendored / rel).read_bytes(),
+                             f'{rel} differs between src/Vendor/Vulkan and deps/vulkan')
+        for name in ('LICENSE.md', 'LICENSES/MIT.txt', 'LICENSES/Apache-2.0.txt'):
+            if (vendored / name).is_file():
+                self.assertEqual((in_source / name).read_bytes(), (vendored / name).read_bytes(),
+                                 f'{name} differs between src/Vendor/Vulkan and deps/vulkan')
+
 
 if __name__ == '__main__':
     unittest.main()

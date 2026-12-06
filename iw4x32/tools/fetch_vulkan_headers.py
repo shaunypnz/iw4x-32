@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
-"""IW4x-32: install the pinned public Vulkan C headers for a clean build."""
+"""IW4x-32: install the pinned public Vulkan C headers for a clean build.
+
+The tree TRACKS these files. They were published once before (50c4721ff: "a clean checkout of v2.28-r5318 did not
+build") and deleted again by a later round of one branch while an ignore rule called them machine-local - and a
+deleted dependency travels a merge like an added one, so the merged tree had no headers and its build stopped at
+check_dep_paths naming deps/vulkan/include. So: on a normal checkout this tool verifies and writes nothing
+(install() compares every file it would write and leaves a matching tree alone), and it stays the pin - the version,
+the URL and the SHA-256 below are what the committed bytes came from, and CI still runs it. To bump the headers: run
+this into an empty --dest and commit its output over deps/vulkan/, because install() refuses to overwrite a tree that
+differs (that refusal is the point - it is what stops a hand-edited header).
+"""
 import argparse
 import hashlib
 import io

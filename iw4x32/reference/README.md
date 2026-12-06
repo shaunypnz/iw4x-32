@@ -138,6 +138,20 @@ All tests ran under Wine on Linux: Ubuntu, a real AMD GPU client, and Wine dedic
 - Under very heavy killstreak use, one client crash in three soak runs (not reproduced).
 - The game logic runs on one CPU core, and 32 players cost more per frame than 18: a host needs good single-core speed.
 
+## Table generator (`reference/generator/`)
+- `python3 iw4x32/reference/generator/make_integration_tables.py OUT [PLAYERS]` writes `engine_patches.json` and
+  `dll_patches.json` for PLAYERS slots (32 = shipped, default) from the pristine r5154 exe and dll. Those are
+  official files, never committed: the scripts read them from `reference/upstream/r5154/`.
+- Past 127 slots a per-player count fits no sign-extended imm8/disp8, so `patch_engine.widen()` grows the
+  instruction that carries it and the set gains `wide_patches`. A widening keeps a displacement the site already
+  carries at 32 bits - ESI and EDI have no disp8 form, so `cmp dword [esi+0xdc],18` must come out with its disp32
+  intact; a generator that drops one emits a stub that is half an instruction.
+- Then keep this file's `pool` section and `notes` in the new json and run `python3 iw4x32/tools/gen_tables.py`.
+  Both gates run against the pristine exe: `iw4x32/tools/check_tables.py` (what the generator wrote down) and
+  `iw4x32/tools/check_wide_stubs.py` (what the CPU executes - every wide stub whole code, `--self-test` shows it
+  refuses a truncated one). A table problem is fixed in the generator and regenerated, never by editing the json
+  or `IW4x32Tables.hpp`.
+
 ## Build tools (`build/`)
 - `patch_engine.py --role server|client`: builds iw4x.exe from the pristine exe, aborting on any reference-count
   or original-byte mismatch.

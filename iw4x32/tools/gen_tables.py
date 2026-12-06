@@ -177,6 +177,45 @@ def parse(src):
         hooks.append(dict(va=num(h["va"]), rep=pool_add(rep), len=len(rep),
                           role=ROLE[h["role"]], stub=h["stub"], what=h["what"]))
 
+    # ---- wide patches: past 127 players a per-player count no longer fits a sign-extended imm8/disp8, so the
+    # instruction has to grow: a 5-byte jmp at the region start, the region replayed in its wide form in a stub the
+    # component writes into executable memory it allocates, then a jmp back. The generator works the regions out
+    # on the pristine exe; gen_tables.py re-checks here that they are whole, disjoint, and touch nothing another
+    # pass writes (an in-place patch inside a region would be replayed from the pristine bytes and lost).
+    wide_fixups, wides = [], []
+    for w in src.get("wide_patches", []):
+        rep, stub = bytehex(w["replaced"]), bytehex(w["stub"])
+        va, back = num(w["va"]), num(w["back"])
+        if len(rep) < 5:
+            raise SystemExit("wide %s: %d replaced bytes - less than the 5-byte jmp that redirects it" %
+                             (w["va"], len(rep)))
+        if back != va + len(rep):
+            raise SystemExit("wide %s: back %s is not the end of the %d-byte region" % (w["va"], w["back"],
+                                                                                    len(rep)))
+        if stub == rep:
+            raise SystemExit("wide %s: its stub replays the pristine bytes - nothing went wide" % w["va"])
+        fx_first = len(wide_fixups)
+        for f in w.get("fixups", []):
+            if f["at"] + 4 > len(stub) or f["past"] > len(stub) or f["past"] < f["at"] + 4:
+                raise SystemExit("wide %s: fixup at %d..%d outside its %d-byte stub" %
+                                 (w["va"], f["at"], f["past"], len(stub)))
+            # the field is zero for a branch that grew out of rel8, or the pristine rel32 for one that already
+            # was rel32; the installer re-bases it to the target from wherever the stub lands
+            wide_fixups.append(dict(field=f["at"], past=f["past"], target=num(f["target"])))
+        wides.append(dict(va=va, rep=pool_add(rep), replen=len(rep), stub=pool_add(stub), stublen=len(stub),
+                          back=back, role=ROLE[w["role"]], dual=bool(w.get("dual")),
+                          fixup_first=fx_first, fixup_count=len(wide_fixups) - fx_first))
+
+    # every byte this build writes in place must belong to exactly one pass
+    busy = [(x["va"], x["len"], "code patch") for x in patches]
+    busy += [(x["va"], x["len"], "cvar domain") for x in cvars]
+    busy += [(x["va"], x["len"], "hook") for x in hooks]
+    busy += [(x["va"], x["replen"], "wide region") for x in wides]
+    busy.sort()
+    for (a, la, ka), (b, lb, kb) in zip(busy, busy[1:]):
+        if a != b and a + la > b:
+            raise SystemExit("%s %s overlaps the %s at %s" % (ka, hx(a), kb, hx(b)))
+
     # ---- size constants: 4-byte operands, from the operand table (it knows the operand VA) ----
     what = {(num(s["va"]), num(s["old"])): s for s in src["size_constants"]}
     sizes = []
@@ -207,8 +246,8 @@ def parse(src):
         pool_const.sort(key=lambda x: x["operand"])
 
     return dict(base=base, arrays=arrays, by_name=by_name, operands=operands, duals=duals, first=first,
-                bytes=pool, cvars=cvars, patches=patches, hooks=hooks, sizes=sizes, shift=shift, dual=dual,
-                poolsec=poolsec, pool_addr=pool_addr, pool_const=pool_const)
+                bytes=pool, cvars=cvars, patches=patches, hooks=hooks, wides=wides, wide_fixups=wide_fixups,
+                sizes=sizes, shift=shift, dual=dual, poolsec=poolsec, pool_addr=pool_addr, pool_const=pool_const)
 
 
 def layout_facts(src, t):
@@ -240,6 +279,12 @@ def layout_facts(src, t):
             facts.append("dual_patch %s %s->%s" %
                          (hx(p["va"]), t["bytes"][p["old"]:p["old"] + p["len"]].hex(),
                           t["bytes"][p["new"]:p["new"] + p["len"]].hex()))
+    # a wide region IS a player-count bound: the same site reads a different limit in another table set, so a
+    # build that laid the slots out for 128 and one that grew the instructions for 96 must not trade snapshots.
+    for w in t["wides"]:
+        facts.append("wide %s %s..%s stub %s back %s" %
+                     (hx(w["va"]), t["bytes"][w["rep"]:w["rep"] + w["replen"]].hex(), hx(w["back"]),
+                      t["bytes"][w["stub"]:w["stub"] + w["stublen"]].hex(), hx(w["back"])))
     return facts
 
 
@@ -269,14 +314,16 @@ def main():
     base, arrays, by_name = t["base"], t["arrays"], t["by_name"]
     operands, duals, first = t["operands"], t["duals"], t["first"]
     pool, cvars, patches, hooks, sizes = t["bytes"], t["cvars"], t["patches"], t["hooks"], t["sizes"]
+    wides, wide_fixups = t["wides"], t["wide_fixups"]
     shift, dual = t["shift"], t["dual"]
     poolsec, pool_addr, pool_const = t["poolsec"], t["pool_addr"], t["pool_const"]
     lhash = layout_hash(src, t)
 
     o = []
     o.append("/* generated by iw4x32/tools/gen_tables.py from iw4x32/reference/engine_patches.json - do not edit */")
-    o.append("/* %s: %d players, %d arrays, %d operands (+%d dual), %d cvar domains, %d size constants, %d code patches (%d dual), %d hooks%s */" %
+    o.append("/* %s: %d players, %d arrays, %d operands (+%d dual), %d cvar domains, %d size constants, %d code patches (%d dual), %d hooks%s%s */" %
              (src["file"], src.get("players", 32), len(arrays), len(operands), len(duals), len(cvars), len(sizes), len(patches), dual, len(hooks),
+              ", %d wide regions (%d wide fixups)" % (len(wides), len(wide_fixups)) if wides else "",
               ", %d pool addresses, %d pool constants" % (len(pool_addr), len(pool_const)) if poolsec else ""))
     o.append("#pragma once")
     o.append("")
@@ -346,6 +393,30 @@ def main():
     o.append("    const char* stub;               // IW4x32::HookStub name")
     o.append("  };")
     o.append("")
+    o.append("  // IW4x-32: past 127 players a per-player count no longer fits a sign-extended imm8/disp8, so the")
+    o.append("  // instruction that carries it has to grow: the component writes a 5-byte jmp at `va`, its copy of")
+    o.append("  // the region's `stub` bytes (the whole region replayed, the marked instruction in its imm32/disp32")
+    o.append("  // form) into one executable block it allocates, and a jmp back to `backVa`. `replacedFirst")
+    o.append("  // /replacedLen` are the pristine region bytes - verified before anything is written, and written")
+    o.append("  // back on a stock 18-slot server when `dual`. A rel32 branch the region carries is re-based at")
+    o.append("  // install time from IW4x32_WideFixups (the rel32 field and the end of its instruction as offsets")
+    o.append("  // into the stub, and the address it must reach). gen_tables.py refuses regions that overlap each")
+    o.append("  // other or any other in-place patch.")
+    o.append("  struct IW4x32Wide")
+    o.append("  {")
+    o.append("    unsigned int va;")
+    o.append("    unsigned int replacedFirst, stubFirst, backVa;")
+    o.append("    unsigned char replacedLen, stubLen, role, dual;")
+    o.append("    unsigned int fixupFirst, fixupCount;   // index into IW4x32_WideFixups")
+    o.append("  };")
+    o.append("")
+    o.append("  struct IW4x32WideFixup")
+    o.append("  {")
+    o.append("    unsigned int field;   // the rel32 inside the stub: its offset")
+    o.append("    unsigned int past;    // just past that branch (the address its rel32 counts from)")
+    o.append("    unsigned int target;  // the address the branch must reach")
+    o.append("  };")
+    o.append("")
     if poolsec:
         o.append("  // IW4x-32: the GSC script-variable pool, relocated and grown (see engine_patches.json 'pool')")
         o.append("  struct IW4x32PoolAddress")
@@ -365,6 +436,7 @@ def main():
 
     for name, count in (("Arrays", len(arrays)), ("Operands", len(operands)), ("CvarDomains", len(cvars)),
                         ("SizeConstants", len(sizes)), ("CodePatches", len(patches)), ("Hooks", len(hooks)),
+                        ("Wide", len(wides)), ("WideFixups", len(wide_fixups)),
                         ("PoolAddresses", len(pool_addr)), ("PoolConstants", len(pool_const)),
                         ("DualOperands", len(duals))):
         o.append("  inline constexpr unsigned int IW4x32_%sCount = %d;" % (name, count))
@@ -396,10 +468,13 @@ def main():
     o.append("")
     emit_bytes(o, "IW4x32_Bytes", bytes(pool))
     o.append("")
-    o.append("  static const IW4x32BytePatch IW4x32_CvarDomains[] = {")
-    for x in cvars:
-        o.append("    {%s,%d,%d,%d,%d,0}," % (hx(x["va"]), x["old"], x["new"], x["len"], x["role"]))
-    o.append("  };")
+    if cvars:
+        o.append("  static const IW4x32BytePatch IW4x32_CvarDomains[] = {")
+        for x in cvars:
+            o.append("    {%s,%d,%d,%d,%d,0}," % (hx(x["va"]), x["old"], x["new"], x["len"], x["role"]))
+        o.append("  };")
+    else:  # past 127 players the dvar-domain pushes go wide too: no zero-length arrays in C++
+        o.append("  static const IW4x32BytePatch* const IW4x32_CvarDomains = nullptr;")
     o.append("")
     o.append("  static const IW4x32SizeConstant IW4x32_SizeConstants[] = {")
     for x in sizes:
@@ -415,6 +490,22 @@ def main():
     for x in hooks:
         o.append("    {%s,%d,%d,%d,%s}," % (hx(x["va"]), x["rep"], x["len"], x["role"], json.dumps(x["stub"])))
     o.append("  };")
+    o.append("")
+    if wides:  # no zero-length arrays in C++: the component walks IW4x32_WideCount entries
+        o.append("  static const IW4x32Wide IW4x32_Wide[] = {")
+        for x in wides:
+            o.append("    {%s,%d,%d,%s,%d,%d,%d,%d,%d,%d}," %
+                     (hx(x["va"]), x["rep"], x["stub"], hx(x["back"]), x["replen"], x["stublen"], x["role"],
+                      1 if x["dual"] else 0, x["fixup_first"], x["fixup_count"]))
+        o.append("  };")
+        o.append("")
+        o.append("  static const IW4x32WideFixup IW4x32_WideFixups[] = {")
+        for x in wide_fixups:
+            o.append("    {%d,%d,%s}," % (x["field"], x["past"], hx(x["target"])))
+        o.append("  };")
+    else:
+        o.append("  static const IW4x32Wide* const IW4x32_Wide = nullptr;")
+        o.append("  static const IW4x32WideFixup* const IW4x32_WideFixups = nullptr;")
     o.append("")
     if poolsec:
         o.append("  // the stock block these sites were found in, and the geometry to run instead. The pool is one")
@@ -445,9 +536,9 @@ def main():
     with open(a.out, "w", newline="\n") as f:
         f.write("\n".join(o))
     print("wrote %s: %d arrays, %d operands, %d cvar domains, %d size constants, "
-          "%d code patches (%d dual), %d hooks, %d bytes, layout hash %s" %
-          (a.out, len(arrays), len(operands), len(cvars), len(sizes), len(patches), dual, len(hooks), len(pool),
-           hx(lhash)))
+          "%d code patches (%d dual), %d hooks, %d wide regions, %d bytes, layout hash %s" %
+          (a.out, len(arrays), len(operands), len(cvars), len(sizes), len(patches), dual, len(hooks), len(wides),
+           len(pool), hx(lhash)))
     if poolsec:
         print("  pool: %d address sites, %d constant sites - parent %d entries, child %d entries x2"
               % (len(pool_addr), len(pool_const), num(poolsec["parent_cap"]), num(poolsec["child_cap"])))

@@ -63,6 +63,22 @@ namespace Components
     };
     std::vector<DualSite> g_Dual;
 
+    // IW4x-32: past 127 players a per-player count no longer fits a sign-extended imm8/disp8, so the instruction
+    // that carries it has to grow (engine_patches.json 'wide_patches'): the site gets a 5-byte jmp to a copy of
+    // its region replayed in its wide form, and that copy jumps back to the instruction after the region. The
+    // redirect is what the layout switch trades against the region's pristine bytes on a stock 18-slot server,
+    // exactly like a dual code patch.
+    constexpr unsigned int WIDE_MAX_REGION = 16; // the widest region the tables may carry (VerifyEngine checks)
+    struct WideSite
+    {
+      void* va;
+      unsigned int len;                     // every byte the redirect covers
+      unsigned char ours[WIDE_MAX_REGION];  // jmp rel32 into the replay block, then 0x90
+      const unsigned char* stock;           // IW4x32_Bytes: the region as the stock exe holds it
+    };
+    std::vector<WideSite> g_DualWide;     // only a dual region moves with the layout switch
+    unsigned char* g_WideBlock = nullptr; // the executable replay block (never ours to free)
+
     // IW4x-32: the table set and the DLL's own per-client arrays must agree on the player count - the DLL
     // indexes the engine's enlarged arrays by Game::MAX_CLIENTS.
     static_assert(IW4x32_Players == Game::MAX_CLIENTS, "IW4x32Tables.hpp is built for another player count");
@@ -180,18 +196,47 @@ namespace Components
           mismatch("size constant", s.operandVa);
           return false;
         }
-      for (const auto& p : IW4x32_CvarDomains)
+      for (unsigned int i = 0; i < IW4x32_CvarDomainsCount; i++) // a wide set has none: its pushes went wide
+      {
+        const auto& p = IW4x32_CvarDomains[i];
         if (!MatchesBytes(p))
         {
           mismatch("dvar domain", p.va);
           return false;
         }
+      }
       for (const auto& p : IW4x32_CodePatches)
         if (!MatchesBytes(p))
         {
           mismatch("code patch", p.va);
           return false;
         }
+      // IW4x-32: a wide region must still hold the bytes the tables recorded - the redirect clobbers every one of
+      // them - and it must fit the 5-byte jmp and the switch's per-site buffer; a fixup must land inside its stub.
+      for (unsigned int i = 0; i < IW4x32_WideCount; i++)
+      {
+        const auto& w = IW4x32_Wide[i];
+        if (w.replacedLen < 5 || w.replacedLen > WIDE_MAX_REGION || w.stubLen == 0 ||
+            w.fixupFirst + w.fixupCount > IW4x32_WideFixupsCount)
+        {
+          mismatch("wide region size", w.va);
+          return false;
+        }
+        if (!Matches(reinterpret_cast<const void*>(w.va), &IW4x32_Bytes[w.replacedFirst], w.replacedLen))
+        {
+          mismatch("wide region", w.va);
+          return false;
+        }
+        for (unsigned int k = 0; k < w.fixupCount; k++)
+        {
+          const auto& f = IW4x32_WideFixups[w.fixupFirst + k];
+          if (f.past > w.stubLen || f.field + 4 > w.stubLen)
+          {
+            mismatch("wide fixup", w.va);
+            return false;
+          }
+        }
+      }
       for (const auto& h : IW4x32_Hooks)
         if (!Matches(reinterpret_cast<const void*>(h.va), &IW4x32_Bytes[h.replacedFirst], h.replacedLen))
         {
@@ -748,12 +793,15 @@ namespace Components
           return nullptr;
         }
       }
-      for (const auto& p : IW4x32_CvarDomains)
+      for (unsigned int i = 0; i < IW4x32_CvarDomainsCount; i++) // a wide set has none: its pushes went wide
+      {
+        const auto& p = IW4x32_CvarDomains[i];
         if (!HasNewBytes(p))
         {
           PairFail("dvar domain", p.va);
           return nullptr;
         }
+      }
       for (const auto& p : IW4x32_CodePatches) // only a dual site may still hold its stock bytes: the switch writes it
         if (!p.dual && !HasNewBytes(p))
         {
@@ -822,8 +870,11 @@ namespace Components
       WriteDualOperands(true);
       for (const auto& s : IW4x32_SizeConstants)
         WriteProtected(reinterpret_cast<void*>(s.operandVa), &s.newValue, sizeof(s.newValue));
-      for (const auto& p : IW4x32_CvarDomains)
+      for (unsigned int i = 0; i < IW4x32_CvarDomainsCount; i++)
+      {
+        const auto& p = IW4x32_CvarDomains[i];
         WriteProtected(reinterpret_cast<void*>(p.va), &IW4x32_Bytes[p.newFirst], p.len);
+      }
       for (const auto& p : IW4x32_CodePatches)
       {
         WriteProtected(reinterpret_cast<void*>(p.va), &IW4x32_Bytes[p.newFirst], p.len);
@@ -836,6 +887,62 @@ namespace Components
     {
       for (const auto& h : IW4x32_Hooks)
         Utils::Hook(h.va, StubFor(h.stub), HOOK_JUMP).install()->quick(); // every name was checked by VerifyEngine
+    }
+
+    // IW4x-32: the wide regions replay in one executable block: every region's stub bytes, then a jmp back to the
+    // instruction that follows its region. The 128-slot tables carry 43 regions and need under 700 bytes.
+    bool AllocateWide()
+    {
+      std::size_t bytes = 0;
+      for (unsigned int i = 0; i < IW4x32_WideCount; i++)
+        bytes += IW4x32_Wide[i].stubLen + 5; // the stub, plus its jmp back
+      if (bytes == 0)
+        return true;
+      g_WideBlock = static_cast<unsigned char*>(
+          VirtualAlloc(nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+      if (!g_WideBlock)
+      {
+        Logger::Print("IW4x-32: cannot allocate the {} bytes for the {} wide regions - not patching", bytes,
+                      IW4x32_WideCount);
+        return false;
+      }
+      return true;
+    }
+
+    // The stub replays the whole region with the marked instruction in its imm32/disp32 form, so the bytes the
+    // 5-byte redirect clobbers never run in place again; a rel32 branch the region carried could not keep its
+    // bytes (it would count from the stub), so it was recorded as a fixup and is re-based here.
+    void InstallWide()
+    {
+      auto* at = g_WideBlock;
+      for (unsigned int i = 0; i < IW4x32_WideCount; i++)
+      {
+        const auto& w = IW4x32_Wide[i];
+        memcpy(at, &IW4x32_Bytes[w.stubFirst], w.stubLen);
+        const auto stub = reinterpret_cast<unsigned int>(at);
+
+        auto* back = at + w.stubLen; // jmp back: right after the region the redirect covers
+        back[0] = 0xE9;
+        *reinterpret_cast<int*>(back + 1) = static_cast<int>(w.backVa - (stub + w.stubLen + 5));
+
+        for (unsigned int k = 0; k < w.fixupCount; k++) // a branch the region carried, reaching from the stub
+        {
+          const auto& f = IW4x32_WideFixups[w.fixupFirst + k];
+          *reinterpret_cast<int*>(at + f.field) = static_cast<int>(f.target - (stub + f.past));
+        }
+
+        WideSite site{};
+        site.va = reinterpret_cast<void*>(w.va);
+        site.len = w.replacedLen;
+        site.ours[0] = 0xE9; // the redirect: 5 bytes, the rest of the region becomes 0x90
+        *reinterpret_cast<int*>(site.ours + 1) = static_cast<int>(stub - (w.va + 5));
+        memset(site.ours + 5, 0x90, w.replacedLen - 5);
+        site.stock = &IW4x32_Bytes[w.replacedFirst];
+        WriteProtected(site.va, site.ours, site.len);
+        if (w.dual)
+          g_DualWide.push_back(site);
+        at += w.stubLen + 5;
+      }
     }
 
     // The DLL itself reaches some of these arrays through Game:: pointers - re-point them (dll_patches.json).
@@ -1850,13 +1957,15 @@ namespace Components
 
       for (const auto& d : g_Dual)
         WriteProtected(d.va, is32 ? d.ours : d.stock, d.len);
+      for (const auto& d : g_DualWide) // a region whose count no longer fits a byte: redirect or pristine bytes
+        WriteProtected(d.va, is32 ? d.ours : d.stock, d.len);
       WriteDualOperands(is32);
       FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
 
       g_Layout32 = is32;
       Game::Com_Printf(0x10, "iw4x32: %s server - using the %s player/body layout (%zu sites)\n",
                        is32 ? "more than 18 slots" : "stock", is32 ? "iw4x32" : "stock 18-player",
-                       g_Dual.size() + IW4x32_DualOperandsCount);
+                       g_Dual.size() + g_DualWide.size() + IW4x32_DualOperandsCount);
     }
 
     // IW4x-32: the slot layout as one number. gen_tables.py hashes what the tables make it to be - the player
@@ -2665,12 +2774,12 @@ namespace Components
   }
 
   // SV_SendClientMessages 0x45181D: memset(needsSnapshot, 0, 18) -> our global, sized for the widest server
-  static_assert(sizeof(g_NeedSnapshot) == 0x60, "SscmClear_Stub pushes the byte count of g_NeedSnapshot");
+  static_assert(sizeof(g_NeedSnapshot) == 0x80, "SscmClear_Stub pushes the byte count of g_NeedSnapshot");
   void __declspec(naked) SscmClear_Stub()
   {
     __asm
     {
-      push 0x60
+      push 0x80
       mov ecx, offset g_NeedSnapshot
       jmp dword ptr [s_back_451823]
     }
@@ -3054,7 +3163,10 @@ namespace Components
       // IW4x-32: not the stock engine. The other answer is that it is OUR engine - the same table set applied
       // to the file (patch_engine P1-P7) instead of in memory. Verify it and pair, or say so and touch nothing.
       // iw4x32-nopair keeps the refusal for an A/B: the same exe, the component refusing it the old way.
-      const auto* paired = DisabledByFile("iw4x32-nopair") ? nullptr : PairPrePatchedEngine();
+      // A table set with wide regions never pairs: the file pass cannot carry a grown instruction (the stub lives
+      // at an address only this process knows), so pairing it would leave those sites unpatched.
+      const auto* paired = (DisabledByFile("iw4x32-nopair") || IW4x32_WideCount > 0) ? nullptr
+                                                                                    : PairPrePatchedEngine();
       if (paired == nullptr)
       {
         for (auto& a : g_Arrays) // PairArrays fills as it verifies: a refusal must leave nothing half-pointed
@@ -3083,6 +3195,8 @@ namespace Components
     }
     if (!AllocateArrays())
       return;
+    if (!AllocateWide()) // IW4x-32: the wide regions replay here (see InstallWide)
+      return;
     if (withPool && !AllocatePool())
       return;
 
@@ -3099,6 +3213,7 @@ namespace Components
       }
     }
     InstallHooks();
+    InstallWide(); // IW4x-32: the sites whose count no longer fits a byte (see AllocateWide)
     InstallClientMaskHooks(); // IW4x-32: more than 32 players - see MaskAllBut
     Utils::Hook(0x5028B0, PartyTimeout_Stub, HOOK_JUMP).install()->quick(); // IW4x-32: see PartyTimeout_Stub
     PointDllGlobals();
@@ -3107,9 +3222,10 @@ namespace Components
 
     g_Patched = true;
     Logger::Print("IW4x32: patched the stock iw4x.exe (md5 {}) - {} arrays, {} operands, {} code patches "
-                  "({} layout sites), {} hooks - up to {} players, script pool {} (tables: {} + 2x{} entries)",
+                  "({} layout sites), {} hooks, {} wide regions - up to {} players, script pool {} (tables: "
+                  "{} + 2x{} entries)",
                   IW4x32_ExeMd5, IW4x32_ArraysCount, IW4x32_OperandsCount, IW4x32_CodePatchesCount,
-                  IW4x32_DualCount, IW4x32_HooksCount, static_cast<int>(Game::MAX_CLIENTS),
+                  IW4x32_DualCount, IW4x32_HooksCount, IW4x32_WideCount, static_cast<int>(Game::MAX_CLIENTS),
                   withPool ? "relocated" : "left where the engine put it", IW4x32_Pool_ParentCap,
                   IW4x32_Pool_ChildCap);
   }

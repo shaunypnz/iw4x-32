@@ -169,8 +169,21 @@ scratch/
 # box's machine paths, so nothing in here may ever reach GitHub (git-privacy-check refuses the push).
 task-runs/
 
-# IW4x-32: checksum-verified CI dependency downloaded by fetch_vulkan_headers.py
-/deps/vulkan/
+# IW4x-32: the Vulkan C headers the backend compiles against are TRACKED (2026-12-05). They were published once
+# already - 50c4721ff, "a clean checkout of v2.28-r5318 did not build" - and this branch's own round then deleted
+# them (b68606292: these 33 files plus deps/premake/vulkan.lua, sdl2.lua and two more, 37 in all) because the line
+# below said they were machine-local. A deleted dependency travels a merge exactly like an added one, so every
+# merged tree lost the headers and CHECK 2 stopped at its own gate: `check_dep_paths: deps deps/vulkan: 1 file(s) a
+# project reads are missing, first deps/vulkan/include (iw4x.vcxproj)` - three merge rounds, while the worktree kept
+# answering pass on symlinks into a seed folder outside the repo (and this clone's info/exclude hid all 37 from
+# `git status`). Restored from the destination, byte for byte. The blanket rule is gone because it is the instrument
+# that made that deletion invisible; the narrower one keeps its original job - a stray seed drop or a hard-linked
+# game copy in this folder must never be stageable. iw4x32/tools/fetch_vulkan_headers.py stays the pin (version, URL,
+# SHA-256) and CI still runs it; on a matching tree it verifies and writes nothing.
+/deps/vulkan/*
+!/deps/vulkan/include
+!/deps/vulkan/LICENSE.md
+!/deps/vulkan/LICENSES
 
 # Private diagnostic evidence must never enter a source commit. Every such folder at the repo root is named
 # `_scratch*`, so one glob covers them all (2026-11-19, measured): a native CHECK planted its bad-case captures in

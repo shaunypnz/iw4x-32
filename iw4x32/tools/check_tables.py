@@ -31,6 +31,10 @@ def num(v):
 
 
 def table(text, name):
+    # a table with no entries is a nullptr in the header (no zero-length arrays in C++): the component walks it
+    # by its constexpr count, which is 0, so an empty row list is the honest reading
+    if re.search(r"static const [A-Za-z0-9_]+\* const %s = nullptr;" % name, text):
+        return []
     m = re.search(r"static const [A-Za-z0-9_]+ %s\[\] = \{(.*?)\n  \};" % name, text, re.S)
     if not m:
         raise SystemExit("IW4x32Tables.hpp: no %s table" % name)
@@ -278,6 +282,53 @@ def main():
         want(pool[val(r[1]):val(r[1]) + val(r[2])] == bytes.fromhex(j["replaced"]), "hook 0x%x: replaced bytes" % num(j["va"]))
         want(val(r[3]) == ROLE[j["role"]], "hook 0x%x: role" % num(j["va"]))
 
+    # ---- IW4x-32 wide regions: an instruction that grew because its per-player count left the byte form ----
+    jwide = src.get("wide_patches", [])
+    wides, wfix = [], []
+    if jwide:
+        wides = table(text, "IW4x32_Wide")
+        wfix = table(text, "IW4x32_WideFixups")
+        want(len(wides) == len(jwide), "wide regions: %d in the header, %d in the json" % (len(wides), len(jwide)))
+        nfix, regions = 0, []
+        for r, j in zip(wides, jwide):
+            rep, stub = bytes.fromhex(j["replaced"]), bytes.fromhex(j["stub"])
+            va, back = num(j["va"]), num(j["back"])
+            want((val(r[0]), val(r[3])) == (va, back), "wide 0x%x: va/back %s %s != %s %s" %
+                 (va, r[0], r[3], j["va"], j["back"]))
+            want((val(r[4]), val(r[5])) == (len(rep), len(stub)),
+                 "wide 0x%x: lengths %s %s != %d %d" % (va, r[4], r[5], len(rep), len(stub)))
+            want(pool[val(r[1]):val(r[1]) + len(rep)] == rep, "wide 0x%x: replaced bytes" % va)
+            want(pool[val(r[2]):val(r[2]) + len(stub)] == stub, "wide 0x%x: stub bytes" % va)
+            want((val(r[6]), val(r[7])) == (ROLE[j["role"]], 1 if j.get("dual") else 0),
+                 "wide 0x%x: role/dual" % va)
+            want(len(rep) >= 5, "wide 0x%x: %d replaced bytes - the jmp alone is 5" % (va, len(rep)))
+            want(stub != rep, "wide 0x%x: its stub replays the pristine bytes" % va)
+            fx = j.get("fixups", [])
+            want((val(r[8]), val(r[9])) == (nfix, len(fx)),
+                 "wide 0x%x: fixup block %s %s != %d %d" % (va, r[8], r[9], nfix, len(fx)))
+            for f, row in zip(fx, wfix[val(r[8]):val(r[8]) + len(fx)]):
+                want((val(row[0]), val(row[1]), val(row[2])) == (f["at"], f["past"], num(f["target"])),
+                     "wide 0x%x: fixup %s != %s..%s %s" % (va, row, f["at"], f["past"], f["target"]))
+                want(val(row[1]) <= len(stub), "wide 0x%x: fixup ends past its stub" % va)
+                # a branch the stub re-bases must not jump back into the region it left: the bytes there are
+                # already the jmp, so the branch would land in the redirect and loop
+                want(not (va <= num(f["target"]) < back), "wide 0x%x: fixup %s jumps back into its own region" %
+                     (va, f["target"]))
+            nfix += len(fx)
+            regions.append((va, back))
+        want(len(wfix) == nfix, "wide fixups: %d in the header, %d in the json" % (len(wfix), nfix))
+        # the redirect clobbers its whole region: no region may cover another region or any in-place patch
+        regions.sort()
+        for (alo, ahi), (blo, bhi) in zip(regions, regions[1:]):
+            want(ahi <= blo, "wide regions 0x%x and 0x%x overlap" % (alo, blo))
+        # {va, oldFirst, newFirst, len, ...} for the byte patches, {va, replacedFirst, replacedLen, ...} for hooks
+        for kind, rows, lenidx in (("code patch", patches, 3), ("cvar domain", cvars, 3), ("hook", hooks, 2)):
+            for r in rows:
+                va, ln = val(r[0]), val(r[lenidx])
+                for lo, hi in regions:
+                    want(not (va < hi and va + ln > lo),
+                         "wide region 0x%x covers the %s at 0x%x" % (lo, kind, va))
+
     # ---- the script-variable pool (IW4x-32) ----
     psec = src.get("pool")
     paddr, pconst = [], []
@@ -402,12 +453,12 @@ def main():
 
     # ---- counts per kind and per role ----
     kinds = [("arrays", arrays, 6), ("cvar domains", cvars, 4), ("size constants", sizes, 4),
-             ("code patches", patches, 4), ("hooks", hooks, 3)]
+             ("code patches", patches, 4), ("hooks", hooks, 3), ("wide", wides, 6)]
     for name, rows, roleidx in kinds:
         got = counts(rows, roleidx)
         exp = {}
         for j in src[{"arrays": "arrays", "cvar domains": "cvar_domains", "size constants": "size_constants",
-                      "code patches": "code_patches", "hooks": "hooks"}[name]]:
+                      "code patches": "code_patches", "hooks": "hooks", "wide": "wide_patches"}[name]]:
             exp[ROLE[j["role"]]] = exp.get(ROLE[j["role"]], 0) + 1
         want(got == exp, "%s per role: %s != %s" % (name, got, exp))
     got_op = {}
@@ -423,7 +474,8 @@ def main():
     # ---- the constexpr counts must match the tables ----
     pool_kinds = (("PoolAddresses", paddr), ("PoolConstants", pconst)) if psec else ()
     for name, rows in (("Arrays", arrays), ("Operands", operands), ("CvarDomains", cvars),
-                       ("SizeConstants", sizes), ("CodePatches", patches), ("Hooks", hooks)) + pool_kinds:
+                       ("SizeConstants", sizes), ("CodePatches", patches), ("Hooks", hooks),
+                       ("Wide", wides), ("WideFixups", wfix)) + pool_kinds:
         m = re.search(r"IW4x32_%sCount = (\d+);" % name, text)
         want(m is not None and int(m.group(1)) == len(rows), "IW4x32_%sCount != %d" % (name, len(rows)))
     m = re.search(r"IW4x32_DualCount = (\d+);", text)
@@ -441,8 +493,8 @@ def main():
             print("  " + b)
         return 1
     print("check_tables: ok - %d arrays, %d operands, %d cvar domains, %d size constants, "
-          "%d code patches, %d hooks match engine_patches.json" %
-          (len(arrays), len(operands), len(cvars), len(sizes), len(patches), len(hooks))
+          "%d code patches, %d hooks, %d wide regions match engine_patches.json" %
+          (len(arrays), len(operands), len(cvars), len(sizes), len(patches), len(hooks), len(wides))
           + (", %d pool addresses, %d pool constants" % (len(paddr), len(pconst)) if psec else ""))
     return 0
 
@@ -490,6 +542,15 @@ def check_against_exe(src, path, bad):
     for h in src["hooks"]:
         want(at(num(h["va"]), len(bytes.fromhex(h["replaced"]))) == bytes.fromhex(h["replaced"]),
              "exe: bytes at 0x%x are not the hook %s bytes being replaced" % (num(h["va"]), h["stub"]))
+    # a wide region is judged by the pristine bytes it replaces: the component re-reads exactly these before it
+    # writes the redirect, and the stub has to replay them (one instruction in its wide form)
+    for w in src.get("wide_patches", []):
+        rep = bytes.fromhex(w["replaced"])
+        want(at(num(w["va"]), len(rep)) == rep,
+             "exe: bytes at 0x%x are not the wide region's %s replaced bytes" % (num(w["va"]), w["va"]))
+        for f in w.get("fixups", []):
+            want(num(w["back"]) <= num(f["target"]) or num(f["target"]) < num(w["va"]),
+                 "exe: wide %s fixup %s aims inside the region it left" % (w["va"], f["target"]))
     psec = src.get("pool")
     if psec:
         for s in psec["address_sites"] + psec["constant_sites"]:
