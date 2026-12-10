@@ -4,13 +4,13 @@
 
 ### Modern Warfare 2 multiplayer, but way bigger.
 
-**Up to 128 players on one server, bots included.** Same 2009 maps, guns and killstreaks, with a lot more people in them.
+**Up to <!--iw4x32:slots-->128<!--/iw4x32:slots--> players on one server, bots included.** Same 2009 maps, guns and killstreaks, with a lot more people in them.
 
 [![Latest release](https://img.shields.io/github/v/release/shaunypnz/iw4x-32?label=latest&style=for-the-badge)](https://github.com/shaunypnz/iw4x-32/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/shaunypnz/iw4x-32/total?style=for-the-badge)](https://github.com/shaunypnz/iw4x-32/releases)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=for-the-badge)](LICENSE)
 
-**[⬇ Download the latest release](https://github.com/shaunypnz/iw4x-32/releases/latest)** · [What's new](iw4x32/RELEASE_NOTES.md) · [Host a server](#host-a-server) · [Coming next](#-coming-next)
+**[⬇ Download <!--iw4x32:version-->v2.55-r5510<!--/iw4x32:version-->](https://github.com/shaunypnz/iw4x-32/releases/latest)** · built on IW4x <!--iw4x32:iw4x-->r5510<!--/iw4x32:iw4x--> · [What's new](iw4x32/RELEASE_NOTES.md) · [Host a server](#host-a-server) · [What we change](#-what-we-change-in-iw4x) · [Coming next](#-coming-next)
 
 </div>
 
@@ -18,12 +18,12 @@
 
 ## Why IW4x-32?
 
-Stock MW2 stops at 18 players. IW4x-32 lifts the cap to **128**. Scrapyard turns into a war zone, Rust becomes a
+Stock MW2 stops at 18 players. IW4x-32 lifts the cap to **<!--iw4x32:slots-->128<!--/iw4x32:slots-->**. Scrapyard turns into a war zone, Rust becomes a
 meat grinder, and Wasteland finally has enough people to fill it.
 
 |  |  |
 |---|---|
-| 🎯 **128-player servers** | Scoreboard, minimap, kill feed, voice and killstreaks all handle a full 128-player lobby. |
+| 🎯 **<!--iw4x32:slots-->128<!--/iw4x32:slots-->-player servers** | Scoreboard, minimap, kill feed, voice and killstreaks all handle a full <!--iw4x32:slots-->128<!--/iw4x32:slots-->-player lobby. |
 | 🤖 **Fill it with bots** | Bots fill the empty slots, so a big server never feels empty. `spawnBot 10` and go. |
 | 🔁 **Still plays normal IW4x** | Join ordinary 18-player IW4x servers with the same install. Nothing breaks. |
 | 📦 **One file, official exe** | IW4x-32 is a single `iw4x.dll` on top of a normal IW4x install. Your `iw4x.exe` stays the official one. |
@@ -41,13 +41,11 @@ You only need **Call of Duty: Modern Warfare 2 (2009) from Steam**. Everything e
 The first start finds your game, installs official IW4x with the [official IW4x launcher](https://github.com/iw4x/launcher),
 adds IW4x-32 and puts an **IW4x-32** shortcut on your desktop. From then on the shortcut opens a menu:
 
-```
-[1] Play IW4x-32          IW4x-32 servers up to 128 players, and normal ones
-[2] Play vanilla IW4x     the official IW4x
-[3] Host a 128-player server
-[4] Host a normal IW4x server
-[5] Uninstall IW4x-32
-```
+1. **Play IW4x-32**: IW4x-32 servers up to <!--iw4x32:slots-->128<!--/iw4x32:slots--> players, and normal ones
+2. **Play vanilla IW4x**: the official IW4x
+3. **Host a <!--iw4x32:slots-->128<!--/iw4x32:slots-->-player server**
+4. **Host a normal IW4x server**
+5. **Uninstall IW4x-32**
 
 `IW4x-32.bat` / `IW4x-32.sh` also works downloaded on its own from the release page; it fetches the rest itself.
 
@@ -65,9 +63,80 @@ There's a lot happening behind the scenes. A few things we're working on, with n
 - **🎨 A modern renderer.** A new graphics backend with upscaling, HDR and proper ultrawide support. MW2 hasn't looked like this before.
 - **🐧 Native Linux.** Running natively instead of through Wine.
 - **🗳️ Better big-lobby play.** Map voting, squads, and a scoreboard and match stats that actually fit 100+ players.
-- **🧨 Something much, much bigger.** 128 isn't the end goal. That's all we'll say for now.
+- **🧨 Something much, much bigger.** <!--iw4x32:slots-->128<!--/iw4x32:slots--> isn't the end goal. That's all we'll say for now.
 
 ⭐ **Star or watch the repo** to see these land as they ship.
+
+## 🔧 What we change in IW4x
+
+<!--iw4x32:patches-->
+IW4x-32 isn't a separate game. It's **official IW4x r5510** with a short list of changes on top. Each time IW4x releases an update, the same changes are applied again to the new version, rebuilt from this source and tested on full servers before anything ships. *This section is rewritten automatically with every release.*
+
+| | What we change | Why |
+|---|---|---|
+| **🎯 Player limit** | The max-players number goes from 18 to **128**. | Everything IW4x sizes by it (scoreboard, voice, clan tags, server browser) follows on its own. |
+| **⚙️ Game engine** | At start-up, in memory: 15 per-player tables are made bigger, 963 places that use them are pointed at the new ones, plus 96 small code fixes and 14 hooks. | The game's `.exe` was built for 18 players. The file on disk stays the official one. |
+| **🌐 Servers & networking** | Status queries, the server browser and dedicated-server networking count past 18. | So big servers show up, fill up and keep up. Normal 18-player servers still work. |
+| **🎮 Gameplay** | Voice mute, vote-kick, UAV, weapon loading and game scripts read the bigger player tables. | Without this, players above #18 would be muted, kicked or shown wrong. |
+| **🤖 Bots** | Faster built-in helpers for bot aiming and routing. | So dozens of bots fit in the game's script memory. |
+| **🔒 Updates & privacy** | Loads the IW4x-32 parts, updates from IW4x-32's own signed channel, crash reports stay off. | You get IW4x-32 updates, and nothing is uploaded. |
+| **🧪 Experimental** | Groundwork for what's coming next. | Off by default: it does nothing in normal play. |
+
+**On every IW4x update:**
+1. The new official IW4x is merged in.
+2. Our changes are applied on top again. Each one is marked `IW4x-32:` in the source, so they are easy to find.
+3. The DLL is built from this public source, and a clean copy of the published tree must build the same DLL.
+4. It's live-tested on real servers, from 32 up to 128 slots, with bots and a real player, and on a normal IW4x server.
+5. Only then is it released, and the launchers update themselves.
+
+<details><summary><b>Every file we touch</b>: 19 IW4x files changed, 22 files of our own</summary>
+
+| File | Area | Changes | |
+|---|---|---:|---|
+| `src/Components/Loader.cpp` | 🔒 Updates & privacy | 3 | IW4x file |
+| `src/Components/Modules/Dedicated.cpp` | 🌐 Servers & networking | 3 | IW4x file |
+| `src/Components/Modules/Dedicated.hpp` | 🌐 Servers & networking | 2 | IW4x file |
+| `src/Components/Modules/Exception.cpp` | 🔒 Updates & privacy | 1 | IW4x file |
+| `src/Components/Modules/ForceUAV.cpp` | 🎮 Gameplay | 2 | IW4x file |
+| `src/Components/Modules/ForceUAV.hpp` | 🎮 Gameplay | 1 | IW4x file |
+| `src/Components/Modules/GSC/ScriptPatches.cpp` | 🎮 Gameplay | 2 | IW4x file |
+| `src/Components/Modules/Network.cpp` | 🌐 Servers & networking | 9 | IW4x file |
+| `src/Components/Modules/Network.hpp` | 🌐 Servers & networking | 6 | IW4x file |
+| `src/Components/Modules/Threading.cpp` | 🌐 Servers & networking | 3 | IW4x file |
+| `src/Components/Modules/Threading.hpp` | 🌐 Servers & networking | 1 | IW4x file |
+| `src/Components/Modules/Updater.cpp` | 🔒 Updates & privacy | 1 | IW4x file |
+| `src/Components/Modules/Voice.cpp` | 🎮 Gameplay | 1 | IW4x file |
+| `src/Components/Modules/Vote.cpp` | 🎮 Gameplay | 1 | IW4x file |
+| `src/Components/Modules/Weapon.cpp` | 🎮 Gameplay | 2 | IW4x file |
+| `src/Game/Functions.cpp` | 🎯 Player limit | 2 | IW4x file |
+| `src/Game/Functions.hpp` | 🎯 Player limit | 1 | IW4x file |
+| `src/Game/Server.cpp` | 🎯 Player limit | 1 | IW4x file |
+| `src/Utils/WebIO.cpp` | 🌐 Servers & networking | 1 | IW4x file |
+| `src/Components/Modules/IW4x32.cpp` | ⚙️ Game engine | 118 | ours |
+| `src/Components/Modules/IW4x32.hpp` | ⚙️ Game engine | 8 | ours |
+| `src/Components/Modules/IW4x32Bots.cpp` | 🤖 Bots | 1 | ours |
+| `src/Components/Modules/IW4x32Bots.hpp` | 🤖 Bots | 1 | ours |
+| `src/Components/Modules/IW4x32BotsCore.hpp` | 🤖 Bots | 1 | ours |
+| `src/Components/Modules/IW4x32Tables.hpp` | ⚙️ Game engine | 2 | ours |
+| `src/Components/Modules/RendererStatus.cpp` | 🧪 Experimental | 3 | ours |
+| `src/Components/Modules/RendererStatus.hpp` | 🧪 Experimental | 1 | ours |
+| `src/Components/Modules/RendererStatusTables.hpp` | 🧪 Experimental | 1 | ours |
+| `src/Components/Modules/VulkanAssetLoader.cpp` | 🧪 Experimental | 4 | ours |
+| `src/Components/Modules/VulkanAssetLoader.hpp` | 🧪 Experimental | 1 | ours |
+| `src/Components/Modules/VulkanBackend.cpp` | 🧪 Experimental | 1 | ours |
+| `src/Components/Modules/VulkanBackend.hpp` | 🧪 Experimental | 1 | ours |
+| `src/Components/Modules/VulkanDevice.cpp` | 🧪 Experimental | 1 | ours |
+| `src/Components/Modules/VulkanDevice.hpp` | 🧪 Experimental | 1 | ours |
+| `src/Components/Modules/VulkanResources.cpp` | 🧪 Experimental | 10 | ours |
+| `src/Components/Modules/VulkanResources.hpp` | 🧪 Experimental | 3 | ours |
+| `src/Components/Modules/VulkanShaderCompiler.cpp` | 🧪 Experimental | 1 | ours |
+| `src/Components/Modules/VulkanShaderCompiler.hpp` | 🧪 Experimental | 1 | ours |
+| `src/Utils/SDL2/VulkanSurface.cpp` | 🧪 Experimental | 1 | ours |
+| `src/Utils/SDL2/VulkanSurface.hpp` | 🧪 Experimental | 1 | ours |
+| `src/Vendor/Vulkan/README.md` | 🧪 Experimental | 1 | ours |
+
+</details>
+<!--/iw4x32:patches-->
 
 ## Is it safe?
 
