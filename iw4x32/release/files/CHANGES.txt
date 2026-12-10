@@ -1,3 +1,5 @@
+v2.56-r5510: IW4x r5510 - this kit is built for official IW4x r5510 and passed the live 128-player test.
+
 v2.55-r5510: IW4x r5510 (now up to 128 players) - this kit is built for official IW4x r5510 and passed the live 128-player test.
     - Fix Attach() to use System32 rundll32.exe
     - Fix LoadServerCache() to not modify OnlineList

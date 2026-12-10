@@ -10,7 +10,7 @@
 [![Downloads](https://img.shields.io/github/downloads/shaunypnz/iw4x-32/total?style=for-the-badge)](https://github.com/shaunypnz/iw4x-32/releases)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=for-the-badge)](LICENSE)
 
-**[⬇ Download <!--iw4x32:version-->v2.55-r5510<!--/iw4x32:version-->](https://github.com/shaunypnz/iw4x-32/releases/latest)** · built on IW4x <!--iw4x32:iw4x-->r5510<!--/iw4x32:iw4x--> · [What's new](iw4x32/RELEASE_NOTES.md) · [Host a server](#host-a-server) · [What we change](#-what-we-change-in-iw4x) · [Coming next](#-coming-next)
+**[⬇ Download <!--iw4x32:version-->v2.56-r5510<!--/iw4x32:version-->](https://github.com/shaunypnz/iw4x-32/releases/latest)** · built on IW4x <!--iw4x32:iw4x-->r5510<!--/iw4x32:iw4x--> · [What's new](iw4x32/RELEASE_NOTES.md) · [Host a server](#host-a-server) · [What we change](#-what-we-change-in-iw4x) · [Coming next](#-coming-next)
 
 </div>
 
