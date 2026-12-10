@@ -1,45 +1,102 @@
-# IW4x-32 — 32-player IW4x
+<div align="center">
 
-**IW4x-32 is a fork of [iw4x/iw4x-client](https://github.com/iw4x/iw4x-client) remixed with the original
-[IW4x-32 mod](https://github.com/shaunypnz/iw4x-32-old): 32 players on Modern Warfare 2 multiplayer instead of 18.**
+# IW4x-32
 
-## Install - play or host 32-player IW4x
+### Modern Warfare 2 multiplayer, but way bigger.
 
-**[Download the latest release](https://github.com/shaunypnz/iw4x-32/releases/latest)** (`IW4x-32-<version>.zip`), extract
-it anywhere, then:
+**Up to 128 players on one server, bots included.** Same 2009 maps, guns and killstreaks, with a lot more people in them.
 
-| Windows | Linux / Steam Deck (Proton or Wine) |
+[![Latest release](https://img.shields.io/github/v/release/shaunypnz/iw4x-32?label=latest&style=for-the-badge)](https://github.com/shaunypnz/iw4x-32/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/shaunypnz/iw4x-32/total?style=for-the-badge)](https://github.com/shaunypnz/iw4x-32/releases)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=for-the-badge)](LICENSE)
+
+**[⬇ Download the latest release](https://github.com/shaunypnz/iw4x-32/releases/latest)** · [What's new](iw4x32/RELEASE_NOTES.md) · [Host a server](#host-a-server) · [Coming next](#-coming-next)
+
+</div>
+
+---
+
+## Why IW4x-32?
+
+Stock MW2 stops at 18 players. IW4x-32 lifts the cap to **128**. Scrapyard turns into a war zone, Rust becomes a
+meat grinder, and Wasteland finally has enough people to fill it.
+
+|  |  |
 |---|---|
-| double-click **`IW4x-32.bat`** | run **`./IW4x-32.sh`** |
+| 🎯 **128-player servers** | Scoreboard, minimap, kill feed, voice and killstreaks all handle a full 128-player lobby. |
+| 🤖 **Fill it with bots** | Bots fill the empty slots, so a big server never feels empty. `spawnBot 10` and go. |
+| 🔁 **Still plays normal IW4x** | Join ordinary 18-player IW4x servers with the same install. Nothing breaks. |
+| 📦 **One file, official exe** | IW4x-32 is a single `iw4x.dll` on top of a normal IW4x install. Your `iw4x.exe` stays the official one. |
+| ⚡ **Updates itself** | Every release is built and live-tested on full servers before it ships, then installs itself. |
+| 🐧 **Windows, Linux, Steam Deck** | One zip. `.bat` on Windows, `.sh` on Linux and Steam Deck (Proton or Wine). |
 
-That's it. You only need Modern Warfare 2 (2009) from Steam. The first start finds the game, installs official IW4x with
-the [official IW4x launcher](https://github.com/iw4x/launcher), installs IW4x-32 and makes an **IW4x-32** shortcut. After
-that it is a menu: **play IW4x-32 / play vanilla IW4x / host a 32-player server / host a normal server / uninstall**,
-and it keeps IW4x-32 and IW4x up to date. `IW4x-32.bat` (or `.sh`) also works downloaded on its own from the release
-page - it fetches the rest itself.
+## Install
 
-Servers: pick "host" in the menu, or `IW4x-32.bat --server 28961`. The first start makes `userraw\server_iw4x32.cfg`
-in the game folder (server name, rcon password, map rotation); forward the port (UDP, default 28960); `spawnBot 10` in
-the console adds bots. More: `README.txt` in the zip.
+You only need **Call of Duty: Modern Warfare 2 (2009) from Steam**. Everything else is installed for you.
 
-## About
-
-| | |
+| Windows | Linux / Steam Deck |
 |---|---|
-| **What it is** | The real IW4x client source, with the IW4x-32 changes applied on top as ordinary commits (search the code for `IW4x-32:`), so it stays easy to follow and to rebase on new IW4x releases. |
-| **What's different** | Up to **32 players** per server (bots included); the scoreboard, minimap, voice, clan tags, card titles and server browser all handle 32. Joining normal 18-player IW4x servers keeps working. |
-| **Goal of v2.0** | **One `iw4x.dll` does everything**: no patched `iw4x.exe`. The engine's 18-player limits are lifted in memory at start-up by the `IW4x32` component - drop the DLL into a normal IW4x install and you have 32-player IW4x - `IW4x-32.bat` / `IW4x-32.sh` do exactly that. |
-| **Where v1.x lives** | The original binary-patched releases (v1.0-v1.2), installers and the IW4x integration kit: **[shaunypnz/iw4x-32-old](https://github.com/shaunypnz/iw4x-32-old)**. Installed players keep auto-updating; nothing to do. |
-| **Branches** | `iw4x-32` (default) = upstream IW4x + IW4x-32. `main` = the updater channel (`latest.json` only). |
-| **Releases** | Published by GitHub Actions from version tags (`v2.0`, ...): `IW4x-32-<version>.zip` (client + server kit), the two launcher scripts on their own, `latest.json` and `iw4x.dll`. |
-| **Crash reports** | IW4x-32 builds are generated without a Sentry DSN, so upstream's crash reporting stays off and nothing is uploaded. Pass `--sentry-dsn=` to premake if you want it. |
+| Extract the zip, double-click **`IW4x-32.bat`** | Extract the zip, run **`./IW4x-32.sh`** |
 
-### For the IW4x team
-Every change is tagged `IW4x-32:` in the source; the engine changes are described entry by entry in
-[`iw4x32/reference/`](iw4x32/reference/README.md) (the patch tables, each tagged `role: client` or `role: server`).
-Everything here is GPL-3.0, like IW4x - take whatever is useful.
+The first start finds your game, installs official IW4x with the [official IW4x launcher](https://github.com/iw4x/launcher),
+adds IW4x-32 and puts an **IW4x-32** shortcut on your desktop. From then on the shortcut opens a menu:
 
-Credits: the IW4x team for IW4x; IW4x-32 by shaunypnz (see the original repo's AI_CREDITS.txt).
+```
+[1] Play IW4x-32          IW4x-32 servers up to 128 players, and normal ones
+[2] Play vanilla IW4x     the official IW4x
+[3] Host a 128-player server
+[4] Host a normal IW4x server
+[5] Uninstall IW4x-32
+```
+
+`IW4x-32.bat` / `IW4x-32.sh` also works downloaded on its own from the release page; it fetches the rest itself.
+
+## Host a server
+
+Pick **[3]** in the menu, or run `IW4x-32.bat --server 28961`. The first start creates `userraw\server_iw4x32.cfg` in your
+game folder (server name, rcon password, map rotation). Forward the port (UDP, default 28960) and type `spawnBot 10` in
+the console to add bots. IW4x-32 servers show up in the in-game server browser. More in `README.txt` inside the zip.
+
+## 🔭 Coming next
+
+There's a lot happening behind the scenes. A few things we're working on, with no dates promised:
+
+- **🖥️ A 64-bit client and server.** MW2 without the 32-bit memory ceiling, which is what's been holding the player count back.
+- **🎨 A modern renderer.** A new graphics backend with upscaling, HDR and proper ultrawide support. MW2 hasn't looked like this before.
+- **🐧 Native Linux.** Running natively instead of through Wine.
+- **🗳️ Better big-lobby play.** Map voting, squads, and a scoreboard and match stats that actually fit 100+ players.
+- **🧨 Something much, much bigger.** 128 isn't the end goal. That's all we'll say for now.
+
+⭐ **Star or watch the repo** to see these land as they ship.
+
+## Is it safe?
+
+- **Open source.** A fork of [iw4x/iw4x-client](https://github.com/iw4x/iw4x-client), GPL-3.0. The DLL in every release is
+  built from this repo, and `files\CHANGES.txt` explains every change it makes.
+- **Verified updates.** Every file's SHA-256 is in `files\SHA256SUMS.txt`, and updates are checked against those hashes
+  before anything is replaced.
+- **Light touch.** It only writes to your game folder (one DLL, with the official one backed up) plus a shortcut. No
+  services, no registry.
+- **No telemetry.** IW4x-32 builds have no crash-report DSN, so upstream's Sentry reporting stays off and nothing is uploaded.
+
+<details>
+<summary><b>For developers and the IW4x team</b></summary>
+
+- This is the real IW4x client source with the IW4x-32 changes applied on top as ordinary commits. Search the code for
+  `IW4x-32:` to find every one. That keeps it easy to follow and to rebase on new IW4x releases.
+- The engine's player limits are lifted in memory at start-up by the `IW4x32` component. There is no patched `iw4x.exe`.
+- The engine changes are documented entry by entry in [`iw4x32/reference/`](iw4x32/reference/README.md) (patch tables,
+  each tagged `role: client` or `role: server`).
+- **Branches:** `iw4x-32` (default) is upstream IW4x plus IW4x-32. `main` is the updater channel (`latest.json` only).
+- **Releases** are published by GitHub Actions from version tags: `IW4x-32-<version>.zip` (client and server kit), the
+  launcher scripts on their own, `latest.json` and `iw4x.dll`.
+- The original binary-patched v1.x releases live at [shaunypnz/iw4x-32-old](https://github.com/shaunypnz/iw4x-32-old).
+  Installed players keep auto-updating, with nothing to do.
+
+Everything here is GPL-3.0, like IW4x. Take whatever is useful.
+</details>
+
+**Credits:** the IW4x team for IW4x. IW4x-32 by shaunypnz.
 
 ---
 
