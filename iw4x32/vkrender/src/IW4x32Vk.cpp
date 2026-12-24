@@ -1,0 +1,386 @@
+#include "IW4x32Vk.hpp"
+#include "IW4x32Rays.hpp"
+#include "Components/Modules/Events.hpp"
+// IW4x-32 (task 1075): the MAIN-pipeline poll that tells the frame layer when a match is on.
+#include "Components/Modules/Scheduler.hpp"
+#include "Game/Client.hpp"
+#include <cstdlib> // IW4x-32: atoi for the command line's r_shadowQuality token
+// IW4x-32: r_shadowQuality's levels answer from the same table the lighting passes read, so the
+// console line and the renderer cannot disagree about what a level asks for.
+#include "Components/Modules/LightingShaders/lighting_math.h"
+
+extern "C"
+{
+#include "vkrender.h"
+// IW4x-32: the ray-tracing module's policy door (r_rtEffects, the caps answer) - vk_rt.h is the
+// mirror's plain-C header and vk_rt_vk.h the device probe's; neither pulls a Vulkan type in.
+#include "vk_rt.h"
+#include "vk_rt_vk.h"
+// IW4x-32: the frame layer's popup policy for the game's CreateWindowExA import (vkwin_frame.c),
+// installed below at Init - before the renderer, so before the engine's window exists.
+#include "vkwin_frame.h"
+}
+
+namespace Components
+{
+  const char* const IW4x32Vk::BACKENDS[3] = {"d3d9", "vulkan", nullptr};
+
+  static Dvar::Var RBackend;
+  static bool RBackendUp = false;   // IW4x-32: set once r_backend is registered (Events::OnDvarInit)
+  // IW4x-32: r_shadowQuality - 0 stock (the game's own map and filter), 1/2 a bigger sun map (2048/
+  // 4096) with PCF, 3 the PCSS blocker search and penumbra on top of the 4096 map.
+  static Dvar::Var RShadowQuality;
+  static bool RShadowQualityUp = false; // IW4x-32: same rule as RBackendUp: registered at OnDvarInit
+  // IW4x-32: r_rtEffects - which ray-traced effects the player asks for (bit 0 sun shadows, 1 AO,
+  // 2 reflections). 0 is the stock look and costs nothing; a GPU without ray queries (the test
+  // host's RX 570) reads the caps answer and runs feat/x64-modern-lighting whatever the bits say.
+  static Dvar::Var RRtEffects;
+  static bool RRtEffectsUp = false; // IW4x-32: same rule as RBackendUp: registered at OnDvarInit
+  // IW4x-32: what the command line's `+set r_shadowQuality N` asked for, or -1 nobody did. The same
+  // engine habit RBackendCmdLine guards: a +set's value runs to the next `+`, so the engine's own
+  // parse of it is not the number to trust when the renderer asks.
+  static int RShadowQualityCmdLine = -1;
+  // IW4x-32: what the command line's `+set r_backend X` asked for, or nullptr. The dvar alone cannot be
+  // trusted at the call: the engine gives a +set everything up to the next `+`, so the harness's
+  // `+set r_backend vulkan iw4x://127.0.0.1:29142` (connect URL last) made the value "vulkan iw4x://..."
+  // and strcmp said d3d9 (live test: "the dvar reads vulkan iw4x: at the call").
+  static const char* RBackendCmdLine = nullptr;
+
+  namespace
+  {
+    // The renderer's lines into the game console. It hands over one finished line with no newline of
+    // its own, and Logger::Print wants its format string to end with one.
+    void IW4x32VkLog(const char* line)
+    {
+      Logger::Print("{}\n", line);
+    }
+
+    // What r_backend says, asked by the renderer at the call and not before it: the game applies a
+    // `+set r_backend vulkan` from its own command line after this DLL was loaded, so a decision made
+    // here at load time would read the default of a dvar the player already overrode.
+    int IW4x32VkWanted()
+    {
+      return IW4x32Vk::Vulkan() ? 1 : 0;
+    }
+
+    // IW4x-32: the renderer's question at its sun-shadow path - the dvar's level, asked at the call
+    // (a dedicated server registers no dvar; a null policy on the renderer side answers 0 there).
+    int IW4x32VkShadowQuality()
+    {
+      if (!RShadowQualityUp)
+        return 0;
+
+      if (RShadowQualityCmdLine >= 0 && RShadowQuality.get<int>() != RShadowQualityCmdLine)
+      {
+        // The command line wins, as for r_backend: the game's own +set parse can carry whatever
+        // followed it on the line, and the level the player asked for is the one the renderer runs.
+        Logger::Print("r_shadowQuality: the dvar reads {} at the call but the command line asked for "
+                      "{} - using {}\n", RShadowQuality.get<int>(), RShadowQualityCmdLine, RShadowQualityCmdLine);
+        RShadowQuality.set(RShadowQualityCmdLine);
+      }
+
+      return RShadowQuality.get<int>();
+    }
+
+    // IW4x-32: the RT policy, pushed at the call like the two above read their dvars: the dvar's
+    // bits (asked), the device probe's answer (caps, vk_rt_vk.c at vkCreateDevice - 0 on the RX
+    // 570, which is the whole fallback rule in one argument), and whether a Vulkan device is open
+    // at all (dev - asked of vkrender_device_opened, NOT vkrender_available: a d3d9 start must not
+    // answer this question by loading vulkan-1.dll). Every LIGHTING answer is the modern-lighting
+    // path; RAY_QUERY needs the bit AND the caps. The lighting passes of this task are not wired
+    // yet, so today the push decides nothing on screen - but it decides it right, in one place.
+    void IW4x32VkRtAsk()
+    {
+      const int ask = RRtEffectsUp ? RRtEffects.get<int>() : 0;
+      const int caps = IW4X32VkRtCapable();
+      const int dev = vkrender_device_opened();
+
+      vk_rt_set_policy(ask, caps, dev);
+    }
+  } // namespace
+
+  bool IW4x32Vk::Vulkan()
+  {
+    // IW4x-32: nullptr until the engine's dvars are up (see the constructor) - that is a d3d9 answer.
+    if (!RBackendUp)
+      return false;
+
+    const char* dvar = RBackend.get<const char*>();
+    const char* asked = RBackendCmdLine ? RBackendCmdLine : dvar;
+
+    if (RBackendCmdLine && strcmp(dvar, RBackendCmdLine) != 0)
+    {
+      // The command line wins at the call and the dvar is put back to what it asked for, so `r_backend`
+      // typed in the console afterwards says what this start really runs.
+      Logger::Print("r_backend: the dvar reads {} at the call but the command line asked for {} - using {}\n",
+                    dvar, RBackendCmdLine, RBackendCmdLine);
+      RBackend.set(RBackendCmdLine);
+    }
+
+    return strcmp(asked, BACKENDS[1]) == 0;
+  }
+
+  void** IW4x32Vk::ImportSlot(HMODULE module_handle, const char* module, const char* function)
+  {
+    const auto* image = reinterpret_cast<const IMAGE_DOS_HEADER*>(module_handle);
+
+    if (image == nullptr || image->e_magic != IMAGE_DOS_SIGNATURE)
+      return nullptr;
+
+    const auto* base = reinterpret_cast<const std::byte*>(image);
+    const auto* headers = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + image->e_lfanew);
+
+    if (headers->Signature != IMAGE_NT_SIGNATURE)
+      return nullptr;
+
+    const auto& directory = headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+
+    if (directory.VirtualAddress == 0)
+      return nullptr;
+
+    for (auto* descriptor = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + directory.VirtualAddress);
+         descriptor->Name != 0; descriptor++)
+    {
+      if (_stricmp(reinterpret_cast<const char*>(base + descriptor->Name), module) != 0)
+        continue;
+
+      // An unbound import keeps its names in the lookup table only - the loader writes the addresses
+      // over the thunks the calls read - while a bound one carries both and the calls read FirstThunk.
+      // So the names come off whichever table still has them and the answer is always the FirstThunk
+      // slot, which is the one the jmp thunk in the game's code reads.
+      const auto* thunks = reinterpret_cast<const IMAGE_THUNK_DATA64*>(
+        base + (descriptor->OriginalFirstThunk != 0 ? descriptor->OriginalFirstThunk : descriptor->FirstThunk));
+      auto* slot = reinterpret_cast<void**>(const_cast<std::byte*>(base) + descriptor->FirstThunk);
+
+      for (; thunks->u1.AddressOfData != 0; thunks++, slot++)
+      {
+        if ((thunks->u1.Ordinal & IMAGE_ORDINAL_FLAG64) != 0)
+          continue;
+
+        // Every named import carries a 2-byte hint in front of the name.
+        const auto* named = reinterpret_cast<const char*>(base + (thunks->u1.AddressOfData & ~IMAGE_ORDINAL_FLAG64)) + 2;
+
+        if (strcmp(named, function) == 0)
+          return slot;
+      }
+    }
+
+    return nullptr;
+  }
+
+  IW4x32Vk::IW4x32Vk()
+  {
+    if (Dedicated::IsEnabled())
+      return;
+
+    // IW4x-32: everything below waits until the engine's dvar system is up, not the DLL load.
+    // Dvar_RegisterNew copies the name with CopyString, whose allocator lock the engine has not
+    // initialised yet at load time: the x64 client then waits on that lock forever with an empty
+    // console and never joins a server (2026-12-04, winedbg on the test box: main thread in
+    // Dvar_RegisterNew -> CopyString -> EnterCriticalSection, called from here). The renderer is
+    // created long after dvar init, so the import is still taken in time.
+    Events::OnDvarInit(Init);
+  }
+
+  void IW4x32Vk::Init()
+  {
+    RBackend = Dvar::Register<const char*>(
+      "r_backend", BACKENDS[0], Game::DVAR_NONE,
+      "Renderer: d3d9, or vulkan for the IW4x-32 Vulkan renderer");
+    RBackendUp = true;
+
+    // IW4x-32: the sun-shadow quality level. The engine clamps it to the table's range, and the
+    // level is handed to the renderer as a question (vkrender_shadow_quality), not a push: the game
+    // applies its own command line after this DLL was loaded, so the renderer must ask, not be told.
+    RShadowQuality = Dvar::Register<int>(
+      "r_shadowQuality", 0, 0, 3, Game::DVAR_NONE,
+      "Sun shadow quality: 0 stock map and hard edge, 1 2048 PCF, 2 4096 PCF, 3 4096 PCSS "
+      "(the PCSS pass draws with the Vulkan renderer's shadow step, not before)");
+    RShadowQualityUp = true;
+
+    // IW4x-32: r_rtEffects. 0 (the default) is the stock look and costs nothing; the bits ask for
+    // ray-traced sun shadows (1), AO (2) and reflections (4). Where the GPU has no ray queries the
+    // answer is feat/x64-modern-lighting whatever the bits say - the console line at device
+    // creation says which world this start lives in.
+    RRtEffects = Dvar::Register<int>("r_rtEffects", 0, 0, 7, Game::DVAR_NONE, "Ray-traced effects: bit 0 sun shadows, 1 ambient occlusion, 2 reflections; 0 = the modern lighting path (stock look)");
+    RRtEffectsUp = true;
+    IW4x32VkRtAsk(); // IW4x-32: defaults in - asked 0, no device yet: the policy starts stock
+
+    // IW4x-32 (task 1075): the frame layer's in-match gate. The engine's connection state is a
+    // question only this half can answer - CA_ACTIVE means joined, past the load screen, not the
+    // menu - and the renderer's IW4X32_VK_PERF line counts its seconds only while it is on. The
+    // MAIN pipeline runs once a frame with everything else, the menu included, so a disconnect
+    // clears the flag as surely as a join sets it; the frame layer itself never asks the engine.
+    Scheduler::Loop([]
+    {
+      const bool inMatch = Game::CL_GetLocalClientConnectionState(0) == Game::CA_ACTIVE;
+
+      vkwin_frame_ingame(inMatch ? 1 : 0);
+      IW4x32Rays::Frame(vkrender_answered() == 1 && RRtEffectsUp ? RRtEffects.get<int>() : 0, inMatch);
+    }, Scheduler::Pipeline::MAIN, std::chrono::milliseconds(250));
+
+    // IW4x-32 (2026-12-10): the command line's own r_backend token, read here because the engine's +set
+    // value runs to the next `+` and so can carry whatever follows it on the line (the connect URL, see
+    // RBackendCmdLine). Last one wins, as in the engine, and only a value BACKENDS names is taken.
+    if (const char* line = GetCommandLineA())
+    {
+      std::vector<std::string> tokens;
+      std::string cur;
+      bool quoted = false;
+
+      for (const char* c = line; ; c++)
+      {
+        if (*c == '"')
+          quoted = !quoted;
+        else if (*c == '\0' || (!quoted && (*c == ' ' || *c == '\t')))
+        {
+          if (!cur.empty())
+            tokens.push_back(cur);
+          cur.clear();
+          if (*c == '\0')
+            break;
+        }
+        else
+          cur += *c;
+      }
+
+      const char* wanted = nullptr;
+      int quality = -1; // IW4x-32: r_shadowQuality, asked from the same tokens
+
+      for (std::size_t i = 0; i + 2 < tokens.size(); i++)
+      {
+        const auto& cmd = tokens[i];
+
+        if ((cmd == "+set" || cmd == "+seta" || cmd == "set" || cmd == "seta") && _stricmp(tokens[i + 1].c_str(), "r_backend") == 0)
+        {
+          for (std::size_t b = 0; BACKENDS[b] != nullptr; b++)
+            if (_stricmp(tokens[i + 2].c_str(), BACKENDS[b]) == 0)
+              wanted = BACKENDS[b];
+        }
+        // IW4x-32: the same line's r_shadowQuality: last one wins, as in the engine, and only a
+        // level the table answers for is taken.
+        else if ((cmd == "+set" || cmd == "+seta" || cmd == "set" || cmd == "seta") &&
+                 _stricmp(tokens[i + 1].c_str(), "r_shadowQuality") == 0)
+        {
+          const int level = atoi(tokens[i + 2].c_str());
+
+          if (level >= 0 && level <= 3)
+            quality = level;
+        }
+      }
+
+      if (wanted != nullptr)
+      {
+        RBackend.set(wanted);
+        RBackendCmdLine = wanted;
+        Logger::Print("r_backend: {} from the command line, before the renderer is created\n", wanted);
+      }
+
+      // IW4x-32: r_shadowQuality, from the same tokens - and then what it means, in the player's own
+      // words, from the same table the renderer answers from. The line is plain about the half that
+      // does not run yet: a level that changes nothing on screen must not read like a promise kept,
+      // and this is the line a live run's console carries.
+      if (quality >= 0)
+      {
+        RShadowQuality.set(quality);
+        RShadowQualityCmdLine = quality;
+      }
+
+      const int level = RShadowQuality.get<int>();
+
+      if (level <= 0)
+        Logger::Print("r_shadowQuality: 0 - the game's own sun shadow (stock)\n");
+      else
+        Logger::Print("r_shadowQuality: {} - sun map {} texels, penumbra clamp {} - the renderer's "
+                      "sun-shadow step does not draw in this build yet, so the frame is the stock one\n",
+                      level, IW4x32Lighting::ShadowEdgeFor(level), IW4x32Lighting::ShadowMaxTexelsFor(level));
+    }
+
+    vkrender_set_logger(&IW4x32VkLog);
+    vkrender_set_policy(&IW4x32VkWanted);
+    vkrender_set_shadow_quality_policy(&IW4x32VkShadowQuality); // IW4x-32: r_shadowQuality
+
+    // The import is taken whatever r_backend says, and the renderer is opened only if it is asked
+    // for: what a d3d9 start pays for is the game's own call routed through one thunk of ours, while
+    // vulkan-1.dll is never even loaded. Opening the device here instead would make every normal
+    // start carry a Vulkan device it will not use - and a machine with no vulkan-1.dll, no Vulkan
+    // driver, or a driver that refuses our create info then says so in the game console at the call
+    // where it matters, and keeps the renderer it has.
+    //
+    // IW4x-32 (2026-12-10): the slot taken is THIS DLL's import, not the exe's. The client's D3D9Ex
+    // component (registered before us) replaces the game's own call in R_InitGraphicsApi
+    // (0x140032646) with R_InitDirect3D_Hk, and points the exe's IAT slot at its
+    // Direct3DCreate9Stub; both end in that stub's plain `Direct3DCreate9(sdk)`, which is a call
+    // through iw4x.dll's own import of d3d9.dll. The exe's slot is therefore never read: taking it
+    // (as step 1 did) logged "took ..." on every start while not one Direct3DCreate9 reached the
+    // stub, and a `+set r_backend vulkan` start drew with D3D9. Our own slot sits behind every path.
+    // With r_useD3D9Ex 1 the stub calls Direct3DCreate9Ex instead, which this does not answer - the
+    // stub below never logs then, and the line here says why.
+    HMODULE self = nullptr;
+
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCSTR>(&IW4x32Vk::Init), &self))
+    {
+      Logger::Print("r_backend: GetModuleHandleEx on iw4x.dll failed ({}), so no vulkan answer\n", GetLastError());
+      return;
+    }
+
+    void** slot = ImportSlot(self, "d3d9.dll", "Direct3DCreate9");
+
+    if (slot == nullptr)
+    {
+      Logger::Print("r_backend: iw4x.dll imports no d3d9.dll!Direct3DCreate9, so no vulkan answer\n");
+      return;
+    }
+
+    char why[256] = "";
+    void* previous = nullptr;
+
+    if (!vkrender_take_import(slot, &previous, why, sizeof(why)))
+    {
+      Logger::Print("r_backend: {}\n", why);
+      return;
+    }
+
+    Logger::Print("r_backend: the handover is iw4x.dll's own import slot (+0x{:x}); r_useD3D9Ex 1 bypasses it\n",
+                  reinterpret_cast<std::uintptr_t>(slot) - reinterpret_cast<std::uintptr_t>(self));
+
+    Logger::Print("r_backend: d3d9 ({} is the other answer, vulkan takes this import)\n",
+                  vkrender_version());
+
+    // IW4x-32 (2026-12-16, the reparenting-clip task): the game's window, decided before it exists.
+    // The harness hosts the client in a `wine explorer /desktop=<name>,1280x720` whose whole screen
+    // is the panel, and the engine's windowed r_displayMode 2 is a captioned window bigger than that
+    // - the desktop clips it and the hud-bounds gate sees part of the picture (t1797215876). Changing
+    // a window after it exists froze this box's Wine (moves t1797254847..t1797303560, one restyle
+    // t1797366002), so the frame layer takes the CreateWindowExA import instead and hands the window
+    // maker r_displayMode 1's popup at (0,0) - under Wine only, game class + windowed style only.
+    //
+    // IW4x-32 (2026-12-17, run t1797470019): the same lesson as the Direct3DCreate9 handover above,
+    // learned twice. The EXE's slot was taken and logged, yet not ONE CreateWindowExA reached the
+    // stub and the window arrived captioned and clipped: the client's game window is made INSIDE
+    // this DLL - the Window module's CreateMainWindow answers the engine's window creation and calls
+    // user32 through iw4x.dll's own import. Ours is the slot that sits behind the game's call; the
+    // exe's stays taken too, as the second pair of hands for any window call that still travels
+    // that road (on a build without that redirect it would be the live one).
+    {
+      HMODULE windowImages[2] = {self, GetModuleHandleA(nullptr)};
+      int windowTaken = 0;
+
+      for (int i = 0; i < 2; i++)
+      {
+        char windowWhy[256] = "";
+        void** windowSlot =
+          windowImages[i] != nullptr ? ImportSlot(windowImages[i], "user32.dll", "CreateWindowExA") : nullptr;
+
+        if (windowSlot != nullptr && vkwin_take_window_import(windowSlot, nullptr, windowWhy, sizeof(windowWhy)))
+          windowTaken++;
+        else if (windowWhy[0] != '\0')
+          Logger::Print("vkframe popup: {}\n", windowWhy);
+      }
+
+      if (windowTaken == 0)
+        Logger::Print("vkframe popup: no user32!CreateWindowExA import to take, so the window stays as asked\n");
+    }
+  }
+}

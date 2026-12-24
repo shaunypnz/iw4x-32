@@ -9,11 +9,24 @@
 
 namespace Components
 {
-  SteamID Dedicated::PlayerGuids[18][2];
+  SteamID Dedicated::PlayerGuids[Game::MAX_CLIENTS][2]; // IW4x-32: one per player slot
 
   Dvar::Var Dedicated::SVLanOnly;
   Dvar::Var Dedicated::SVMOTD;
   Dvar::Var Dedicated::COMLogFilter;
+  Dvar::Var Dedicated::SnapFloor; // IW4x-32
+
+  // IW4x-32: the per-client snapshot interval, pinned to the engine's own field.
+  //
+  // SV_UserinfoChanged() works the interval out from that client's 'snaps' - 1000 / min(snaps, 30),
+  // 1000 when snaps is not a positive number - and stores it here (0x140237EF7 in the pinned x64
+  // image), then overwrites it: 50 ms with 'onlinegame' off, 100 ms with it on (the cmove at
+  // 0x140237F0D and the store at 0x140237F10). Upstream's PR-458 nops that store, so the field keeps
+  // the derived value; iw4x32_snap_floor is what the server gets to hold it to. The offset is pinned
+  // because the numbers written into Structs.hpp' client_s are the old x86 ones, and because a floor
+  // written to the wrong field is a server that quietly does nothing.
+  //
+  static_assert(offsetof(Game::client_s, snapshotMsec) == 0x212EC);
 
   const Game::dvar_t* Dedicated::com_dedicated;
 
@@ -152,6 +165,120 @@ namespace Components
     Network::SendCommand(master, "heartbeat", "IW4");
   }
 
+  // IW4x-32: the floor on the snapshot stream, in ms. With the port of upstream's PR-458 the
+  // interval belongs to the client: a snaps 30 client is sent one snapshot every 33 ms. That is what
+  // the engine already does with onlinegame off, so it is a stock stream - but this server holds
+  // Game::MAX_CLIENTS of those streams, where the image was cut for 18, so the same lever that makes
+  // a small lobby smoother multiplies into the uplink (and into the frame time the performance
+  // governor guards). The floor takes the faster of the two numbers: a client asking for less than
+  // the floor is followed exactly, a client asking for more is sent one every floor ms.
+  //
+  // It writes the same field the nopped store used to write, which is what SV_SendClientMessages()
+  // paces itself by. Nothing on the wire differs: no protocol, no connect string, no userinfo key,
+  // no checked file (docs-audit rule, 2026-11-29) - a client cannot tell a floored server from one
+  // running the stock 50 ms or 100 ms interval, and neither can a native server.
+  //
+  void Dedicated::ApplySnapshotFloor()
+  {
+    // Off is off, and off is one read of a dvar that may not exist yet: an unregistered Var reads as
+    // 0, and 0 means 'leave every client as it is', so a frame before dvar init behaves exactly like a
+    // build without this in it.
+    //
+    const int floorMsec = SnapFloor.get<int>();
+
+    if (floorMsec == 0)
+    {
+      return; // every client keeps the interval the game worked out for it, at most snaps 30
+    }
+
+    for (int i = 0; i < static_cast<int>(Game::MAX_CLIENTS); ++i)
+    {
+      auto& client = Game::svs_clients[i];
+
+      // Left alone on purpose: a slot that is not active, one whose interval the game has not worked
+      // out yet (0 - the connect handshake paces itself, and 0 is not a fast interval to lower), and
+      // one already at or past the floor.
+      //
+      if (client.header.state < Game::CS_ACTIVE || client.snapshotMsec == 0
+          || client.snapshotMsec >= floorMsec)
+      {
+        continue;
+      }
+
+      client.snapshotMsec = floorMsec;
+    }
+  }
+
+  // IW4x-32: snapstat - what this server's snapshot stream is actually set to, per slot. The port
+  // moves a number nobody can see from the game: 'did my server start sending faster' had no answer
+  // short of a debugger, and the floor is worth nothing if you cannot read which slots it decided.
+  // No names, only slot numbers.
+  //
+  void Dedicated::PrintSnapshotIntervals()
+  {
+    const int floorMsec = SnapFloor.get<int>();
+
+    if (!IsRunning())
+    {
+      Logger::Print("snapstat: no server running - iw4x32_snap_floor {} ms (0 = every client keeps the "
+                    "interval the game works out from its own snaps)\n", floorMsec);
+      return;
+    }
+
+    int active = 0, held = 0, quickest = 0;
+
+    for (int i = 0; i < static_cast<int>(Game::MAX_CLIENTS); ++i)
+    {
+      const auto& client = Game::svs_clients[i];
+
+      if (client.header.state < Game::CS_ACTIVE)
+      {
+        continue;
+      }
+
+      ++active;
+
+      const Utils::InfoString info(client.userinfo);
+      const int snaps = std::atoi(info.get("snaps").c_str());
+      const int msec = client.snapshotMsec;
+
+      if (msec == 0)
+      {
+        Logger::Print("snapstat: slot {} snaps {} - no interval worked out yet\n", i, snaps);
+        continue;
+      }
+
+      // What the client's own snaps is worth with nothing in the way: the same clamp the engine
+      // applies (at least 1, at most 30), so the line says which of the two numbers rules it.
+      //
+      int asked = snaps < 1 ? 1 : (snaps > 30 ? 30 : snaps);
+      const bool floorRules = floorMsec != 0 && msec >= floorMsec && floorMsec > 1000 / asked;
+
+      if (floorRules)
+      {
+        ++held;
+      }
+
+      if (quickest == 0 || msec < quickest)
+      {
+        quickest = msec;
+      }
+
+      Logger::Print("snapstat: slot {} snaps {} - one snapshot every {} ms, {:.1f} a second; {}\n",
+        i, snaps, msec, 1000.0 / static_cast<double>(msec),
+        floorMsec == 0 ? "the client's own snaps rules" :
+        (floorRules ? Utils::String::VA("the %i ms floor rules", floorMsec)
+                    : "the client's own snaps is slower, the floor does not apply"));
+    }
+
+    Logger::Print("snapstat: {} active of {}, iw4x32_snap_floor {} ms, {} held at the floor, quickest "
+                  "stream one every {} ms\n", active, static_cast<int>(Game::MAX_CLIENTS), floorMsec, held,
+      quickest);
+    Logger::Print("snapstat: a stock server sent every client one every 100 ms (onlinegame is always "
+                  "1 here); the port of upstream PR-458 leaves each client's own snaps in place, and "
+                  "the floor is the server's answer to it\n");
+  }
+
   Dedicated::Dedicated()
   {
     COMLogFilter = Dvar::Register<bool>("com_logFilter", true,
@@ -230,12 +357,14 @@ namespace Components
       //
       Utils::Hook::Set<BYTE>(0x14023A4EF, 0xEB);
 
-      // Send snapshots at the client's snaps rate
+      // IW4x-32: upstream's PR-458 - send each client snapshots at the rate IT asked for.
       //
-      // SV_UserinfoChanged() works out the snapshot interval from the client's
-      // snaps, but then overwrites it with 100 ms if onlinegame is set and
-      // 50 ms otherwise. We always set onlinegame, so clients would only get
-      // 10 snapshots a second. Skip the store that overwrites it.
+      // SV_UserinfoChanged() works the interval out from that client's 'snaps' and stores it, and
+      // then overwrites it: 100 ms with 'onlinegame' set, 50 ms without it. PostInitialization()
+      // always sets onlinegame, so a dedicated server here sent every client 10 snapshots a second
+      // and the 'snaps 30' it sets below never reached the wire. Nopping the overwrite (six bytes,
+      // the store at 0x140237F10; verified against the pinned image by check_snap.py) leaves the
+      // derived value in place - the stream the engine itself runs with onlinegame off, per client.
       //
       Utils::Hook::Nop(0x140237F10, 6);
 
@@ -267,6 +396,14 @@ namespace Components
       {
         SVMOTD = Dvar::Register<const char*>("sv_motd", "", Game::DVAR_NONE, "A custom message of the day for servers");
         SVLanOnly = Dvar::Register<bool>("sv_lanOnly", false, Game::DVAR_NONE, "Don't act as node");
+
+        // IW4x-32: the server's own say on the snapshot stream this component just handed to the
+        // clients (see ApplySnapshotFloor). 0 - the default - is what upstream's PR-458 does: every
+        // client gets exactly the rate it asked for.
+        //
+        SnapFloor = Dvar::Register<int>("iw4x32_snap_floor", 0, 0, 1000, Game::DVAR_NONE,
+          "Never send a client snapshots faster than one every this many ms; 0 (the default) is each "
+          "client's own snaps");
 
         static const char* g_dedicatedEnumNames[] =
         {
@@ -313,6 +450,12 @@ namespace Components
       // Heartbeats
       Scheduler::Once(Heartbeat, Scheduler::Pipeline::SERVER);
       Scheduler::Loop(Heartbeat, Scheduler::Pipeline::SERVER, 2min);
+
+      // IW4x-32: snapstat, and the floor it reads. The loop is the whole cost of the option when it
+      // is off: one dvar read per server frame, no walk of the client array.
+      //
+      Command::Add("snapstat", PrintSnapshotIntervals);
+      Scheduler::Loop(ApplySnapshotFloor, Scheduler::Pipeline::SERVER);
     }
     else
     {
@@ -325,7 +468,9 @@ namespace Components
       //
       ServerCommands::OnCommand(20, [](const Command::Params* params)
       {
-        for (int client = 0; client < 18; client++)
+        // IW4x-32: TransmitGuids() sends two ids for every slot of MAX_CLIENTS, so the reader follows the
+        // same constant - a fixed 18 here would drop the guid of every player above slot 17.
+        for (int client = 0; client < static_cast<int>(Game::MAX_CLIENTS); client++)
         {
           PlayerGuids[client][0].bits = std::strtoull(params->get(2 * client + 1), nullptr, 16);
           PlayerGuids[client][1].bits = std::strtoull(params->get(2 * client + 2), nullptr, 16);

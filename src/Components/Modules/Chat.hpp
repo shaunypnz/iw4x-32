@@ -23,6 +23,9 @@ namespace Components
     static bool IsMuted(const Game::gentity_s* ent);
     static bool IsMuted(const Game::client_s* cl);
 
+    // IW4x-32: a local-only chat line (the mute notifications), through the stock word-wrap path
+    static void CL_AddChatLine(const char* text);
+
   private:
     friend const char* (::Chat_EvaluateSay)(char* text, Game::gentity_s* player, int mode);
 

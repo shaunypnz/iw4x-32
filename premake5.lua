@@ -132,8 +132,18 @@ end
 
 -- Load the third-party targets.
 --
+-- Note that we skip sdl2 and vulkan: the 32-bit native line keeps those
+-- two scripts untracked in the shared checkout, and a fresh worktree of this one gets
+-- them linked into upstream/premake, where the loader above runs them and they die on
+-- the `dependencies` global only that line's premake setup defines. Nothing here names
+-- either library: the x64 DLL's window is the game's own HWND, and its Vulkan renderer
+-- (iw4x32/vkrender) takes every entry point from vulkan-1.dll at run time, with the
+-- headers vendored under iw4x32/vkrender/include. (Before r5550 this list also named
+-- iw4-open-formats, which upstream has dropped along with the zone tools.)
+--
 local targets = target_set.new (path.join (_MAIN_SCRIPT_DIR, "upstream"))
-targets:load (path.join (_MAIN_SCRIPT_DIR, "upstream/premake"))
+targets:load (path.join (_MAIN_SCRIPT_DIR, "upstream/premake"),
+              {"sdl2", "vulkan"})
 
 workspace "iw4x"
   location (build_directory)
@@ -213,12 +223,200 @@ workspace "iw4x"
     --
     -- @@ See if it links the 64-bit one.
     --
+    -- IW4x-32: LTCG off for the local test build. The whole-program code generation of
+    -- the Release DLL leaves link.exe at 1.9 G resident (sampled per-process VmHWM,
+    -- task-runs/ltcgoff_samples1.jsonl), which sits the bounded build scope at its own
+    -- MemoryHigh and gets the unit killed under slice pressure - the exit 137. The driver
+    -- script rewrites the element off the generated projects; "On" made it write
+    -- <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>, the
+    -- rewrite turned it into the invalid "false", and every sentry link died (measured,
+    -- task-runs/ltcgoff_build1.log). "Off" emits no element for either property, so the
+    -- rewrite finds nothing to poison, and it costs only codegen: no /GL, no /LTCG, no
+    -- step over 700 M (measured 1.8 G scope peak cold, task-runs/oomfix_r2_build1.log).
+    -- CI generates vs2022
+    -- and keeps its full-LTCG release DLL exactly as before; only the script's vs2026
+    -- generation is ours here.
+    --
     if not mingw then
-      linktimeoptimization "On"
+      if _ACTION ~= "vs2026" then
+        linktimeoptimization "On"
+      end
       linkoptions {"/IGNORE:4702"}
     end
 
   filter {}
+
+  -- IW4x-32: our own Vulkan renderer.
+  --
+  -- Behind r_backend it draws with a frame of our own: src/backend (the resource, shader, draw and
+  -- target layers) is compiled in since step 2, and src/vkwin_frame.c puts a swap chain on the
+  -- game's own window - so `+set r_backend vulkan` gets pixels, not an adapter answer with nothing
+  -- behind it. Note that it answers d3d9 rather than sitting on one: nothing here links
+  -- d3d9, DXVK or wined3d, and its Vulkan entry points come out of vulkan-1.dll at run time with
+  -- the headers vendored under iw4x32/vkrender/include, so the DLL keeps no import the client did
+  -- not already have.
+  --
+  -- It is its own project because it is C, every source of the DLL around it is C++ behind a
+  -- precompiled header that no source of this one can include, and the generated vtables are the
+  -- object's own - iw4x32/vkrender/tools/gen_vk_d3d9_slots.py writes them and
+  -- iw4x32/vkrender/tools/check_x64_vk.py compares them against the boundary file. The one file of
+  -- the renderer that does speak to the client (IW4x32Vk.cpp, the r_backend dvar and the import
+  -- handover) is compiled by the iw4x project below, so that it can use the component and dvar
+  -- machinery like any other module.
+  --
+  project "iw4x32-vkrender"
+    kind "StaticLib"
+    language "C"
+
+    -- IW4x-32 step 2: src/backend/ asserts its table invariants with _Static_assert (backend.c),
+    -- which this MSVC's DEFAULT C mode does not know - it parses the keyword as an identifier and
+    -- stops at the '<' of the expression (C2143). C17 is what the 32-bit native line already
+    -- compiles these files with, and the vendored Vulkan/D3D9 headers are clean in it.
+    --
+    cdialect "C17"
+
+    -- Step 2 is live for the drawing code: src/backend/*.c is the ported renderer (vk_sys.h and
+    -- vk_port.c gave it the Windows answers - SRWLOCK for pthread, vulkan-1.dll for dlopen, the
+    -- game console for printf) and vkrender_device.c's Direct3DCreate9 hands out the backend's
+    -- object, so the glob compiles it. The three places where D3D9 lays a struct out differently
+    -- once a pointer is 8 bytes are answered per ABI inside it, with a sizeof(void*) guard that
+    -- stops the build if the branch and the pointer ever disagree. The one file the glob does NOT
+    -- take is vk_backend.c: that is the 32-bit native loader's test-pattern probe, written against
+    -- SDL and dlfcn, and it renders nothing the DLL presents - this DLL makes its frame on the
+    -- game's HWND instead, in src/vkwin_frame.c. src/post stays "source of record": the post chain
+    -- is ported with the passes that need it (r5423 lighting is one of them), not before.
+
+    --
+    -- IW4x-32: a NEW source here is picked up by the glob, and by nothing else: the build script's
+    -- "did the file list change" stamp covers src/ and this file (build_iw4x_fork.sh: git ls-files src
+    -- premake5.lua), so a file added under iw4x32/ leaves the old project files in place and the new
+    -- source uncompiled - an unresolved external at link if the DLL refers to it, and silence if it
+    -- does not. This comment is the line that moves the stamp.
+    --
+    -- IW4x-32: moved on 2026-12-16 for src/vk_present_framegen.c, the frame generator's own unit. It
+    -- arrived from the overlay after the last regeneration, so the glob had never seen it, and the
+    -- nine vk_framegen_* entry points that vk_d3d9.c, vk_target.c and vkwin_frame.c call had no
+    -- definition in iw4x32-vkrender.lib - nine unresolved externals at link (measured: every one of
+    -- the nine is defined in that .c, comm of the referenced against the defined set, empty). It is
+    -- the overlay's file, so it joins through the glob and NOT through a files{} entry - the src/post
+    -- rule above: an entry the tree does not have is a C1083 on the tree that lands this branch.
+    -- These words are what move the stamp and make the regeneration take it.
+    --
+    -- IW4x-32 (r_rtEffects, 2026-12-22): moved again for the ray-tracing module's two units, which
+    -- arrive the same way - src/vk_rt.c (the geometry mirror and its two queries) and src/vk_rt_vk.c
+    -- (the caps probe, the marker IW4x32-vkrt-x64) are overlay files the glob picks up and nothing
+    -- else lists, and vkrender_vk.c's create path plus IW4x32Vk.cpp's r_rtEffects call them. Left
+    -- unseen, the link dies on vk_rt_set_policy / IW4X32VkRtCapable / IW4X32VkRtDeviceHook, or - if
+    -- nobody called them yet - says nothing at all and ships the DLL without the RT module, which
+    -- is what iw4x32/vkrender/tools/check_rt.py's dll gate refuses.
+    --
+    files
+    {
+      "iw4x32/vkrender/src/*.c",
+      "iw4x32/vkrender/src/*.h",
+      "iw4x32/vkrender/src/*.inc",
+
+      -- IW4x-32: step 2, the drawing half - see the block comment above for what is ported and for
+      -- the one file the glob refuses. Its headers ride along so the project tree matches the disk.
+      --
+      "iw4x32/vkrender/src/backend/*.c",
+      "iw4x32/vkrender/src/backend/*.h",
+      "iw4x32/vkrender/src/backend/*.inc",
+
+      -- IW4x-32: src/post is the private overlay's - a task worktree gets its files as links, and
+      -- a fresh checkout of this branch (the tree the integration merges and builds in) has none
+      -- of them. A files{} entry a tree does not have is not skipped, it is C1083 on that tree:
+      -- listing post/mvfg_vk.c by name is what refused this branch's landing on 2026-12-10, the
+      -- merge build dying with "Cannot open source file ..\iw4x32\vkrender\src\post\mvfg_vk.c"
+      -- (measured both ways there, task-runs/fgen_r7_*). The frame generator's present path
+      -- (mvfg p2, 2026-12-17) needs the module LINKED, so it is listed - behind the one question
+      -- that makes the listing safe on every tree: does this tree have the file? Where it does,
+      -- mvfg_vk.c compiles and src/vk_present_framegen.c (tracked: the hooks in vk_target.c,
+      -- vk_d3d9.c and vkwin_frame.c reach it through it) compiles with it. Where it does not, the
+      -- present-path unit goes out with it - a tracked file referring to names no tree around it
+      -- defines is the same landing failure, wearing a link error instead of a compile one.
+
+      -- IW4x-32: the upscaler interface sits one level above src/ on purpose - it is what the client
+      -- project includes too (src/Components/Modules/Upscale.cpp asks the probe what a mode can do),
+      -- so it is not inside the renderer's own source folder. Listed here so the project carries it.
+      --
+      "iw4x32/vkrender/*.h"
+    }
+
+    -- IW4x-32 (mvfg p2): the generator module, asked of the DISK, not of a branch - see the
+    -- comment above the pair. This question is the stamp's moving line when the pair lands.
+    --
+    if os.isfile("iw4x32/vkrender/src/post/mvfg_vk.c") then
+      files
+      {
+        "iw4x32/vkrender/src/post/mvfg_vk.c",
+        "iw4x32/vkrender/src/post/mvfg_vk.h",
+        "iw4x32/vkrender/src/post/mvfg_spv.h",
+      }
+    else
+      removefiles
+      {
+        "iw4x32/vkrender/src/vk_present_framegen.c",
+      }
+    end
+
+    -- IW4x-32 step 2: the loader's SDL half, and nothing of this DLL's. It is the 32-bit line's
+    -- bring-up of a device, a surface and a swap chain on a window the loader made; here vk_res.c is
+    -- the device and vkwin_frame.c is the window. Compiling it would ask this project for SDL.
+    --
+    -- vkwin_seam.c is the superseded first cut of the same answer (2026-12-11): a second swap chain
+    -- on vkrender_vk.c's device - a different device from the one every image, pipeline and render
+    -- pass lives on, so its images could never take the frame's blit - and it defines the same two
+    -- seam hooks (vkrun_on_present, d3d9_display_state) that src/vkwin_frame.c answers for the whole
+    -- DLL. Out of the build with it: nothing calls vkwin_seam_init or vkwin_seam_present, and two
+    -- definitions of one hook is an LNK2005 the 6-minute build only finds at the very end.
+    --
+    removefiles
+    {
+      "iw4x32/vkrender/src/backend/vk_backend.c",
+      "iw4x32/vkrender/src/vkwin_seam.c"
+    }
+
+    -- The engine the renderer answers is the game's own, so it takes the same DirectX SDK headers
+    -- the client does (see upstream/premake/dxsdk.lua); the Vulkan ones are ours.
+    --
+    includedirs
+    {
+      "iw4x32/vkrender/src",
+      "iw4x32/vkrender/include"
+    }
+
+    -- IW4x-32: vk_backend.c is the native loader's probe, not a part of the DLL: SDL and dlfcn are
+    -- that loader's window and loader, and this project has neither (or both answered differently,
+    -- by vk_port.c). It is taken out of the glob, and nothing else in backend/ refers to it.
+    --
+    removefiles
+    {
+      "iw4x32/vkrender/src/backend/vk_backend.c",
+      "iw4x32/vkrender/src/backend/vk_backend.h"
+    }
+
+    -- strncpy and snprintf, which a C source has no bounds-checked spelling of that the C++ side
+    -- would also accept.
+    --
+    defines {"_CRT_SECURE_NO_WARNINGS"}
+
+    -- IW4x-32: vk_backend.c is the native loader's probe, not a part of the DLL: SDL and dlfcn are
+    -- that loader's window and loader, and this project has neither (or both answered differently,
+    -- by vk_port.c). It is taken out of the glob, and nothing else in backend/ refers to it.
+    --
+    removefiles
+    {
+      "iw4x32/vkrender/src/backend/vk_backend.c",
+      "iw4x32/vkrender/src/backend/vk_backend.h"
+    }
+
+    -- IW4x-32: step 2's backend.c pins its generated tables with _Static_assert - C11, which
+    -- MSVC's default C mode is not (backend.c(22,42): C2143 at the assert's '<', r5423 lighting
+    -- review build, gtao_rev_build2.log). /std:c17 for this project only; every C source of it
+    -- compiled under the old default before, and c17 is a superset of what they used.
+    --
+    buildoptions {"/std:c17"}
 
 project "iw4x"
   kind "SharedLib"
@@ -245,6 +443,7 @@ project "iw4x"
     "gdi32",
     "hid",
     "iphlpapi",
+    "iw4x32-vkrender",
     "ksuser",
     "ntdll",
     "ole32",
@@ -263,7 +462,15 @@ project "iw4x"
     "src/**.rc",
     "src/**.hpp",
     "src/**.cpp",
-    "src/**.asm"
+    "src/**.asm",
+
+    -- IW4x-32: the renderer's one client-facing file. It lives with the renderer, not with the
+    -- modules, so that the private tree stays in one piece (see the iw4x32-vkrender project).
+    --
+    "iw4x32/vkrender/src/IW4x32Vk.cpp",
+    "iw4x32/vkrender/src/IW4x32Vk.hpp",
+    "iw4x32/vkrender/src/IW4x32Rays.cpp",
+    "iw4x32/vkrender/src/IW4x32Rays.hpp"
   }
 
   -- OpenAssetTools shim.
@@ -317,7 +524,11 @@ project "iw4x"
   includedirs
   {
     generated_directory,
-    "src"
+    "src",
+
+    -- IW4x-32: vkrender.h, for the r_backend file above.
+    --
+    "iw4x32/vkrender/src"
   }
 
   -- Spell the generated directory with $(ProjectDir) as well, which the

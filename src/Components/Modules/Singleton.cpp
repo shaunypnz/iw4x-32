@@ -4,6 +4,16 @@
 
 #include <version.hpp>
 
+// IW4x-32: the --version text is read by the player too (see Branding.cpp; same fallback there)
+#if !defined(IW4X32_VERSION_STR) && defined(__has_include) && __has_include(<version.h>)
+#include <version.h>
+#endif
+#if defined(IW4X32_VERSION_STR)
+#define IW4X32_NAME IW4X32_VERSION_STR
+#else
+#define IW4X32_NAME REVISION_STR
+#endif
+
 namespace Components
 {
   HANDLE Singleton::Mutex;
@@ -20,9 +30,9 @@ namespace Components
     if (Flags::HasFlag("version"))
     {
 #ifdef EXPERIMENTAL_BUILD
-      printf("%s", "IW4x " REVISION_STR "-develop (built " __DATE__ " " __TIME__ ")\n");
+      printf("%s", IW4X32_NAME "-develop (built " __DATE__ " " __TIME__ ")\n");
 #else
-      printf("%s", "IW4x " REVISION_STR " (built " __DATE__ " " __TIME__ ")\n");
+      printf("%s", IW4X32_NAME " (built " __DATE__ " " __TIME__ ")\n");
 #endif
 
       ExitProcess(EXIT_SUCCESS);

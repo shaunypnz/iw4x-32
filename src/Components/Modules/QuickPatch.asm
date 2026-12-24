@@ -2,6 +2,9 @@ EXTERN QuickPatch_SetAspectRatio:PROC
 EXTERN QuickPatch_SetAutoAspectRatio:PROC
 EXTERN QuickPatch_CL_KeyEvent_OnEscape:PROC
 
+; IW4x-32: these stubs index the cgame's clientinfo[], which still has the stock 18 rows (Game::STOCK_CLIENTS).
+IW4X32_CG_CLIENTS equ 18
+
 .data
 
 QuickPatch_SetAspectRatio_Return            DQ 140031F42h
@@ -38,9 +41,18 @@ custom:
   jmp         rax
 QuickPatch_SetAspectRatio_Stub ENDP
 
-; eax is "auto"'s n = round(16 * height / width). Below 9 goes to
-; QuickPatch::SetAutoAspectRatio, whose result the game expects in dl;
-; 9, 10 and 11 and up go on to stock's 16:9, 16:10 and 4:3.
+; Both aspect stubs sit inside R_SetWindowParms()'s ratio chain and owe it the
+; same answer: the ratio in vidConfig's aspectRatioWindow, and wideScreen in dl
+; for the Dvar_SetBool() the tail at 0x140031F42 calls. They take eax / edx in,
+; touch nothing but the shadow space they return through, and leave every other
+; register and flag alone - the chain still reads what it left in them.
+;
+; Here eax is auto's n = round(16 * height / width), which stock compares to 10.
+; Every route leaves by a fixed address: below 9 goes to
+; QuickPatch::SetAutoAspectRatio, 10 to stock's 16:10, above 10 to its 4:3, and
+; 9 (= 16:9, 1366x768 gives 8.996) to its 16:9. Nothing runs the hooked bytes
+; again, so the short jne in them - and a trampoline that would have to move it
+; somewhere else - is never reached.
 QuickPatch_SetAutoAspectRatio_Stub PROC FRAME
   cmp         eax, 9
   jl          wider
@@ -103,7 +115,7 @@ ui:
 QuickPatch_CL_KeyEvent_ConsoleEscape_Stub ENDP
 
 QuickPatch_VehicleFx_PlayerIndexCheck_Stub PROC
-  cmp         eax, 18
+  cmp         eax, IW4X32_CG_CLIENTS
   jb          valid
 
   test        r9d, r9d
@@ -117,7 +129,7 @@ QuickPatch_VehicleFx_PlayerIndexCheck_Stub ENDP
 
 QuickPatch_VehicleCl_SetPlayerIndex_UpdateEntity_Stub PROC
   mov         eax, [rdx+158h]
-  cmp         eax, 18
+  cmp         eax, IW4X32_CG_CLIENTS
   jb          valid
   xor         eax, eax
 
@@ -128,7 +140,7 @@ QuickPatch_VehicleCl_SetPlayerIndex_UpdateEntity_Stub ENDP
 
 QuickPatch_VehicleCl_SetPlayerIndex_ResetEntity_Stub PROC
   mov         eax, [rbp+158h]
-  cmp         eax, 18
+  cmp         eax, IW4X32_CG_CLIENTS
   jb          valid
   xor         eax, eax
 

@@ -2,7 +2,20 @@
 #include "Branding.hpp"
 #include "Console.hpp"
 #include "Events.hpp"
+#include "GSC/Script.hpp" // IW4x-32
 #include "Sentry.hpp"
+
+#include <version.hpp>
+
+// IW4x-32: the start-up echo below carries our own build name (see Branding.cpp; same fallback there)
+#if !defined(IW4X32_VERSION_STR) && defined(__has_include) && __has_include(<version.h>)
+#include <version.h>
+#endif
+#if defined(IW4X32_VERSION_STR)
+#define IW4X32_NAME IW4X32_VERSION_STR
+#else
+#define IW4X32_NAME REVISION_STR
+#endif
 
 namespace Components
 {
@@ -173,6 +186,14 @@ namespace Components
     }
   }
 
+  // IW4x-32
+  void (*Logger::MirrorCallback)(const char*) = nullptr;
+
+  void Logger::MirrorOutput(void(*callback)(const char*))
+  {
+    MirrorCallback = callback;
+  }
+
   void Logger::PipeOutput(void(*callback)(const std::string&))
   {
     PipeCallback = callback;
@@ -192,6 +213,12 @@ namespace Components
   bool Logger::InterceptPrintMessage([[maybe_unused]] int channel, const char* msg)
   {
     PrintMessageSentry(msg);
+
+    // IW4x-32: a copy of every console line for whoever asked (the x64 client's own log file)
+    if (MirrorCallback)
+    {
+      MirrorCallback(msg);
+    }
 
     if (PipeCallback)
     {
@@ -227,6 +254,21 @@ namespace Components
     }
   }
 
+  namespace
+  {
+    std::vector<Logger::GameLogListener>& GameLogListeners()
+    {
+      static std::vector<Logger::GameLogListener> listeners;
+      return listeners;
+    }
+  }
+
+  // Listeners are added from component constructors (the main thread, before the game runs).
+  void Logger::AddGameLogListener(GameLogListener listener)
+  {
+    GameLogListeners().push_back(listener);
+  }
+
   void Logger::G_LogPrintf_Hk(const char* fmt, ...)
   {
     char string[1024]{};
@@ -236,6 +278,11 @@ namespace Components
     va_start(ap, fmt);
     vsnprintf_s(string2, _TRUNCATE, fmt, ap);
     va_end(ap);
+
+    for (const auto listener : GameLogListeners())
+    {
+      listener(string2);
+    }
 
     const auto time = Game::level->time / 1000;
     // Format the line, truncating if necessary. The prefix plus a message of
@@ -258,6 +305,30 @@ namespace Components
 
     // Allow the network log to run even if logFile was not opened
     NetworkLog(string, true);
+  }
+
+  // IW4x-32: the script's own game-log line. x64 answers `logprint` with a stub - the
+  // builtin at 0x140080E30 is `ret imm16` followed by int3 padding, so it returns before it
+  // looks at its arguments and no script ever writes a line to games_mp.log. x86 has the
+  // builtin and only needed the format string fixed (see Security.cpp), which is why every
+  // script of ours that reports a number to a test reads it back from the log on x86 and on
+  // nothing here. The shape below is the stock one, read out of iprintln (0x1401A2BF0):
+  // join the script's arguments with the engine's own ConcatArgs (0x1401A7110 - it is what
+  // iprintln calls, and it is the only argument joiner that knows how a float, a vector and
+  // an integer print), then hand the line to G_LogPrintf with a "%s" format, because the
+  // text came out of a script and must never be read as a format string.
+  //
+  void Logger::GScr_LogPrint()
+  {
+    char string[1024]{};
+
+    // ConcatArgs(0, Scr_GetNumParam() - 1, "", string, sizeof(string))
+    //
+    Utils::Hook::Call<int(unsigned int, int, const char*, char*, int)>(0x1401A7110)(
+        0u, static_cast<int>(Game::Scr_GetNumParam()) - 1, "", string, static_cast<int>(sizeof(string)));
+    string[sizeof(string) - 1] = '\0';
+
+    Game::G_LogPrintf("%s", string);
   }
 
   void Logger::EnqueueMessage(const std::string& message)
@@ -436,6 +507,11 @@ namespace Components
       {
         Game::Com_Printf(Game::CON_CHANNEL_SYSTEM, "\'%s\'\n", Game::Com_GetCommandLine());
         const auto time = Utils::GetTime();
+        // IW4x-32: our name as ONE console line behind the fork prefix, printed right beside the engine
+        // banner (x86 does the same from a stub at the exe's own banner call). The live harness' CLI_EVENT
+        // filter keeps every line carrying `iw4x32: ` and can drop the banner itself, and check_branding.py
+        // reads this exact literal from the dll; the banner keeps reading our name through GetBuildNumber().
+        Game::Com_Printf(Game::CON_CHANNEL_SYSTEM, "iw4x32: " IW4X32_NAME "\n");
         Game::Com_Printf(Game::CON_CHANNEL_SYSTEM, "Build %s. Logfile opened on %s\n", Branding::GetBuildNumber(), time.c_str());
         break; // Stop attempting further backups
       }
@@ -461,7 +537,12 @@ namespace Components
     //
     Utils::Hook(0x140273B19, Logger_BuildOSPath_Stub, HOOK_JUMP).install()->quick();
 
-    Scheduler::Loop(Frame, Scheduler::Pipeline::SERVER);
+    // IW4x-32: lines printed off the main thread are queued (MessagePrint) and only printed here. The
+    // SERVER pipeline is the game frame (level time, entities), which runs only where a match is hosted -
+    // so on a client joined to a remote server the queue was never printed: every line of the render
+    // thread and of any worker was lost (2026-12-12, x64 Vulkan menu runs: the renderer's per-second
+    // status line and its present trace never reached the console). MAIN runs on every build.
+    Scheduler::Loop(Frame, Scheduler::Pipeline::MAIN);
 
     Utils::Hook(Game::G_LogPrintf, G_LogPrintf_Hk, HOOK_JUMP).install()->quick();
     Game::Com_PrintMessageInterceptor = InterceptPrintMessage;
@@ -475,6 +556,13 @@ namespace Components
 
     Utils::Hook(0x1401A3108, LSP_LogString_Stub, HOOK_JUMP).install()->quick(); // Scr_LogString
     Utils::Hook(0x1401A3144, LSP_LogStringAboutUser_Stub, HOOK_JUMP).install()->quick(); // ScrCmd_LogString_Stub
+
+    // IW4x-32: take over the engine's `logprint` (see GScr_LogPrint above). The `false` is
+    // the type the game's own lookup entry carries for the name, and the `true` says this is
+    // an answer to a builtin of the game rather than a name of ours, so it comes out of the
+    // override list the Scr_GetFunction lookup consults first.
+    //
+    GSC::Script::AddFunction("logprint", GScr_LogPrint, false, true);
 
     Events::OnSVInit(AddServerCommands);
     Events::OnDvarInit([]

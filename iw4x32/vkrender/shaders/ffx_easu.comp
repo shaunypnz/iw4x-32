@@ -1,0 +1,225 @@
+// IW4x-32: AMD's FSR 1 EASU as a Vulkan compute pass.
+//
+// MIT - AMD FidelityFX FSR 1.0. The maths below is AMD's `FsrEasuF()` from
+// src/Components/Modules/UpscaleShaders/ffx_fsr1.h (the same header the D3D9 path compiles, and the
+// same file LICENSE.txt beside it covers), transliterated to GLSL 450 for a compute stage. AMD's own
+// compute path reaches the same header through DXC; this file exists because this DLL ships no HLSL
+// compiler and takes its Vulkan entry points out of vulkan-1.dll at run time.
+//
+// What the transliteration changes, and what it does not:
+//
+//   * `FsrEasuRF/GF/BF()` were textureGather() callbacks. Vulkan allows a gather only in a fragment
+//     stage, so each one is spelled out as the four point fetches a gather returns. AMD's gather
+//     order, read off their own tap map, is
+//         comp0 = (cx-1, cy+1)   comp1 = (cx, cy+1)   comp2 = (cx, cy)   comp3 = (cx-1, cy)
+//     with (cx, cy) the base texel of the gather. Every tap below is therefore an `imageLoad` of an
+//     exact texel - same texels, same twelve per output pixel, no filtering and no sampler.
+//   * `APrxLoRcpF1`/`APrxLoRsqF1`/`APrxMedRcpF1` are a shader's reciprocal and inverse-square-root
+//     approximations. GLSL has no spelling of "approximate" that every driver honours, so these are
+//     the plain operations: the result is the same filter to inside the difference a driver's own
+//     MUFU step makes (the checker measures that difference rather than assuming it away).
+//   * The four `FsrEasuSetF()` calls keep AMD's compile-time predicates as four explicit calls,
+//     because a GLSL branch on a runtime bool would change the weights (w is the bilinear weight of
+//     one of the four quadrants around 'f').
+//
+// Input:  the scene at its internal size, R8G8B8A8 (iw4x32/vkrender/upscale.h: the colour format the
+//         renderer and the upscaler agree on, fixed there and not negotiated).
+// Output: the display size, R16G16F16F16 - EASU's result goes into RCAS unmodified (AMD: "Pass EASU
+//         output straight into RCAS, no color conversions necessary"), and keeping it wider than 8
+//         bits is what stops the second pass quantising the first one a second time.
+//
+// The constants are FsrEasuCon()'s four AU4 words, computed on the CPU (upscale_fsr1.c) and handed
+// over as push constants, so they are the same bytes Upscale::EasuCon() gives the D3D9 path and the
+// same numbers iw4x32/tools/fsr1_cpu.py - and check_upscale.py's `constants` gate - pins.
+
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(binding = 0, rgba8) uniform readonly image2D fsr1Scene;
+layout(binding = 1, rgba16f) uniform writeonly image2D fsr1Wide;
+
+layout(push_constant) uniform Fsr1EasuPush
+{
+  vec4 con0; // output position -> viewport position
+  vec4 con1; // viewport position -> input texels, and the first gather offset from 'f'
+  vec4 con2; // gather offsets from (0), see FsrEasuCon()
+  vec4 con3;
+  uint src_width;  // the internal size, for the edge clamp
+  uint src_height;
+  uint pad0;
+  uint pad1;
+} c;
+
+// One of AMD's gathers, for one channel: four exact texels in AMD's order.
+vec4 fsr1_gather_r(vec2 p)
+{
+  ivec2 b = ivec2(floor(p));
+  vec4 r;
+  r.x = imageLoad(fsr1Scene, clamp(ivec2(b.x - 1, b.y + 1), ivec2(0), ivec2(c.src_width - 1, c.src_height - 1))).r;
+  r.y = imageLoad(fsr1Scene, clamp(ivec2(b.x, b.y + 1), ivec2(0), ivec2(c.src_width - 1, c.src_height - 1))).r;
+  r.z = imageLoad(fsr1Scene, clamp(b, ivec2(0), ivec2(c.src_width - 1, c.src_height - 1))).r;
+  r.w = imageLoad(fsr1Scene, clamp(ivec2(b.x - 1, b.y), ivec2(0), ivec2(c.src_width - 1, c.src_height - 1))).r;
+  return r;
+}
+
+vec4 fsr1_gather_g(vec2 p)
+{
+  ivec2 b = ivec2(floor(p));
+  vec4 r;
+  r.x = imageLoad(fsr1Scene, clamp(ivec2(b.x - 1, b.y + 1), ivec2(0), ivec2(c.src_width - 1, c.src_height - 1))).g;
+  r.y = imageLoad(fsr1Scene, clamp(ivec2(b.x, b.y + 1), ivec2(0), ivec2(c.src_width - 1, c.src_height - 1))).g;
+  r.z = imageLoad(fsr1Scene, clamp(b, ivec2(0), ivec2(c.src_width - 1, c.src_height - 1))).g;
+  r.w = imageLoad(fsr1Scene, clamp(ivec2(b.x - 1, b.y), ivec2(0), ivec2(c.src_width - 1, c.src_height - 1))).g;
+  return r;
+}
+
+vec4 fsr1_gather_b(vec2 p)
+{
+  ivec2 b = ivec2(floor(p));
+  vec4 r;
+  r.x = imageLoad(fsr1Scene, clamp(ivec2(b.x - 1, b.y + 1), ivec2(0), ivec2(c.src_width - 1, c.src_height - 1))).b;
+  r.y = imageLoad(fsr1Scene, clamp(ivec2(b.x, b.y + 1), ivec2(0), ivec2(c.src_width - 1, c.src_height - 1))).b;
+  r.z = imageLoad(fsr1Scene, clamp(b, ivec2(0), ivec2(c.src_width - 1, c.src_height - 1))).b;
+  r.w = imageLoad(fsr1Scene, clamp(ivec2(b.x - 1, b.y), ivec2(0), ivec2(c.src_width - 1, c.src_height - 1))).b;
+  return r;
+}
+
+// FsrEasuTapF(): rotate the offset by the edge direction, stretch it along the edge, and weight the
+// tap with AMD's lanczos2 approximation (no sin(), no sqrt()).
+void fsr1_tap(inout vec3 aC, inout float aW, vec2 off, vec2 dir, vec2 len, float lob, float clp, vec3 cx)
+{
+  vec2 v;
+  v.x = off.x * dir.x + off.y * dir.y;
+  v.y = off.x * -dir.y + off.y * dir.x;
+  v *= len;
+  float d2 = v.x * v.x + v.y * v.y;
+  d2 = min(d2, clp);
+  float wB = (2.0 / 5.0) * d2 - 1.0;
+  float wA = lob * d2 - 1.0;
+  wB *= wB;
+  wA *= wA;
+  wB = (25.0 / 16.0) * wB - (25.0 / 16.0 - 1.0);
+  float w = wB * wA;
+  aC += cx * w;
+  aW += w;
+}
+
+// FsrEasuSetF(): the direction and length of one of the four quadrants around 'f', weighted by where
+// 'f' sits inside it. `quad` is 0..3 for s/t/u/v, the compile-time predicate AMD's version takes.
+void fsr1_set(inout vec2 dir, inout float len, vec2 pp, int quad, float lA, float lB, float lC, float lD, float lE)
+{
+  float w = 0.0;
+  if (quad == 0)
+    w = (1.0 - pp.x) * (1.0 - pp.y);
+  if (quad == 1)
+    w = pp.x * (1.0 - pp.y);
+  if (quad == 2)
+    w = (1.0 - pp.x) * pp.y;
+  if (quad == 3)
+    w = pp.x * pp.y;
+
+  float dc = lD - lC;
+  float cb = lC - lB;
+  float lenX = max(abs(dc), abs(cb));
+  lenX = 1.0 / lenX;
+  float dirX = lD - lB;
+  dir.x += dirX * w;
+  lenX = min(abs(dirX) * lenX, 1.0);
+  lenX *= lenX;
+  len += lenX * w;
+
+  float ec = lE - lC;
+  float ca = lC - lA;
+  float lenY = max(abs(ec), abs(ca));
+  lenY = 1.0 / lenY;
+  float dirY = lE - lA;
+  dir.y += dirY * w;
+  lenY = min(abs(dirY) * lenY, 1.0);
+  lenY *= lenY;
+  len += lenY * w;
+}
+
+void main()
+{
+  uvec2 ip = gl_GlobalInvocationID.xy;
+  uvec2 outSize = image_size(fsr1Wide);
+  if (ip.x >= outSize.x || ip.y >= outSize.y)
+    return;
+
+  // Get position of 'f'.
+  vec2 pp = vec2(ip) * c.con0.xy + c.con0.zw;
+  vec2 fp = floor(pp);
+  pp -= fp;
+
+  // The four gathers around the 12-tap kernel (b c / e f g h / i j k l / n o).
+  vec2 p0 = fp * c.con1.xy + c.con1.zw;
+  vec2 p1 = p0 + c.con2.xy;
+  vec2 p2 = p0 + c.con2.zw;
+  vec2 p3 = p0 + c.con3.xy;
+
+  vec4 bczzR = fsr1_gather_r(p0), bczzG = fsr1_gather_g(p0), bczzB = fsr1_gather_b(p0);
+  vec4 ijfeR = fsr1_gather_r(p1), ijfeG = fsr1_gather_g(p1), ijfeB = fsr1_gather_b(p1);
+  vec4 klhgR = fsr1_gather_r(p2), klhgG = fsr1_gather_g(p2), klhgB = fsr1_gather_b(p2);
+  vec4 zzonR = fsr1_gather_r(p3), zzonG = fsr1_gather_g(p3), zzonB = fsr1_gather_b(p3);
+
+  // The cheapest multi-channel luma there is (luma times two).
+  vec4 bczzL = bczzB * 0.5 + (bczzR * 0.5 + bczzG);
+  vec4 ijfeL = ijfeB * 0.5 + (ijfeR * 0.5 + ijfeG);
+  vec4 klhgL = klhgB * 0.5 + (klhgR * 0.5 + klhgG);
+  vec4 zzonL = zzonB * 0.5 + (zzonR * 0.5 + zzonG);
+
+  // AMD's rename of the twelve taps out of the four gathers.
+  float bL = bczzL.x, cL = bczzL.y;
+  float iL = ijfeL.x, jL = ijfeL.y, fL = ijfeL.z, eL = ijfeL.w;
+  float kL = klhgL.x, lL = klhgL.y, hL = klhgL.z, gL = klhgL.w;
+  float oL = zzonL.z, nL = zzonL.w;
+
+  vec2 dir = vec2(0.0);
+  float len = 0.0;
+  fsr1_set(dir, len, pp, 0, bL, eL, fL, gL, jL);
+  fsr1_set(dir, len, pp, 1, cL, fL, gL, hL, kL);
+  fsr1_set(dir, len, pp, 2, fL, iL, jL, kL, nL);
+  fsr1_set(dir, len, pp, 3, gL, jL, kL, lL, oL);
+
+  // Normalize the direction (and survive a flat neighbourhood), then shape the length: from {0..2}
+  // to {0..1} and squared, so a weak edge barely stretches the window at all.
+  vec2 dir2 = dir * dir;
+  float dirR = dir2.x + dir2.y;
+  bool zro = dirR < (1.0 / 32768.0);
+  dirR = inversesqrt(dirR);
+  dirR = zro ? 1.0 : dirR;
+  dir.x = zro ? 1.0 : dir.x;
+  dir *= dirR;
+  len = len * 0.5;
+  len *= len;
+
+  // Stretch the kernel: 1.0 on axis, toward sqrt(2) along an edge; the lobe moves with `len`.
+  float stretch = (dir.x * dir.x + dir.y * dir.y) / max(abs(dir.x), abs(dir.y));
+  vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 + (-0.5) * len);
+  float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
+  float clp = 1.0 / lob;
+
+  // Min/max of the four nearest taps (f, g, j, k): the dering clamp at the end.
+  vec3 min4 = min(min(vec3(ijfeR.z, ijfeG.z, ijfeB.z), vec3(klhgR.w, klhgG.w, klhgB.w)),
+                  min(vec3(ijfeR.y, ijfeG.y, ijfeB.y), vec3(klhgR.x, klhgG.x, klhgB.x)));
+  vec3 max4 = max(max(vec3(ijfeR.z, ijfeG.z, ijfeB.z), vec3(klhgR.w, klhgG.w, klhgB.w)),
+                  max(vec3(ijfeR.y, ijfeG.y, ijfeB.y), vec3(klhgR.x, klhgG.x, klhgB.x)));
+
+  vec3 aC = vec3(0.0);
+  float aW = 0.0;
+  fsr1_tap(aC, aW, vec2(0.0, -1.0) - pp, dir, len2, lob, clp, vec3(bczzR.x, bczzG.x, bczzB.x)); // b
+  fsr1_tap(aC, aW, vec2(1.0, -1.0) - pp, dir, len2, lob, clp, vec3(bczzR.y, bczzG.y, bczzB.y)); // c
+  fsr1_tap(aC, aW, vec2(-1.0, 1.0) - pp, dir, len2, lob, clp, vec3(ijfeR.x, ijfeG.x, ijfeB.x)); // i
+  fsr1_tap(aC, aW, vec2(0.0, 1.0) - pp, dir, len2, lob, clp, vec3(ijfeR.y, ijfeG.y, ijfeB.y));  // j
+  fsr1_tap(aC, aW, vec2(0.0, 0.0) - pp, dir, len2, lob, clp, vec3(ijfeR.z, ijfeG.z, ijfeB.z));  // f
+  fsr1_tap(aC, aW, vec2(-1.0, 0.0) - pp, dir, len2, lob, clp, vec3(ijfeR.w, ijfeG.w, ijfeB.w)); // e
+  fsr1_tap(aC, aW, vec2(1.0, 1.0) - pp, dir, len2, lob, clp, vec3(klhgR.x, klhgG.x, klhgB.x));  // k
+  fsr1_tap(aC, aW, vec2(2.0, 1.0) - pp, dir, len2, lob, clp, vec3(klhgR.y, klhgG.y, klhgB.y));  // l
+  fsr1_tap(aC, aW, vec2(2.0, 0.0) - pp, dir, len2, lob, clp, vec3(klhgR.z, klhgG.z, klhgB.z));  // h
+  fsr1_tap(aC, aW, vec2(1.0, 0.0) - pp, dir, len2, lob, clp, vec3(klhgR.w, klhgG.w, klhgB.w));  // g
+  fsr1_tap(aC, aW, vec2(1.0, 2.0) - pp, dir, len2, lob, clp, vec3(zzonR.z, zzonG.z, zzonB.z));  // o
+  fsr1_tap(aC, aW, vec2(0.0, 2.0) - pp, dir, len2, lob, clp, vec3(zzonR.w, zzonG.w, zzonB.w));  // n
+
+  // Normalize and dering.
+  imageStore(fsr1Wide, ivec2(ip), vec4(min(max4, max(min4, aC * (1.0 / aW))), 1.0));
+}

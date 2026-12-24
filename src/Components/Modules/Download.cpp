@@ -21,6 +21,9 @@ namespace Components
   Dvar::Var Download::SV_wwwDownload;
   Dvar::Var Download::SV_wwwBaseUrl;
 
+  // IW4x-32: one console line per file the download checks against the modlist (off by default)
+  Dvar::Var Download::IW4x32_dlVerifyLog;
+
   Dvar::Var Download::UIDlTimeLeft;
   Dvar::Var Download::UIDlProgress;
   Dvar::Var Download::UIDlTransRate;
@@ -97,7 +100,7 @@ namespace Components
     Scheduler::Once([]
     {
       UIDlTimeLeft.set(Utils::String::FormatTimeSpan(0));
-      UIDlProgress.set("Fetching file list");
+      UIDlProgress.set("Fetching file list"); // IW4x-32: upstream PR-456 - don't sit on (0/0) % until first bytes
       UIDlTransRate.set("0.0 MB/s");
     }, Scheduler::Pipeline::MAIN);
 
@@ -220,17 +223,33 @@ namespace Components
 
     if (Utils::IO::FileExists(path))
     {
+      // IW4x-32: upstream PR-456 - hashing a whole file takes a while; name the file being checked
       Scheduler::Once([name = file.name]
       {
         UIDlProgress.set(std::format("Checking {}", name));
       }, Scheduler::Pipeline::MAIN);
 
       auto data = Utils::IO::ReadFile(path);
-      if (data.size() == file.size && Utils::String::DumpHex(Utils::Cryptography::SHA256::Compute(data), "") == file.hash)
+      const auto onDisk = data.size();
+      if (onDisk == file.size && Utils::String::DumpHex(Utils::Cryptography::SHA256::Compute(data), "") == file.hash)
       {
+        // IW4x-32: upstream PR-456 - an already-complete file counts as DOWNLOADED. It used to be
+        // added to totalBytes_, which ParseModList already sums over every file, so the bar could
+        // never reach 100% and every present file inflated the time-left estimate.
         download->downBytes_ += file.size;
+        if (IW4x32_dlVerifyLog.get<bool>())
+          Logger::Print("dl_verify: {} - already complete ({} B)\n", file.name, onDisk);
         return true;
       }
+      // IW4x-32: iw4x32_dl_verify_log - name why this file is fetched again
+      if (IW4x32_dlVerifyLog.get<bool>())
+        Logger::Print("dl_verify: {} - {}, re-fetching (on disk {} B, want {} B)\n", file.name,
+          onDisk == file.size ? "hash mismatch" : "size mismatch", onDisk, file.size);
+    }
+    else if (IW4x32_dlVerifyLog.get<bool>())
+    {
+      // IW4x-32: iw4x32_dl_verify_log
+      Logger::Print("dl_verify: {} - not on disk\n", file.name);
     }
 
     auto host = "http://" + download->target_.getString();
@@ -298,6 +317,7 @@ namespace Components
 
     Utils::String::Replace(url, " ", "%20");
 
+    // IW4x-32: upstream PR-456 - the server may think for a while before the first byte arrives
     Scheduler::Once([name = file.name]
     {
       UIDlProgress.set(std::format("Requesting {}", name));
@@ -693,6 +713,9 @@ namespace Components
       else
       {
         // Score and ping are irrelevant
+        // IW4x-32: the lobby party keeps the stock 18 members.
+        if (i >= Game::STOCK_CLIENTS) continue;
+
         const auto* name = Game::PartyHost_GetMemberName(Game::g_lobbyData, static_cast<int>(i));
         if (!name || !*name) continue;
 
@@ -1043,6 +1066,8 @@ namespace Components
     {
       SV_wwwDownload = Dvar::Register<bool>("sv_wwwDownload", false, Game::DVAR_NONE, "Set to true to enable downloading maps/mods from an external server.");
       SV_wwwBaseUrl = Dvar::Register<const char*>("sv_wwwBaseUrl", "", Game::DVAR_NONE, "Set to the base url for the external map download.");
+      // IW4x-32: one console line per file checked against the modlist: complete, not on disk, or why it is re-fetched
+      IW4x32_dlVerifyLog = Dvar::Register<bool>("iw4x32_dl_verify_log", false, Game::DVAR_NONE, "Print one console line per downloaded file checked against the server's file list.");
     });
   }
 

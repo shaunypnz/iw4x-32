@@ -10,9 +10,19 @@ namespace Components
 {
   Game::dvar_t* QuickPatch::g_antilag;
 
+  Dvar::Var QuickPatch::IW4x32AntilagMaxRewind;
+
   Dvar::Var QuickPatch::UIMousePitch;
 
   Dvar::Var QuickPatch::r_customAspectRatio;
+
+  // IW4x-32: let iw4x32_measure_aspect apply what it measured
+  Dvar::Var QuickPatch::IW4x32AspectMeasure;
+
+  // IW4x-32: the tail of R_SetWindowParms()'s ratio chain, where the stock
+  // value list and the r_aspectRatio enum we register (see
+  // Dvar_RegisterAspectRatioDvar) part ways - stock has no custom entry.
+  constexpr int ASPECT_CUSTOM = 4;
 
   void QuickPatch::UnlockStats()
   {
@@ -84,6 +94,30 @@ namespace Components
     Utils::Hook::Set<float>(0x148CCA798, r_customAspectRatio.get<float>());
   }
 
+  // IW4x-32: cap the rewind window of one shot, 0 (the default) off.
+  //
+  // Both rewind paths of the pinned image clamp the same way - bullets and
+  // missiles through the rewind at 0x140187F10 (`cmp eax, 0x190` at
+  // 0x140187F3A, `gameTime = level.time - 400` on the taken side) and melee
+  // through its copy at 0x1401891B2. Each is fed the shot's own gameTime, which
+  // is what the two hooks below hand us, so raising that time shortens the
+  // rewind without turning it off: a hit is then worked out against where the
+  // target was at most maxRewind ms ago.
+  //
+  int QuickPatch::ClampAntilagTime(int gameTime)
+  {
+    const auto maxRewind = IW4x32AntilagMaxRewind.get<int>();
+
+    if (maxRewind == 0)
+    {
+      return gameTime;
+    }
+
+    const auto levelTime = Game::level->time;
+
+    return gameTime < levelTime - maxRewind ? levelTime - maxRewind : gameTime;
+  }
+
   bool QuickPatch::SetAutoAspectRatio()
   {
     // Stock "auto" measures the screen (the monitor in fullscreen, the
@@ -96,9 +130,22 @@ namespace Components
     // than about 1.88:1. n = 9 is 16:9 itself (1366x768 gives 8.996) and
     // stays stock.
     //
-    // These get the game's own width / height, assuming square pixels. In a
-    // window that's what stock measured. In fullscreen it's the mode, so a
-    // 16:9 mode on an ultrawide monitor still gets 16:9.
+    // What this writes is vidConfig's own display size - the size the game is
+    // about to show at, a window's or the chosen mode's - not always the pair
+    // stock snapped. In a window they are the same numbers; in fullscreen
+    // stock snapped the monitor instead: R_SetWindowParms() takes it from
+    // GetMonitorInfo() (the primary screen when that answers nothing) into its
+    // renderer globals at 0x148CC4A80, flags that at 0x148CC4A7C, and the snap
+    // loads them back whenever displayMode is 0 and the flag is set. So on a
+    // panel 17:9 or wider this function runs in fullscreen whatever r_mode
+    // says, and a 5:4 mode on a 21:9 panel now gets its own 1.25 rather than a
+    // stretched 16:9 - which is what the PR description asks for.
+    //
+    // Note that this address is only good for the x64 image the tables pin:
+    // every ratio branch of R_SetWindowParms() stores to 0x148CCA798, which is
+    // vidConfig + 0x18 and the very float SetAspectRatio() above writes, and
+    // the vidConfig_t offsets are asserted in Structs.hpp.
+    //
     auto* vidConfig = reinterpret_cast<Game::vidConfig_t*>(0x148CCA780);
     if (!vidConfig->displayWidth || !vidConfig->displayHeight)
     {
@@ -114,11 +161,65 @@ namespace Components
     return vidConfig->aspectRatioWindow > 4.0f / 3.0f;
   }
 
+  // IW4x-32: what the renderer measured, off by default
+  void QuickPatch::MeasureAspectRatio()
+  {
+    const auto* vidConfig = reinterpret_cast<const Game::vidConfig_t*>(0x148CCA780);
+
+    if (!vidConfig->displayWidth || !vidConfig->displayHeight)
+    {
+      // A dedicated server, or a renderer that never got a mode
+      Game::Com_Printf(Game::CON_CHANNEL_SYSTEM, "measure_aspect: no display size (%ux%u)\n",
+        vidConfig->displayWidth, vidConfig->displayHeight);
+      return;
+    }
+
+    // Stock's snap over the pair it really snaps: the monitor in fullscreen,
+    // the display size otherwise (see SetAutoAspectRatio). Reading the answer
+    // off the display size alone would call a 5:4 mode on a 21:9 panel "4:3"
+    // while auto was busy taking the wide branch.
+    //
+    const bool snappedMonitor = vidConfig->displayMode == 0 && *reinterpret_cast<const bool*>(0x148CC4A7C);
+    const auto snapWidth = snappedMonitor ? *reinterpret_cast<const unsigned int*>(0x148CC4A80) : vidConfig->displayWidth;
+    const auto snapHeight = snappedMonitor ? *reinterpret_cast<const unsigned int*>(0x148CC4A84) : vidConfig->displayHeight;
+
+    const int n = snapWidth ? static_cast<int>(16.0f * static_cast<float>(snapHeight) / static_cast<float>(snapWidth) + 0.5f) : 0;
+    const char* branch = n < 9 ? "wider than 16:9" : (n == 9 ? "16:9" : (n == 10 ? "16:10" : "4:3"));
+    const float ratio = static_cast<float>(vidConfig->displayWidth) / static_cast<float>(vidConfig->displayHeight);
+
+    Game::Com_Printf(Game::CON_CHANNEL_SYSTEM,
+      "measure_aspect: display %ux%u = %.4f, auto snapped %s %ux%u to n %i (%s), left %.4f, wideScreen %i, r_aspectRatio %i\n",
+      vidConfig->displayWidth, vidConfig->displayHeight, ratio,
+      snappedMonitor ? "monitor" : "display", snapWidth, snapHeight, n, branch,
+      vidConfig->aspectRatioWindow, vidConfig->aspectRatioWindow > 4.0f / 3.0f ? 1 : 0,
+      Dvar::Var("r_aspectRatio").get<int>());
+
+    // Off by default: applying means changing the player's own settings, which
+    // only the dvar says is wanted. Applying does not restart the renderer, so
+    // the new ratio lands with the next mode change, and a panel wider than
+    // 7:1 lands on r_customAspectRatio's own maximum rather than on its ratio.
+    //
+    if (!IW4x32AspectMeasure.get<bool>())
+    {
+      return;
+    }
+
+    Dvar::Var("r_customAspectRatio").set(ratio);
+    Dvar::Var("r_aspectRatio").set(ASPECT_CUSTOM);
+
+    Game::Com_Printf(Game::CON_CHANNEL_SYSTEM, "measure_aspect: r_customAspectRatio %.4f, r_aspectRatio custom\n",
+      Dvar::Var("r_customAspectRatio").get<float>());
+  }
+
   void QuickPatch::FireWeapon_Hk(Game::gentity_s* ent, int gameTime, int eventParm)
   {
     if (!g_antilag->current.enabled)
     {
       gameTime = Game::level->time;
+    }
+    else
+    {
+      gameTime = ClampAntilagTime(gameTime);
     }
 
     Utils::Hook::Call<void(Game::gentity_s*, int, int)>(0x1401877D0)(ent, gameTime, eventParm);
@@ -129,6 +230,10 @@ namespace Components
     if (!g_antilag->current.enabled)
     {
       gameTime = Game::level->time;
+    }
+    else
+    {
+      gameTime = ClampAntilagTime(gameTime);
     }
 
     Utils::Hook::Call<void(Game::gentity_s*, int)>(0x140187DC0)(ent, gameTime);
@@ -396,6 +501,11 @@ namespace Components
     // FireWeaponMelee() as tail calls, which is why these hooks are jumps.
     //
     g_antilag = Game::Dvar_RegisterBool("g_antilag", true, Game::DVAR_CODINFO, "Perform antilag");
+    // IW4x-32: our own knob, so it carries our name and DVAR_NONE - upstream PR #169 widens
+    // g_antilag itself to an int with DVAR_CODINFO, which replicates a dvar no other client knows.
+    //
+    IW4x32AntilagMaxRewind = Dvar::Register<int>("iw4x32_antilag_max_rewind", 0, 0, 400, Game::DVAR_NONE,
+      "Cap how far a shot rewinds the other players, in milliseconds (0 = the game's own 400 ms)");
     Utils::Hook(0x140194EBF, FireWeapon_Hk, HOOK_JUMP).install()->quick();
     Utils::Hook(0x140194EDA, FireWeaponMelee_Hk, HOOK_JUMP).install()->quick();
 
@@ -488,10 +598,30 @@ namespace Components
     Utils::Hook(0x14013E80B, QuickPatch::FX_ShatterGlassPiece_Hk, HOOK_CALL).install()->quick();
 
     // Add ultrawide support: "custom" uses r_customAspectRatio, and "auto"
-    // no longer turns screens wider than 16:9 into 16:9
+    // no longer turns a screen wider than 16:9 into 16:9. Note that the two
+    // aspect hooks land in different parts of the same chain - the first one
+    // picks the r_aspectRatio value, the second the n that auto's snap left.
+    //
     Utils::Hook(0x14002FF75, QuickPatch::Dvar_RegisterAspectRatioDvar, HOOK_CALL).install()->quick();
     Utils::Hook(0x140031E8D, QuickPatch_SetAspectRatio_Stub, HOOK_JUMP).install()->quick();
     Utils::Hook(0x140031F01, QuickPatch_SetAutoAspectRatio_Stub, HOOK_JUMP).install()->quick();
+
+    // IW4x-32: the measured display and the ratio it landed in, for the cases
+    // auto cannot answer: a panel driven narrower than it is, a window, or a
+    // 4:3 / 3:2 panel whose mode still snaps to 4:3. Printing is harmless,
+    // applying the player's settings is not, so that part waits for
+    // iw4x32_aspect_measure.
+    //
+    Events::OnDvarInit([]
+    {
+      QuickPatch::IW4x32AspectMeasure = Dvar::Register<bool>("iw4x32_aspect_measure", false, Game::DVAR_NONE,
+        "Lets iw4x32_measure_aspect write what it measured into r_customAspectRatio and switch r_aspectRatio to custom");
+
+      Command::Add("iw4x32_measure_aspect", []
+      {
+        QuickPatch::MeasureAspectRatio();
+      });
+    });
 
     // Disable fullscreen mode on first launch
     //

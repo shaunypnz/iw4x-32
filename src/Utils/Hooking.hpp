@@ -150,6 +150,32 @@ namespace Utils
       return reinterpret_cast<T*>(Detour(place, length, reinterpret_cast<void*>(stub)));
     }
 
+    // IW4x-32: every site this build rewrote in the game's code, in install
+    // order: a hook or a detour sends the site to one of our stubs, a blank
+    // (Hook::Nop) leaves nothing there. A stub is a label in a MASM unit now
+    // (upstream's PR-435, one .asm per module) and the C++ reaches its site
+    // through a literal address, so when a live test faults the console names a
+    // game address and nothing says whose jump lands there. The hookmap command
+    // reads this list. Recorded while the components install, which is start-up,
+    // and copied under a mutex because a command can run any time.
+    //
+    enum class SiteKind
+    {
+      Hook,
+      Detour,
+      Nop,
+    };
+
+    struct Site
+    {
+      void* place;
+      const void* stub; // null for a blank: a Nop reaches nothing
+      std::size_t length;
+      SiteKind kind;
+    };
+
+    static std::vector<Site> Sites();
+
     // Replace the 32-bit value from with to in the instruction at place of
     // length bytes, be it an immediate or a displacement. Throw
     // std::runtime_error unless exactly one field holds from.

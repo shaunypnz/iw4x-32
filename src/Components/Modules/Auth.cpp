@@ -5,7 +5,9 @@
 #include "Auth.hpp"
 #include "Bans.hpp"
 #include "Bots.hpp"
+#include "GatewayRoute.hpp"
 #include "Toast.hpp"
+#include "IW4x32X64.hpp"
 
 extern "C"
 {
@@ -219,6 +221,20 @@ namespace Components
   {
     Network::Address address(addr);
 
+    // IW4x-32: behind the edge relay the UDP source IS the relay - only the verified peer
+    // introduction (iw4x32Peer, GatewayRoute.cpp) says who stands behind that relay socket, and a
+    // ban must name that player, not the relay. Transport stays untouched: every reply below
+    // still goes back out through the socket the ask came in on, and with sv_gatewayPeerSecret
+    // or sv_gatewayAddrs empty (the stock server) identity is simply the source.
+    //
+    Network::Address identity(addr);
+    Game::netadr_t relayedReal;
+    if (GatewayRoute::ExtrasEnabled() && GatewayRoute::RealAddress(*addr, relayedReal))
+    {
+      identity.setIP(relayedReal.ip);
+      identity.setPort(ntohs(relayedReal.port));
+    }
+
     // Parse proto data
     Proto::Auth::Connect connectData;
     if (msg->cursize <= 12 || !connectData.ParseFromString(std::string(reinterpret_cast<char*>(&msg->data[12]), msg->cursize - 12)))
@@ -303,7 +319,8 @@ namespace Components
       SteamID guid;
       guid.bits = xuid;
 
-      if (Bans::IsBanned({ guid, address.getIP() }))
+      // IW4x-32: the relay-introduced player is banned by their real address (see above)
+      if (Bans::IsBanned({ guid, identity.getIP() }))
       {
         Logger::PrintFail2Ban("Failed connect attempt from IP address: {}\n", Network::AdrToString(address));
         Network::Send(address, "error\nEXE_ERR_BANNED_PERM");
@@ -363,6 +380,16 @@ namespace Components
       }
 
       Logger::Debug("Verified XUID {:#X} ({}) from {}", xuid, userLevel, address.getString());
+
+      // IW4x-32: a server with more than 18 slots lays its entities out for 32 players; a client that cannot
+      // draw that (it does not send iw4x32\1) would misdraw or crash, so it is told why instead.
+      if (IW4x32X64::IsWide() && connectData.infostring().find("\\iw4x32\\1") == std::string::npos)
+      {
+        Logger::Print("iw4x32: refused a connect from {}: the client does not support the 32-player layout\n", address.getString());
+        Network::Send(address, "error\nThis server has more than 18 player slots and needs the IW4x-32 client.");
+        return;
+      }
+
       Game::SV_DirectConnect(*address.get());
     }
 #endif

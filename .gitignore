@@ -157,3 +157,23 @@ sentry.bash
 
 ### Generated header
 version.hpp
+### Run evidence
+# build/test logs and per-run scratch - local to a machine, never part of the project
+task-runs/
+runs/
+_scratch/
+### Task scratch
+# a clone or probe folder a run made in its own worktree: tracked, it is a gitlink with no .gitmodules URL,
+# and the fork build's first step (git submodule update --init) dies on it - upd/pr-86 cost a landing that way
+scratch/
+### Round scratch
+# a task round's own working folder (a fast compile loop, a probe's output, a staged diff). It holds
+# absolute paths of the machine it was made on, so it must never reach a commit - the privacy check on
+# a pushed branch reads them, and a symlink's target is a path. `_scratch` and `scratch` above cover
+# the two plain names; this covers every `_scratch_<name>` a round invents.
+_scratch*/
+# kit_test.sh leaves its test trees under .scratch/ on purpose; same reason - they hold this machine's paths.
+.scratch/
+iw4x32/vkrender/tools/__pycache__/
+__pycache__/
+*.pyc

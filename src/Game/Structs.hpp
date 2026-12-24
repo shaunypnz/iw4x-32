@@ -9328,6 +9328,9 @@ namespace Game
     bool deviceSupportsGamma;
   };
 
+  // IW4x-32: displayWidth / displayHeight are what auto's ratio reads (QuickPatch),
+  // so the two offsets are pinned here rather than trusted.
+  static_assert(offsetof(vidConfig_t, displayWidth) == 0x8);
   static_assert(offsetof(vidConfig_t, displayMode) == 0x14);
   static_assert(offsetof(vidConfig_t, aspectRatioWindow) == 0x18);
   static_assert(sizeof(vidConfig_t) == 0x30);

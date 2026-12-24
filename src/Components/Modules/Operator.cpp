@@ -234,6 +234,10 @@ namespace Components
 
       if (cl->header.state == Game::CS_FREE)
       {
+        // IW4x-32: the lobby party keeps the stock 18 members; a slot above that was never a member.
+        if (clientNum >= static_cast<int> (Game::STOCK_CLIENTS))
+          return false;
+
         Game::Com_Printf (Game::CON_CHANNEL_SERVER, "Unregistering client %i from session because they are CS_FREE in SV_DropClientIfInactive.\n", clientNum);
         PartyHost_RemoveMember (Game::g_lobbyData, clientNum, false, "");
         return true;

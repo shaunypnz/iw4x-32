@@ -11,6 +11,12 @@ namespace Components
 
     static bool IsMaxLevel();
 
+    // IW4x-32: public for PlayerDataStat. The profile's file name is the answer to "where did
+    // my player data go", and it is this function's to give - a copy of it over there would
+    // drift from the one the game writes with.
+    //
+    static void SprintfLiveStorageFilename(char* target, size_t size);
+
   private:
     static void UpdateClasses([[maybe_unused]] const UIScript::Token& token, [[maybe_unused]] const Game::uiInfo_s* info);
 
@@ -25,7 +31,6 @@ namespace Components
 
     static void AddScriptFunctions();
 
-    static void SprintfLiveStorageFilename(char* target, size_t size);
     static void SprintfLiveStorageFilenameWithFsGame(char* target, size_t size, const char* fsGame);
     
     static void MoveOldStatsToNewFolder();

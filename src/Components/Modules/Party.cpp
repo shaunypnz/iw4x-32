@@ -5,9 +5,12 @@
 #include "Download.hpp"
 #include "FastFiles.hpp"
 #include "Controller.hpp"
+#include "GatewayRoute.hpp"
 #include "Maps.hpp"
 #include "ModList.hpp"
 #include "Node.hpp"
+#include "Oob.hpp"
+#include "Iw4x32Ident.hpp"
 #include "ServerList.hpp"
 #include "Stats.hpp"
 #include "TextRenderer.hpp"
@@ -119,6 +122,12 @@ namespace Components
     }
 
     Node::Add(target);
+
+    // IW4x-32: when the player typed a name, ask the address whether that name lives behind it
+    // before the handshake settles (edge relay; GatewayRoute.cpp). The answer holds this connect
+    // for at most the probe's windows; a bare address clears any earlier name and the handshake
+    // below runs stock, byte for byte.
+    GatewayRoute::BeginProbe(target);
 
     Container.valid = true;
     Container.awaitingPlaylist = false;
@@ -459,12 +468,16 @@ namespace Components
       }
       else
       {
+        // IW4x-32: the name the player typed travels next to the resolved address - the edge
+        // relay routes by it, and once resolved it is known nowhere else (GatewayRoute.cpp).
+        GatewayRoute::TypedTarget(params->get(1));
         Connect(Network::Address(params->get(1)));
       }
     });
 
     Command::Add("reconnect", []()
     {
+      GatewayRoute::RetainTyped(); // IW4x-32: a reconnect to a named target repeats its route
       Connect(Container.target);
     });
 
@@ -496,6 +509,14 @@ namespace Components
     // Basic info handler
     Network::OnClientPacket("getInfo", [](const Network::Address& address, [[maybe_unused]] const std::string& data)
     {
+      // IW4x-32: a full info string at a UDP source we cannot trust - the same ask as getStatus
+      // spends the same bucket (Oob.cpp). A dropped ask sends nothing back.
+      //
+      if (!Oob::Allow(address, Oob::STATUS))
+      {
+        return;
+      }
+
       auto botCount = 0;
       auto effectiveClientCount = 0;
       auto maxClientCount = *Game::svs_clientCount;
@@ -523,7 +544,8 @@ namespace Components
       }
       else
       {
-        maxClientCount = *Game::party_maxplayers ? (*Game::party_maxplayers)->current.integer : 18;
+        // IW4x-32: with no party to ask, advertise our slot count.
+        maxClientCount = *Game::party_maxplayers ? (*Game::party_maxplayers)->current.integer : static_cast<int>(Game::MAX_CLIENTS);
         effectiveClientCount = Game::PartyHost_CountMembers(Game::g_lobbyData);
 
         for (std::size_t i = 0; i < std::min (static_cast<std::size_t> (maxClientCount), Game::MAX_CLIENTS); ++i)
@@ -621,11 +643,38 @@ namespace Components
       info.set("wwwDownload", (Download::SV_wwwDownload.get<bool>() ? "1" : "0"));
       info.set("wwwUrl", Download::SV_wwwBaseUrl.get<std::string>());
 
+      // IW4x-32: server identity. A constant thirteen bytes, and only once a certificate is
+      // actually loaded: with none configured this infostring is byte for byte the one of
+      // yesterday (the compatibility rule - stock clients ignore unknown keys anyway, and an
+      // 18-slot stock-style server without a cert advertises nothing new).
+      //
+      if (Iw4x32Ident::HasCert())
+      {
+        info.set("iw4x32ident", "1");
+      }
+
+      // IW4x-32: stamp the answer when the operator says this server sits behind the edge relay
+      // (sv_gatewayAdvertise, off by default - an ordinary server's answer gains no byte).
+      //
+      if (GatewayRoute::ShouldAdvertise())
+      {
+        GatewayRoute::StampInfo(info);
+      }
+
       Network::SendCommand(address, "infoResponse", info.build());
     });
 
     Network::OnClientPacket("infoResponse", [](const Network::Address& address, [[maybe_unused]] const std::string& data)
     {
+      // IW4x-32: while a named connect is routing through the edge relay, hold this address's
+      // answers: the first getinfo answer belongs to whoever owns the port, and after the route
+      // the handshake must settle on the named server's own answer (GatewayRoute.cpp). An answer
+      // with no iw4x32gw key is never held - the stock conversation is untouched.
+      if (GatewayRoute::RouteHold(address, data, Game::Sys_Milliseconds()))
+      {
+        return;
+      }
+
       const Utils::InfoString info(data);
 
       // Handle connection
@@ -813,6 +862,14 @@ namespace Components
       // Note that on x86 we also tell our Steam friends about the server,
       // which the x64 build doesn't have (see premake5.lua).
       //
+      // IW4x-32: a join that came through the edge relay says so once on the console (the
+      // handshake itself is unchanged either way); for a stock answer the take reads false and
+      // this line never runs.
+      if (GatewayRoute::TakeRouted())
+      {
+        Logger::Print("iw4x32: routed " "{}\n", GatewayRoute::TypedHost());
+      }
+
       ServerList::Insert(address, info);
     });
   }

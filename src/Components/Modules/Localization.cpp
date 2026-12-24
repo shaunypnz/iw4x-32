@@ -12,6 +12,10 @@ namespace Components
   void(*Localization::SEH_UpdateLanguageInfo_Original)();
   std::unordered_map<std::string, Game::LocalizeEntry*> Localization::LocalizeMap;
   std::unordered_set<std::string> Localization::FileStrings;
+  std::unordered_set<std::string> Localization::ModffSeen; // IW4x-32
+  Dvar::Var Localization::IW4x32ModffStrings; // IW4x-32
+  Dvar::Var Localization::IW4x32LocStatus; // IW4x-32
+  bool Localization::LocStatusPrinted = false; // IW4x-32
 
   std::optional<std::string> Localization::PrefixOverride;
   std::function<void(Game::LocalizeEntry*)> Localization::ParseCallback;
@@ -94,6 +98,11 @@ namespace Components
     Game::LocalizeEntry* entry = nullptr;
     auto fromFile = false;
 
+    // IW4x-32: where the entry came from, for the iw4x32_modff_strings trace
+    // (see the bottom of this function).
+    //
+    auto resolvedFrom = "the database";
+
     {
       std::lock_guard _(LocalizeMutex);
 
@@ -101,6 +110,7 @@ namespace Components
       {
         entry = i->second;
         fromFile = FileStrings.contains(i->first);
+        resolvedFrom = fromFile ? "a string file" : "our own Set()"; // IW4x-32
       }
     }
 
@@ -118,12 +128,41 @@ namespace Components
           modEntry && modEntry->value)
       {
         entry = modEntry;
+        resolvedFrom = "the mod's fastfile"; // IW4x-32
       }
     }
 
     if (!entry || !entry->value)
     {
       entry = Game::DB_FindXAssetHeader(Game::XAssetType::ASSET_TYPE_LOCALIZE_ENTRY, key).localize;
+    }
+
+    // IW4x-32: with iw4x32_modff_strings on, print where each string was
+    // resolved from, once per key - the diagnostic for a mod whose mod.ff
+    // string does not show. Only the "have we printed this key yet" test
+    // takes the lock; the print itself stays outside it, since Get() runs on
+    // the UI, the render and the game thread.
+    //
+    if (key && IW4x32ModffStrings.get<bool>())
+    {
+      auto firstTime = false;
+
+      {
+        std::lock_guard _(LocalizeMutex);
+        firstTime = ModffSeen.insert(key).second;
+      }
+
+      if (firstTime)
+      {
+        if (entry && entry->value)
+        {
+          Logger::Print(Game::CON_CHANNEL_SYSTEM, "iw4x32: {} = \"{}\" (resolved from {})\n", key, entry->value, resolvedFrom);
+        }
+        else
+        {
+          Logger::Print(Game::CON_CHANNEL_SYSTEM, "iw4x32: {} has no string at all, showing the key\n", key);
+        }
+      }
     }
 
     if (entry && entry->value)
@@ -676,6 +715,101 @@ namespace Components
     }
   }
 
+  // IW4x-32: report each language's install state (see the constructor).
+  //
+  // The game needs three parts per language and nothing else says which one
+  // is missing: the localized zones (zone/<name>/localized_common_mp.ff -
+  // the menus and fonts), the images/sounds iwd (main/localized_<name>
+  // _iw00.iwd) and the string files defining it (localizedstrings/**/*.str,
+  // one LANG_<name> line per entry, the same token LoadStringFile reads).
+  // The game keeps its own bit for the third (SEH_UpdateLanguageInfo_Hk)
+  // and, when the language it runs in has no strings, falls back to the
+  // first language that does - a half-installed language never errors, it
+  // just runs partly in English. The zones follow localization.txt's
+  // language and the strings loc_language's, so the header shows both.
+  //
+  void Localization::LocStatusReport()
+  {
+    const auto* language (*reinterpret_cast<const Game::dvar_t* const*>(0x14651EF98)); // loc_language
+    const auto current (language->current.integer);
+    const auto zones (Game::Win_GetLanguage());
+
+    Logger::Print("IW4x-32 language status: strings run in {}, zones in {}\n",
+      Game::SEH_GetLanguageName(current), zones != nullptr ? zones : "?");
+
+    // Count the string files that define each language (one scan per file).
+    //
+    std::array<int, Game::MAX_LANGUAGES> stringFiles{};
+    std::vector<std::string> files;
+    ListStringFiles("localizedstrings", files);
+
+    for (const auto& path : files)
+    {
+      FileSystem::File file(path);
+
+      if (!file.exists())
+      {
+        continue;
+      }
+
+      std::string_view text(file.getBuffer());
+      std::unordered_set<std::string> names;
+
+      while (!text.empty())
+      {
+        auto line (ReadLine(text));
+
+        if (line.size() <= 5 || _strnicmp(line.data(), "LANG_", 5) != 0)
+        {
+          continue;
+        }
+
+        // The language token runs to the first blank, as in LoadStringFile.
+        //
+        line.remove_prefix(5);
+        names.insert(std::string(line.substr(0, std::min(line.find_first_of(" \t"), line.size()))));
+      }
+
+      for (const auto& name : names)
+      {
+        for (auto i (0); i < Game::MAX_LANGUAGES; ++i)
+        {
+          if (_stricmp(name.c_str(), Game::SEH_GetLanguageName(i)) == 0)
+          {
+            stringFiles[i]++;
+            break;
+          }
+        }
+      }
+    }
+
+    for (auto i (0); i < Game::MAX_LANGUAGES; ++i)
+    {
+      const auto name (Game::SEH_GetLanguageName(i));
+      const auto zone (Utils::IO::FileExists(std::format("zone/{}/localized_common_mp.ff", name)));
+      const auto iwd (Utils::IO::FileExists(std::format("main/localized_{}_iw00.iwd", name)));
+      const auto available (*reinterpret_cast<const int*>(0x140424020 + 0x18 * i + 8));
+      auto role ("");
+
+      if (i == current)
+      {
+        role = "  <- strings";
+      }
+      else if (zones != nullptr && _stricmp(name, zones) == 0)
+      {
+        role = "  <- zones";
+      }
+
+      Logger::Print("  {:<13} zones {:<3}  iwd {:<3}  strings {} file(s), game: {}{}\n",
+        name,
+        zone ? "yes" : "no",
+        iwd ? "yes" : "no",
+        stringFiles[i],
+        available ? "yes" : "no",
+        role);
+    }
+  }
+
   void Localization::SEH_UpdateLanguageInfo_Hk()
   {
     SEH_UpdateLanguageInfo_Original();
@@ -735,6 +869,34 @@ namespace Components
     Utils::Hook(0x14024D0B0, SEH_LocalizeTextMessageStub, HOOK_JUMP).install()->quick();
 
     UseLocalization = Dvar::Register<bool>("ui_localize", true, Game::DVAR_NONE, "Use localization strings");
+
+    // IW4x-32: print where each localized string is resolved from, once per
+    // key (see Get()). Off by default.
+    //
+    IW4x32ModffStrings = Dvar::Register<bool>("iw4x32_modff_strings", false, Game::DVAR_NONE,
+      "Prints, once per key, where each localized string is resolved from: the mod's fastfile, a string file, our own Set(), or the database");
+
+    // IW4x-32: report each language's install state while set (see
+    // LocStatusReport()). Off by default.
+    //
+    IW4x32LocStatus = Dvar::Register<bool>("iw4x32_loc_status", false, Game::DVAR_NONE,
+      "Report each language's install state: zone files, images/sounds iwd and localized string files");
+
+    Scheduler::Loop([]
+    {
+      if (IW4x32LocStatus.get<bool>())
+      {
+        if (!LocStatusPrinted)
+        {
+          LocStatusPrinted = true;
+          LocStatusReport();
+        }
+      }
+      else
+      {
+        LocStatusPrinted = false;
+      }
+    }, Scheduler::Pipeline::MAIN);
 
     // Generate localized entries for custom classes above 10
     AssetHandler::OnLoad([](Game::XAssetType type, Game::XAssetHeader asset, const std::string& name, bool* /*restrict*/)

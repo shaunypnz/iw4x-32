@@ -1,4 +1,5 @@
 #include "FileSystem.hpp"
+#include "Events.hpp"
 #include "Maps.hpp"
 #include "Sound.hpp"
 
@@ -11,6 +12,7 @@ namespace Components
   std::mutex FileSystem::Mutex;
   std::recursive_mutex FileSystem::FSMutex;
   Utils::Memory::Allocator FileSystem::MemAllocator;
+  Dvar::Var FileSystem::IW4x32StartupReportAuto; // IW4x-32
 
   int (*FileSystem::FS_FOpenFileReadForThread_Original)(const char* filename, Game::fileHandle_t* file, int thread);
   Game::iwd_t* (*FileSystem::FS_IsShippedIWD_Original) (const char* path, const char* name);
@@ -360,6 +362,44 @@ namespace Components
     Utils::Hook::Call<void()>(0x14024CFA0)(); // SEH_InitLanguage
   }
 
+  // IW4x-32: what the command line set before the file system started, and
+  // where the mod it named stands (see
+  // FS_InitFilesystem_SEH_InitLanguage_Hk()). The command line is fixed after
+  // Com_ParseCommandLine(), so the report can read it any time.
+  //
+  void FileSystem::StartupReport()
+  {
+    for (int i = 0; i < *Game::com_numConsoleLines; ++i)
+    {
+      Game::Com_Printf(Game::CON_CHANNEL_SYSTEM, "startup_report: command line: %s\n", Game::com_consoleLines[i]);
+    }
+
+    const auto* fs_game = *Game::fs_gameDirVar ? (*Game::fs_gameDirVar)->current.string : "";
+
+    if (!fs_game[0])
+    {
+      Game::Com_Printf(Game::CON_CHANNEL_SYSTEM, "startup_report: fs_game = (none), the base game only\n");
+      return;
+    }
+
+    // The engine adds the mod under the base path, unless the player gave an
+    // absolute path of its own (see FS_Startup()).
+    //
+    std::filesystem::path folder(fs_game);
+    if (!folder.is_absolute())
+    {
+      const auto* base = *Game::fs_basepath ? (*Game::fs_basepath)->current.string : "";
+      folder = std::filesystem::path(base) / folder;
+    }
+
+    std::error_code ec;
+    const auto found = std::filesystem::is_directory(folder, ec) && !ec;
+    Game::Com_Printf(Game::CON_CHANNEL_SYSTEM,
+      "startup_report: fs_game = %s, %s (%s)\n", fs_game,
+      found ? "folder on disk" : "folder NOT on disk, the file system started without it",
+      folder.string().c_str());
+  }
+
   // x86 also runs every command line dvar, three times over in
   // Com_Init_Try_Block_Function(): before Com_InitDvars(), after the configs
   // are executed, and before SND_InitDriver(). Each pass sets all of them
@@ -396,7 +436,15 @@ namespace Components
   void FileSystem::FsStartupSync(const char* a1)
   {
     std::lock_guard _(FSMutex);
-    return Utils::Hook::Call<void(const char*)>(0x140276D70)(a1); // FS_Startup
+    Utils::Hook::Call<void(const char*)>(0x140276D70)(a1); // FS_Startup
+
+    // IW4x-32: what the command line set before the file system started, and
+    // where the mod it named stands (see StartupReport()).
+    //
+    if (IW4x32StartupReportAuto.get<bool>())
+    {
+      StartupReport();
+    }
   }
 
   void FileSystem::FsRestartSync(int localClientNum, int checksumFeed)
@@ -967,6 +1015,22 @@ namespace Components
     // FS_InitFilesystem_SEH_InitLanguage_Hk()).
     //
     Utils::Hook(0x140275356, FS_InitFilesystem_SEH_InitLanguage_Hk, HOOK_CALL).install()->quick(); // FS_InitFilesystem
+
+    // IW4x-32: what the command line set before the file system started, and
+    // where the mod it named stands, for the case it is not what the player
+    // thinks it is (a missing fs_game folder leaves a +map on the loading
+    // screen with nothing to say why, see StartupReport()).
+    //
+    Events::OnDvarInit([]
+    {
+      FileSystem::IW4x32StartupReportAuto = Dvar::Register<bool>("iw4x32_startup_report_auto", false, Game::DVAR_NONE,
+        "Prints what the command line set before the file system started, and where the mod it named stands, at every file system start");
+
+      Command::Add("iw4x32_startup_report", []
+      {
+        FileSystem::StartupReport();
+      });
+    });
 
     // Run the command line's dvars (see Com_Init_Live_Init_Hk()).
     //

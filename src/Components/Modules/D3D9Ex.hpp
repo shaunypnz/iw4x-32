@@ -7,12 +7,24 @@ namespace Components
   public:
     D3D9Ex();
 
+    // IW4x-32: the Direct3D 9Ex interface of a device of ours, or null when the device
+    // answers for none. Our wrapper only implements IDirect3DDevice9, and its
+    // QueryInterface hands back the wrapper rather than the interface it found, so the
+    // extended vtable cannot be asked for through it - it is taken off the device the
+    // wrapper wraps, once, while it is still in hand at CreateDevice time.
+    //
+    static IDirect3DDevice9Ex* ExtendedDevice(IDirect3DDevice9* device);
+
   private:
     class D3D9Device : public IDirect3DDevice9
     {
     public:
       D3D9Device(IDirect3DDevice9* pOriginal) : m_pIDirect3DDevice9(pOriginal) {}
-      virtual ~D3D9Device() = default;
+      // IW4x-32: not = default any more - a device of ours leaves the registry of
+      // extended interfaces below when it goes, so that no one writes through a pointer
+      // to a device the driver has already freed.
+      //
+      virtual ~D3D9Device();
 
       HRESULT WINAPI QueryInterface(REFIID riid, void** ppvObj) override;
       ULONG   WINAPI AddRef() override;

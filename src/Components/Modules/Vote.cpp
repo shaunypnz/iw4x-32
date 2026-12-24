@@ -726,7 +726,8 @@ namespace Components
     Utils::Hook::Set<std::uint32_t>(0x14019DF57, Game::DVAR_INTERNAL | Game::DVAR_CODINFO);
 
     Events::OnDvarInit([]{
-      Vote::SV_VotesRequired = Game::Dvar_RegisterInt("sv_votesRequired", 0, 0, 18, Game::DVAR_NONE, "Set the amount of votes required for a vote to pass.\n0 = (players / 2) + 1");
+      // IW4x-32: a vote can need up to one per player slot.
+      Vote::SV_VotesRequired = Game::Dvar_RegisterInt("sv_votesRequired", 0, 0, static_cast<int>(Game::MAX_CLIENTS), Game::DVAR_NONE, "Set the amount of votes required for a vote to pass.\n0 = (players / 2) + 1");
 
       // x64 compiles out these two along with the vote, so we register them
       // the way x86 does.

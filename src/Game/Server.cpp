@@ -46,7 +46,9 @@ namespace Game
   {
     AssertSize(client_s, 0xA67B0);
 
-    assert((*sv_maxclients)->current.integer >= 1 && (*sv_maxclients)->current.integer <= 18);
+    // IW4x-32: the ceiling is our slot count, not the stock 18.
+    assert((*sv_maxclients)->current.integer >= 1 &&
+           (*sv_maxclients)->current.integer <= static_cast<int>(Game::MAX_CLIENTS));
 
     if (clientNum >= 0 && clientNum < (*sv_maxclients)->current.integer)
     {

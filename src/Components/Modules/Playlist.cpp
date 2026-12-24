@@ -3,6 +3,7 @@
 #include <proto/party.pb.h>
 
 #include "Playlist.hpp"
+#include "Oob.hpp"
 #include "Party.hpp"
 
 namespace Components
@@ -60,8 +61,19 @@ namespace Components
     return Game::Com_ParseOnLine(data_p);
   }
 
-  void Playlist::PlaylistRequest(const Network::Address& address, [[maybe_unused]] const std::string& data)
+  void Playlist::PlaylistRequest(const Network::Address& address, const std::string& data)
   {
+    // IW4x-32: this answer is the whole playlist buffer, the source is UDP, and the source in a
+    // UDP header is the sender's to choose. Ask the limiter before answering anyone: its
+    // per-source bucket (2 at once, one per 5 s) bounds what a forged source can aim at one
+    // victim. No challenge is required - a joining client asks for this before its getchallenge
+    // (Oob.cpp). A dropped ask sends nothing back.
+    //
+    if (!Oob::Allow(address, Oob::PLAYLIST, data))
+    {
+      return;
+    }
+
     // Addresses that recently sent a wrong password, with the time they did.
     // We throttle them so that this can't be used as a fast password oracle.
     //
@@ -91,7 +103,11 @@ namespace Components
       }
     }
 
-    Logger::Print("Received playlist request, sending currently stored buffer.\n");
+    // IW4x-32: this line used to print once per request - a playlist flood cost console time on
+    // top of the buffer. It goes out once per second in total now, counting what it skipped
+    // (Oob.cpp).
+    //
+    Oob::NotePlaylistAnswered();
 
     std::string compressedList = CurrentPlaylistBuffer;
 

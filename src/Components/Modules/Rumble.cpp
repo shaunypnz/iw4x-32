@@ -19,6 +19,17 @@ namespace Components
   static_assert(offsetof(Game::playerState_s, eFlags) == 0xB0);
   static_assert(offsetof(Game::playerState_s, viewlocked_entNum) == 0x170);
 
+  // IW4x-32: the two RumbleInfo fields the rumble info strings set sit past the two
+  // graph pointers, so their offsets are 64-bit ones here: 0x20 and 0x24, where the
+  // 32-bit layout this file was written against had 0x14 and 0x18. The field table
+  // below reads them through offsetof, which is what PR-453 fixed; these two say the
+  // shape of that bug out loud, so a mirror struct that moves - or this file merged
+  // against a 32-bit branch - stops the build instead of quietly making every rumble
+  // on every map read as neither broadcast nor fading, which is what it did.
+  //
+  static_assert(offsetof(Game::RumbleInfo, fadeWithDistance) == 0x20);
+  static_assert(offsetof(Game::RumbleInfo, broadcast) == 0x24);
+
   void (*Rumble::CG_FireWeapon_Original)(int localClientNum, Game::centity_s* cent, int event, int param, unsigned short tagName, unsigned int weapon, bool isPlayerView);
 
   static Game::RumbleGlobals rumbleGlobArray[Game::MAX_GPAD_COUNT]{}; // We're only gonna use #0 anyway cause only one client
@@ -63,6 +74,52 @@ namespace Components
 
   Dvar::Var Rumble::cl_debug_rumbles;
   Dvar::Var Rumble::cl_rumbleScale;
+  Dvar::Var Rumble::iw4x32_haptic_trace; // IW4x-32
+
+  // IW4x-32: what the controller does with a rumble the game asked for.
+  //
+  // A rumble can reach the pad as nothing at all and say nothing about it:
+  // effect_from_rumble turns down a rumble whose duration is 0 and one whose
+  // graphs carry no knots, and a looping rumble that is still running is not
+  // played again. All the game shows today is the warning for a name that was
+  // never registered at all, which is not the case people run into. This
+  // prints the numbers the conversion was handed, the tag it stops the effect
+  // with being the haptic tag the subsystem keys on.
+  //
+  void Rumble::TraceRumble(const char* rumbleName, const Game::RumbleInfo* info, bool loop, float scale, bool played, const char* note)
+  {
+    const int lowKnots = info->lowRumbleGraph ? static_cast<int>(info->lowRumbleGraph->knotCount) : -1;
+    const int highKnots = info->highRumbleGraph ? static_cast<int>(info->highRumbleGraph->knotCount) : -1;
+
+    std::string result = played ? "effect" : "no effect";
+
+    if (!played)
+    {
+      if (note != nullptr)
+      {
+        result += "; ";
+        result += note;
+      }
+      else
+      {
+        result += info->duration > 0.0f
+          ? "; neither graph carries a knot"
+          : "; duration must be above 0";
+      }
+    }
+
+    Logger::Print(
+      Game::CON_CHANNEL_SYSTEM,
+      "haptic trace: {} \"{}\" tag {} - {:.0f} ms, scale {:.2f}, low {} knots, high {} knots -> {}\n",
+      loop ? "loop" : "rumble",
+      rumbleName != nullptr ? rumbleName : "",
+      info->rumbleNameIndex + 1,
+      info->duration,
+      scale,
+      lowKnots,
+      highKnots,
+      result);
+  }
 
   bool Rumble::IsValidLocalClient(int localClientNum)
   {
@@ -184,8 +241,24 @@ namespace Components
   void Rumble::InvalidateActiveRumble(Game::ActiveRumble* ar)
   {
     if (ar->rumbleInfo != nullptr)
+    {
       Controller::StopHapticEffect(
         static_cast<std::uint32_t>(ar->rumbleInfo->rumbleNameIndex + 1));
+
+      if (iw4x32_haptic_trace.get<bool>()) // IW4x-32
+      {
+        const int nameIndex = ar->rumbleInfo->rumbleNameIndex;
+        const char* name = ConfigStrings::IsValidRumbleIndex(nameIndex - 1)
+          ? ConfigStrings::CL_GetRumbleConfigString(nameIndex - 1)
+          : nullptr;
+
+        Logger::Print(
+          Game::CON_CHANNEL_SYSTEM,
+          "haptic trace: stop tag {} - \"{}\"\n",
+          nameIndex + 1,
+          name != nullptr ? name : "");
+      }
+    }
 
     ar->sourceType = Game::RUMBLESOURCE_INVALID;
     ar->rumbleInfo = nullptr;
@@ -431,9 +504,18 @@ namespace Components
     {
       ::Controller::haptic::effect effect;
 
-      if (::Controller::engine::effect_from_rumble(
-          *rumbleInfo, static_cast<float>(scale), loop, effect))
+      const bool playedHaptic = ::Controller::engine::effect_from_rumble(
+        *rumbleInfo, static_cast<float>(scale), loop, effect);
+
+      if (playedHaptic)
         Controller::PlayHapticEffect(effect);
+
+      if (iw4x32_haptic_trace.get<bool>()) // IW4x-32
+        TraceRumble(rumbleName, rumbleInfo, loop, static_cast<float>(scale), playedHaptic, nullptr);
+    }
+    else if (iw4x32_haptic_trace.get<bool>()) // IW4x-32
+    {
+      TraceRumble(rumbleName, rumbleInfo, loop, static_cast<float>(scale), false, "already playing, the effect was left alone");
     }
 
     if (!cg->nextSnap || (cg->predictedPlayerState.clientNum == cg->clientNum && cg->predictedPlayerState.pm_type != Game::PM_SPECTATOR))
@@ -1092,6 +1174,7 @@ namespace Components
   {
     cl_debug_rumbles = Dvar::Register<bool>("cl_debug_rumbles", false, Game::DVAR_SAVED, "Debug rumbles on the screen");
     cl_rumbleScale = Dvar::Register<float>("cl_rumbleScale", 0.6f, 0.f, 1.f, Game::DVAR_ARCHIVE, "Rumble multiplier for the controller");
+    iw4x32_haptic_trace = Dvar::Register<bool>("iw4x32_haptic_trace", false, Game::DVAR_NONE, "Print what the controller makes of every rumble"); // IW4x-32
   }
 
   void Rumble::CG_StopRumble(int localClientNum, int entityNum, const char* rumbleName)

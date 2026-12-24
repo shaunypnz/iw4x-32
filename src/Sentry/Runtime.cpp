@@ -165,8 +165,12 @@ namespace Sentry
       set ("map_seconds", duration_cast<seconds> (d).count ());
     }
 
-    // We are a 32-bit process, so running out of address space (rather than
-    // memory) is a common way to crash with a large mod or map.
+    // IW4x-32: upstream wrote this for a 32-bit process, where running out of
+    // address space (rather than of memory) is a common way to crash with a
+    // large mod or map. We are x64: the virtual space is 128TB, so those two
+    // numbers say "almost none of a great deal" on every crash. What can
+    // still run out here is memory itself and, with a small page file, the
+    // commit limit - the second being the one a allocation fails on first.
     //
     MEMORYSTATUSEX s {};
     s.dwLength = sizeof (s);
@@ -175,9 +179,13 @@ namespace Sentry
     {
       constexpr uint64_t mib (1024 * 1024);
 
-      set ("address_space_used_mib",
-           (s.ullTotalVirtual - s.ullAvailVirtual) / mib);
-      set ("address_space_total_mib", s.ullTotalVirtual / mib);
+      set ("memory_used_mib",
+           (s.ullTotalPhys - s.ullAvailPhys) / mib);
+      set ("memory_total_mib", s.ullTotalPhys / mib);
+
+      set ("commit_used_mib",
+           (s.ullTotalPageFile - s.ullAvailPageFile) / mib);
+      set ("commit_total_mib", s.ullTotalPageFile / mib);
     }
 
     return r;

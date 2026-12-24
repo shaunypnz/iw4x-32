@@ -30,6 +30,9 @@ namespace Components
     static Dvar::Var SV_wwwDownload;
     static Dvar::Var SV_wwwBaseUrl;
 
+    // IW4x-32: "dl_verify" console lines, off by default
+    static Dvar::Var IW4x32_dlVerifyLog;
+
     static Dvar::Var UIDlTimeLeft;
     static Dvar::Var UIDlProgress;
     static Dvar::Var UIDlTransRate;

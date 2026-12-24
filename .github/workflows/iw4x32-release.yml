@@ -1,0 +1,121 @@
+name: IW4x-32 release
+
+# IW4x-32 x64 kit: cut a v* tag (v2.57-r5550, ...) and this publishes the kit COMMITTED in that tag (IW4x-32.bat,
+# IW4x-32.sh, README.txt, files/ with the x64 iw4x.dll that was tested live) as a public GitHub Release:
+# IW4x-32-<tag>.zip, the two launcher scripts on their own, latest.json, latest.json.sig and iw4x.dll.
+# x64 only (owner 2026-12-20): one Release|x64 build, no 32-bit build, artifact or step.
+#
+# The zip's files/iw4x.dll is the committed, live-tested dll, byte for byte: the release pipeline
+# (release_pipeline.py step_release) refuses a release whose zip dll differs from the one it tested, and
+# latest.json (committed and already signed) lists that dll's SHA-256. CI compiles the tagged source first, with
+# warnings as errors (premake5.lua: fatalwarnings {"All"}), as the gate: a tag whose source does not build is never
+# published. The workflow never signs and never regenerates latest.json.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-release:
+    name: Build release binary (x64)
+    runs-on: windows-2022
+    steps:
+      - name: Check out files
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 0
+          # NOTE - If LFS ever starts getting used during builds, switch this to true!
+          lfs: false
+
+      - name: Add msbuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Generate project files
+        run: tools/premake5 vs2022
+
+      - name: Build the Rust crates (iw4x32/rust) and add them to the link
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          python iw4x32/tools/link_rust.py
+
+      - name: Set up problem matching
+        uses: ammaraskar/msvc-problem-matcher@master
+
+      - name: Build Release x64 binaries (warnings are errors)
+        run: msbuild /m /v:minimal /p:Configuration=Release /p:Platform=x64 build/iw4x.sln
+
+      - name: The build is x64 (PE machine 0x8664)
+        shell: python
+        run: |
+          import struct, sys
+          d = open("build/bin/x64/Release/iw4x.dll", "rb").read()
+          m = struct.unpack_from("<H", d, struct.unpack_from("<I", d, 0x3C)[0] + 4)[0]
+          sys.exit(0 if m == 0x8664 else "iw4x.dll machine 0x%x is not x64" % m)
+
+      - name: Upload Release binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: iw4x32-release-x64
+          path: |
+            build/bin/x64/Release/iw4x.dll
+
+  release:
+    name: IW4x-32 release
+    needs:
+      - build-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the committed kit (x64 PE machines, hashes, installers, line endings)
+        run: python3 iw4x32/tools/check_kit.py
+
+      - name: latest.json is signed (the launchers refuse an update without latest.json.sig)
+        run: test -s latest.json && test -s latest.json.sig
+
+      - name: Release page text (version + the IW4x release it is made for, from latest.json)
+        run: |
+          IW4X=$(python3 -c "import json; print(json.load(open('latest.json'))['iw4x'])")
+          sed -i "s/@VERSION@/${GITHUB_REF_NAME}/g; s/@IW4X@/${IW4X}/g" iw4x32/RELEASE_NOTES.md
+          if grep -n "@[A-Z0-9]*@" iw4x32/RELEASE_NOTES.md; then echo "unfilled placeholder"; exit 1; fi
+
+      - name: Version rule (v2.57-r5550, ... - see iw4x32/tools/next_version.py)
+        run: |
+          python3 iw4x32/tools/next_version.py --self-test
+          IW4X=$(python3 -c "import json; print(json.load(open('latest.json'))['iw4x'])")
+          python3 iw4x32/tools/next_version.py --check "${GITHUB_REF_NAME}" --iw4x "$IW4X"
+          python3 -c "import json,sys; v=json.load(open('latest.json'))['version']; sys.exit(0 if v=='${GITHUB_REF_NAME}' else 'tag ${GITHUB_REF_NAME} != latest.json version '+v)"
+
+      - name: Pack the kit (the committed files - files/iw4x.dll is the tested x64 dll)
+        run: |
+          mkdir -p stage/IW4x-32
+          cp -a iw4x32/release/. stage/IW4x-32/
+          # the v2.0 compatibility shims are for v2.0 updaters only (latest.json "legacy"), not for new players
+          rm -f stage/IW4x-32/iw4x32_update.ps1 stage/IW4x-32/iw4x32_update.py
+          find stage -name __pycache__ -prune -exec rm -rf {} +
+          (cd stage && zip -qr "../IW4x-32-${GITHUB_REF_NAME}.zip" IW4x-32)
+          cp iw4x32/release/files/iw4x.dll iw4x.dll
+          ls -l "IW4x-32-${GITHUB_REF_NAME}.zip" iw4x.dll
+
+      - name: Publish the release
+        uses: ncipollo/release-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          name: "IW4x-32 ${{ github.ref_name }} - 32-player IW4x (64-bit)"
+          bodyFile: iw4x32/RELEASE_NOTES.md
+          # latest.json + latest.json.sig: what every IW4x-32 launcher reads (releases/latest/download/latest.json);
+          # IW4x-32.bat / IW4x-32.sh also work downloaded on their own - they fetch the rest of the release
+          artifacts: "IW4x-32-*.zip,iw4x32/release/IW4x-32.bat,iw4x32/release/IW4x-32.sh,latest.json,latest.json.sig,iw4x.dll,iw4x32/release/files/SHA256SUMS.txt"
+          artifactErrorsFailBuild: true
+          allowUpdates: true
+          draft: false
+          makeLatest: true

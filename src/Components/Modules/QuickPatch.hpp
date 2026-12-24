@@ -29,15 +29,21 @@ namespace Components
     friend void (::QuickPatch_CL_KeyEvent_OnEscape)();
 
     static Game::dvar_t* g_antilag;
+    static Dvar::Var IW4x32AntilagMaxRewind;
+    static int ClampAntilagTime(int gameTime);
     static void FireWeapon_Hk(Game::gentity_s* ent, int gameTime, int eventParm);
     static void FireWeaponMelee_Hk(Game::gentity_s* ent, int gameTime);
 
     static Dvar::Var UIMousePitch;
 
     static Dvar::Var r_customAspectRatio;
+    // IW4x-32: iw4x32_measure_aspect applies its answer when this is on
+    static Dvar::Var IW4x32AspectMeasure;
     static Game::dvar_t* Dvar_RegisterAspectRatioDvar(const char* dvarName, const char** valueList, int defaultIndex, unsigned __int16 flags, const char* description);
     static void SetAspectRatio();
     static bool SetAutoAspectRatio();
+    // IW4x-32: the measured display and the ratio the game made of it
+    static void MeasureAspectRatio();
 
     static void CL_InitRef_Hk(Game::GfxConfiguration* config);
     static void R_EnumDisplayModes_Hk(unsigned int adapterIndex);

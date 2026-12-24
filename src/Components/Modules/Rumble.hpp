@@ -36,6 +36,7 @@ namespace Components
     };
 
     static Dvar::Var cl_rumbleScale;
+    static Dvar::Var iw4x32_haptic_trace; // IW4x-32
 
     static bool IsValidLocalClient(int localClientNum);
     static int GetRumbleInfoIndexFromName(const char* rumbleName);
@@ -43,6 +44,7 @@ namespace Components
     static int FindClosestToDyingActiveRumble(Game::cg_s* cgameGlob, Game::ActiveRumble* activeRumbleArray);
     static Game::ActiveRumble* NextAvailableRumble(Game::cg_s* cgameGlob, Game::ActiveRumble* arArray);
     static void InvalidateActiveRumble(Game::ActiveRumble* ar);
+    static void TraceRumble(const char* rumbleName, const Game::RumbleInfo* info, bool loop, float scale, bool played, const char* note); // IW4x-32
     static void CalcActiveRumbles(int localClientNum, Game::ActiveRumble* activeRumbleArray, const float* rumbleReceiverPos);
     static void PlayRumbleInternal(int localClientNum, const char* rumbleName, bool loop, Game::RumbleSourceType type, int entityNum, const float* pos, double scale, bool updateDuplicates);
     static void Rumble_Strcpy(char* member, char* keyValue);

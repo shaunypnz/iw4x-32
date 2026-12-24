@@ -32,6 +32,18 @@ local function git (directory, arguments)
   return r
 end
 
+-- Run git as above but never fail: the answer, trimmed, or the empty
+-- string. IW4x-32 uses this for the build name, where a git that cannot
+-- answer (a source tarball, no matching tag) says 0 rather than losing
+-- the build.
+--
+local function git_or_empty (directory, arguments)
+  local r = os.outputof (
+    string.format ("git -C \"%s\" %s", directory, arguments))
+
+  return r and r:match ("^%s*(.-)%s*$") or ""
+end
+
 -- Load the revision of the git repository in the directory.
 --
 function revision.load (directory)
@@ -60,7 +72,29 @@ function revision.load (directory)
       ".+,.+, ([^)]+)") or "develop"
   end
 
-  return new (count, branch)
+  -- IW4x-32: our build name (Branding.cpp): the newest upstream r<rev>
+  -- tag and the commits on our branch since it - the same rule as
+  -- iw4x32/tools/make_version_h.py, so a CI buildinfo and the Wine build
+  -- name the same commit alike. git that cannot answer says r<count>-0.
+  --
+  local name_rev, name_build = count, "0"
+  local tag = git_or_empty (directory,
+    "describe --tags --abbrev=0 --match r[0-9]*")
+
+  if tag:match ("^r%d+$") then
+    local n = git_or_empty (directory,
+      "rev-list --count " .. tag .. "..HEAD")
+
+    if n:match ("^%d+$") then
+      name_rev = tag:sub (2)
+      name_build = n
+    end
+  end
+
+  local r = new (count, branch)
+  r.name_rev_ = name_rev
+  r.name_build_ = name_build
+  return r
 end
 
 -- Return the count of commits reachable from HEAD.
@@ -117,7 +151,12 @@ function revision:write (directory)
     "//",
     "#define GIT_BRANCH " .. c_literal (self.branch_),
     "#define REVISION " .. self.count_,
-    "#define REVISION_STR \"r" .. self.count_ .. "\""
+    "#define REVISION_STR \"r" .. self.count_ .. "\"",
+    "",
+    "// IW4x-32 build definition",
+    "#define IW4X32_BUILD " .. self.name_build_,
+    "#define IW4X32_VERSION_STR \"IW4x-32 r" .. self.name_rev .. "-" ..
+      self.name_build_ .. "\""
   }
 
   if self:experimental () then

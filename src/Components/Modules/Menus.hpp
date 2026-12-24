@@ -25,6 +25,15 @@ namespace Components
 
     static void Add(const std::string& menu);
 
+    // IW4x-32: a filter over the text of every raw menu file, include and menu list at the
+    // moment Menus reads it. The filter gets what the disk or the zone has (nullopt when
+    // neither has anything) and answers with what the compiler should see, so a component can
+    // ship a page inside the DLL or amend a file it does not own. IW4x32GraphicsMenu serves its
+    // settings page and its options-list button this way, IW4x32CommanderMenu its Commander
+    // page and its main-menu row. Filters run in registration order.
+    //
+    static void AddMenuFileFilter(std::function<std::optional<std::string>(const std::string&, std::optional<std::string>)> filter);
+
     static std::vector<Game::menuDef_t*> LoadMenuByName_Recursive(const std::string& menu);
 
   private:
@@ -52,10 +61,19 @@ namespace Components
 
     static Dvar::Var PrintMenuDebug;
 
+    // IW4x-32: the whole menu stack, open and stale entries alike, on every menu reload (off by default)
+    static Dvar::Var IW4x32MenuStack;
+
+    // IW4x-32: which zone provides each in-use menu, on every menu reload (off by default)
+    static Dvar::Var IW4x32MenuZonesAuto;
+
     // Those two point to the ORIGINAL reference of the menu or menu list that was overriden
     static std::unordered_map<std::string, Game::menuDef_t*> OverridenMenus;
 
     static std::vector<std::string> CustomIW4xMenus;
+
+    // IW4x-32: the menu file filters in registration order (see AddMenuFileFilter)
+    static std::vector<std::function<std::optional<std::string>(const std::string&, std::optional<std::string>)>> MenuFileFilters;
 
     // Whether we last reloaded the menus with the mod's fastfile loaded, and
     // whether the UI is up to begin with.
@@ -81,6 +99,12 @@ namespace Components
     static void UnloadMenuFromDisk(const std::string& menuName);
 
     static void ReloadDiskMenus();
+
+    // IW4x-32: print the whole menu stack of both contexts, open and stale entries alike (see IW4x32MenuStack)
+    static void PrintMenuStack(const char* when);
+
+    // IW4x-32: print which zone provides each in-use menu, and mark a mod.ff menu shadowed by another zone (see IW4x32MenuZonesAuto)
+    static void PrintMenuZones(const char* when);
 
     static void LoadScriptMenu(const char* menu, bool allowNewMenus);
 

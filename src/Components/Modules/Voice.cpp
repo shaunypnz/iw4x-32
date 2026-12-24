@@ -1,6 +1,8 @@
 #include "Voice.hpp"
 #include "Chat.hpp"
 #include "Events.hpp"
+#include "IW4x32X64.hpp" // IW4x-32
+#include "TextRenderer.hpp" // IW4x-32
 
 namespace Components
 {
@@ -13,6 +15,8 @@ namespace Components
   const Game::dvar_t* Voice::sv_voice;
   const Game::dvar_t* Voice::sv_alltalk;
   const Game::dvar_t* Voice::cl_showSend;
+
+  Dvar::Var Voice::IW4x32MuteNotify; // IW4x-32
 
   bool Voice::SV_VoiceEnabled()
   {
@@ -85,19 +89,20 @@ namespace Components
 
   void Voice::SV_MuteClient(const int muteClientIndex)
   {
-    AssertIn(muteClientIndex, Game::MAX_CLIENTS);
+    // IW4x-32: a real bound (AssertIn is gone in release builds and the array check would end the process)
+    if (static_cast<unsigned>(muteClientIndex) >= Game::MAX_CLIENTS) return;
     MuteList[muteClientIndex] = true;
   }
 
   void Voice::SV_UnmuteClient(const int muteClientIndex)
   {
-    AssertIn(muteClientIndex, Game::MAX_CLIENTS);
+    if (static_cast<unsigned>(muteClientIndex) >= Game::MAX_CLIENTS) return; // IW4x-32: a real bound
     MuteList[muteClientIndex] = false;
   }
 
   bool Voice::SV_ServerHasClientMuted(const int talker)
   {
-    AssertIn(talker, (*Game::sv_maxclients)->current.integer);
+    if (static_cast<unsigned>(talker) >= Game::MAX_CLIENTS) return false; // IW4x-32: a real bound
     return MuteList[talker];
   }
 
@@ -338,20 +343,37 @@ namespace Components
 
   bool Voice::CL_IsPlayerMuted_Hk([[maybe_unused]] Game::SessionData* session, [[maybe_unused]] const int localClientNum, const int muteClientIndex)
   {
-    AssertIn(muteClientIndex, Game::MAX_CLIENTS);
+    if (static_cast<unsigned>(muteClientIndex) >= Game::MAX_CLIENTS) return false; // IW4x-32: a real bound
     return S_PlayerMute[muteClientIndex];
   }
 
   void Voice::CL_MutePlayer_Hk([[maybe_unused]] Game::SessionData* session, const int muteClientIndex)
   {
-    AssertIn(muteClientIndex, Game::MAX_CLIENTS);
+    if (static_cast<unsigned>(muteClientIndex) >= Game::MAX_CLIENTS) return; // IW4x-32: a real bound
     S_PlayerMute[muteClientIndex] = true;
   }
 
   void Voice::Voice_UnmuteMember_Hk([[maybe_unused]] Game::SessionData* session, const int clientNum)
   {
-    AssertIn(clientNum, Game::MAX_CLIENTS);
+    if (static_cast<unsigned>(clientNum) >= Game::MAX_CLIENTS) return; // IW4x-32: a real bound
     S_PlayerMute[clientNum] = false;
+  }
+
+  void Voice::MuteNotifyChat(const int clientNum, const bool muted) // IW4x-32
+  {
+    if (!IW4x32MuteNotify.get<bool>())
+    {
+      return;
+    }
+
+    char nameBuffer[64]{};
+    std::string name = Utils::String::Format("player {}", clientNum);
+    if (Game::CL_GetClientName(0, clientNum, nameBuffer, ARRAYSIZE(nameBuffer)))
+    {
+      name = TextRenderer::StripColors(nameBuffer);
+    }
+
+    Chat::CL_AddChatLine(Utils::String::Format("^3[iw4x-32] ^7{} {}", muted ? "Muted" : "Unmuted", name));
   }
 
   void Voice::CL_TogglePlayerMute(const int localClientNum, const int muteClientIndex)
@@ -361,10 +383,12 @@ namespace Components
     if (CL_IsPlayerMuted_Hk(nullptr, localClientNum, muteClientIndex))
     {
       Voice_UnmuteMember_Hk(nullptr, muteClientIndex);
+      MuteNotifyChat(muteClientIndex, false); // IW4x-32: tell the player their unmute landed
     }
     else
     {
       CL_MutePlayer_Hk(nullptr, muteClientIndex);
+      MuteNotifyChat(muteClientIndex, true); // IW4x-32: tell the player their mute landed
     }
   }
 
@@ -416,9 +440,23 @@ namespace Components
     }
   }
 
-  void Voice::UI_Mute_player(const int clientNum, const int localClientNum)
+  void Voice::UI_Mute_player(const int row, const int localClientNum)
   {
-    CL_TogglePlayerMute(localClientNum, Game::sharedUiInfo->playerClientNums[clientNum]);
+    // IW4x-32: the UI's player list is a moved region of MAX_CLIENTS rows - the stock 18 rows behind
+    // Game::sharedUiInfo hold nothing once the tables are in - and a row of a list the game has not
+    // filled answers with no player, which is what the stock code does for a row outside the list.
+    if (static_cast<unsigned>(row) >= Game::MAX_CLIENTS)
+    {
+      return;
+    }
+
+    const int clientNum = IW4x32X64::UiPlayerClientNums()[row];
+    if (static_cast<unsigned>(clientNum) >= Game::MAX_CLIENTS)
+    {
+      return;
+    }
+
+    CL_TogglePlayerMute(localClientNum, clientNum);
   }
 
   Voice::Voice()
@@ -473,6 +511,8 @@ namespace Components
     // register it ourselves, as x86 does, for our own prints.
     //
     cl_showSend = Game::Dvar_RegisterBool("cl_showSend", false, Game::DVAR_NONE, "Enable debugging information for sent commands");
+
+    IW4x32MuteNotify = Dvar::Register<bool>("iw4x32_mute_notify", false, Game::DVAR_NONE, "Show a chat line when a player is muted or unmuted from the mute menu"); // IW4x-32
   
     Events::OnSVInit([]()
     {

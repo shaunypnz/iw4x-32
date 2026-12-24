@@ -1,3 +1,5 @@
+#include "Logger.hpp"
+
 #include "ModelCache.hpp"
 
 namespace Components
@@ -46,7 +48,16 @@ namespace Components
 
     if (oldBitLength != newBitLength)
     {
-      static const std::unordered_set<std::string> fieldsToUpdate = {
+      // IW4x-32: the same list, but counted. The set version below walks the table and
+      // stays silent when a name no longer matches, while the model array is grown
+      // either way - so a model registered at 512 or above goes out in 9 bits, comes
+      // back as index & 511, and the only symptom is the wrong soldier with no error
+      // anywhere. Upstream's PR-246 asserts every name was found; a release build has
+      // no asserts and a player still has to be told why his models are wrong, so this
+      // warns. The widths themselves are unchanged by it.
+      //
+      static constexpr std::array<std::string_view, 7> fieldsToUpdate
+      {
         "modelindex",
         "attachModelIndex[0]",
         "attachModelIndex[1]",
@@ -56,16 +67,35 @@ namespace Components
         "attachModelIndex[5]",
       };
 
+      std::array<bool, fieldsToUpdate.size()> found{};
+      size_t missing = fieldsToUpdate.size();
+
       for (int i = 0; i < Game::clientStateFieldsCount; i++)
       {
         auto field = & Game::clientStateFields[i];
 
-        if (fieldsToUpdate.contains(field->name))
+        for (size_t j = 0; j < fieldsToUpdate.size(); j++)
         {
-          assert(field->bits == oldBitLength);
+          if (!found[j] && field->name == fieldsToUpdate[j])
+          {
+            assert(field->bits == oldBitLength);
 
-          Utils::Hook::Set(&field->bits, newBitLength);
+            Utils::Hook::Set(&field->bits, newBitLength);
+            found[j] = true;
+            missing--;
+            break;
+          }
         }
+      }
+
+      if (missing != 0)
+      {
+        // An index the stock width cannot carry is one at or above BASE_GMODEL_COUNT:
+        // 9 bits send 0..511, so 512 is the first one that comes back as something else.
+        //
+        Logger::Warning(Game::CON_CHANNEL_ERROR,
+                        "ModelCache: {} of the {} client-state model fields are not in the netfield table - model indices at or above {} will be wrong\n",
+                        missing, fieldsToUpdate.size(), BASE_GMODEL_COUNT);
       }
     }
 

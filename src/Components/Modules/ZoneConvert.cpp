@@ -2,6 +2,16 @@
 
 #include "ZoneConvert.hpp"
 
+// IW4x-32: the "ffstat" command (see Stat() at the end of this file). The
+// command and its dvar cannot be registered while we are still the first
+// component standing - this runs before the game has an allocator to give a
+// command a slot - so both wait for dvar init like everywhere else.
+//
+#include "Command.hpp"
+#include "Dvar.hpp"
+#include "Events.hpp"
+#include "Logger.hpp"
+
 #include "../../Sentry/Report.hpp"
 
 using namespace std;
@@ -711,6 +721,43 @@ namespace zone
         fs::last_write_time (t, ft, ec);
     }
 
+    // IW4x-32: what the walk decided about each fastfile it looked at, for
+    // "ffstat" (see ZoneConvert::Stat()). Every fastfile we leave alone is a
+    // decision the player can only read back by reading
+    // zone-conversion.log - which records what we did and never what we
+    // refused, and every one of the reasons below is a name the game then
+    // reads from somewhere else than where it was found.
+    //
+    struct decision
+    {
+      string group;
+      string name;   // As it was found, with its extension.
+      bool source;   // Under source_root rather than in the group.
+      string what;   // What we did, or why we left it alone.
+    };
+
+    mutex decision_mutex;
+    vector<decision> decisions;
+
+    // A current installation has a few hundred of these. Keep a ceiling all
+    // the same: this is a diagnostic and a machine with an enormous zone tree
+    // should not have the DLL remember all of it.
+    //
+    const size_t decision_limit (2048);
+
+    // What the walk decided, as it decides it. The startup walk is the only
+    // caller and it runs on one thread, so the lock is only there because
+    // ffstat reads the record from the console later on.
+    //
+    void
+    decided (const group_type& g, const string& n, bool source, const string& what)
+    {
+      lock_guard<mutex> l (decision_mutex);
+
+      if (decisions.size () < decision_limit)
+        decisions.push_back ({g.name, n, source, what});
+    }
+
     // There are first the loose IW4x files. The launcher installs them into
     // source_basegame_root, and installations that go back far enough still
     // have them in legacy_basegame_root, which the x86 game folds into the
@@ -830,10 +877,21 @@ namespace zone
             // are done with the group.
             //
             if (d == gd && leftover (g, e.path (), sd / n))
+            {
+              // IW4x-32: ffstat (see decided()).
+              //
+              decided (g, n, false, "leftover of " + sd.generic_string ());
               continue;
+            }
 
             if (!seen.insert (n).second)
+            {
+              // IW4x-32: ffstat. The other spelling of the same name in the
+              // other place we look; the first one already decided for it.
+              //
+              decided (g, n, d == sd, "also in the other place");
               continue;
+            }
 
             // The game never reads a fastfile that an earlier group hides, so
             // we don't convert it. Note that this is not just to save time.
@@ -845,13 +903,24 @@ namespace zone
             // patch.
             //
             if (hidden.contains (n))
+            {
+              // IW4x-32: ffstat. Who hides it is what ffstat <name> answers,
+              // by walking the groups in the game's own order.
+              //
+              decided (g, n, d == sd, "hidden by an earlier group");
               continue;
+            }
 
             // An old IW4x fastfile is something the game would refuse to load
             // whatever its layout. Better to leave it alone than to guess.
             //
             if (outdated (e.path ()))
+            {
+              // IW4x-32: ffstat.
+              //
+              decided (g, n, d == sd, "an IW4x format the game no longer loads");
               continue;
+            }
 
             bool empty;
             optional<arch> a (probe (e.path (), &empty));
@@ -868,8 +937,16 @@ namespace zone
             {
               error_code ec;
 
+              // IW4x-32: ffstat. Say whether we also took the copy away, since
+              // that is the half that un-hides the map behind it.
+              //
               if (fs::exists (t, ec))
+              {
+                decided (g, n, d == sd, "empty, and its converted copy dropped");
                 p.push_back ({action::remove, move (t), {}});
+              }
+              else
+                decided (g, n, d == sd, "empty");
 
               continue;
             }
@@ -885,8 +962,16 @@ namespace zone
             {
               error_code ec;
 
+              // IW4x-32: ffstat. Same reason as above: dropping is what the
+              // player needs to hear about.
+              //
               if (fs::exists (t, ec))
+              {
+                decided (g, n, d == sd, "Steam's own x64 file, and our old copy dropped");
                 p.push_back ({action::remove, move (t), {}});
+              }
+              else
+                decided (g, n, d == sd, "Steam's own x64 file, read where it is");
 
               continue;
             }
@@ -895,18 +980,36 @@ namespace zone
             // conversion knows what to do with.
             //
             if (a != arch::x86)
+            {
+              // IW4x-32: ffstat. The stock x64 fastfiles land here on every
+              // start, so ffstat only names them with iw4x32_ffstat_all on.
+              //
+              decided (g, n, d == sd, "not an x86 fastfile");
               continue;
+            }
 
             // The game finds the converted copy of this one, then.
             //
             if (g.hides)
               hidden.insert (n);
 
+            // IW4x-32: ffstat. The two ways this ends: a step, or nothing to do.
+            //
             if (redo || stale (e.path (), t))
+            {
+              decided (g, n, d == sd, "converted");
               p.push_back ({action::convert, e.path (), move (t)});
+            }
+            else
+              decided (g, n, d == sd, "a current copy already");
           }
         }
       }
+
+      // IW4x-32: how much of the above ffstat cannot see.
+      //
+      if (decisions.size () >= decision_limit)
+        log ("ffstat: only the first {} decisions are kept", decision_limit);
     }
 
     // Each phase is planned once the one before it has been carried out, so
@@ -2263,6 +2366,272 @@ namespace zone
     record_revision ();
   }
 
+  namespace
+  {
+    // A group in the order the game searches it: first the converted copy, then
+    // the directory, then the spelling the x86 game leaves its leftovers in
+    // (see plan_conversion() and FastFiles::GetZonePath()).
+    //
+    struct place_type
+    {
+      const char* group;
+      fs::path dir;
+      string label;
+    };
+
+    // What the path holds, in as few words as the end of a line allows, or
+    // nullopt if there is nothing there. probe() reads a header and inflates a
+    // few bytes, and ffstat is typed by hand, so calling it here costs nothing
+    // worth mentioning.
+    //
+    optional<string>
+    what_at (const fs::path& f)
+    {
+      error_code ec;
+
+      if (!fs::exists (f, ec))
+        return nullopt;
+
+      if (!fs::is_regular_file (f, ec))
+        return string ("not a file");
+
+      const optional<arch> a (probe (f));
+
+      return a == arch::x86   ? string ("x86")
+             : a == arch::x64 ? string ("x64")
+                              : string ("not one we understand");
+    }
+
+    // One line for one name in one place, if it is there. Says whether it
+    // printed anything, which is how stat_one() counts the places a name
+    // stands in without asking probe() about the same file twice.
+    //
+    bool
+    print_where (const place_type& p, const string& n, const string& what)
+    {
+      const fs::path f (p.dir / n);
+      const optional<string> w (what_at (f));
+
+      if (!w)
+        return false;
+
+      error_code ec;
+      const uintmax_t sz (fs::file_size (f, ec));
+
+      Components::Logger::Print ("ffstat:   {:<10} {:<28} {:>10} {}{}{}\n",
+                                 p.group,
+                                 p.label,
+                                 ec ? 0 : sz,
+                                 *w,
+                                 what.empty () ? "" : ", ",
+                                 what);
+      return true;
+    }
+
+    // Where one fastfile stands, name by name, in the order the game reads it.
+    // This is the question the leftover, the hidden and the empty fastfile are
+    // all the same answer to: the file I am looking at is not the file the game
+    // reads.
+    //
+    void
+    stat_one (const string& stem)
+    {
+      // What the walk told us, name and group by group, taken once so that the
+      // printout does not change under itself.
+      //
+      vector<decision> ds;
+
+      {
+        lock_guard<mutex> l (decision_mutex);
+
+        for (const decision& d: decisions)
+          if (fs::path (d.name).stem ().generic_string () == stem)
+            ds.push_back (d);
+      }
+
+      // IW4 names a fastfile without its extension everywhere else, so accept
+      // both spellings here.
+      //
+      const string n (stem + ".ff");
+      size_t found (0);
+
+      for (const group_type& g: own_groups)
+      {
+        // The game's own order (see FastFiles): the converted copy, then the
+        // group, then where the x86 game keeps its copy of the same group.
+        //
+        const place_type places[] = {
+          {g.name, converted_root / g.name, "converted copy"},
+          {g.name, zone_root / g.name, (zone_root / g.name).generic_string ()},
+          {g.name, source_root / g.name, (source_root / g.name).generic_string ()}
+        };
+
+        for (const place_type& p: places)
+        {
+          // The reason belongs to the place the walk took it from - the group
+          // or its source_root copy - and never to the converted copy, which
+          // the walk writes instead of reads. Without this a name in two
+          // places of one group got the same reason on every line.
+          //
+          string what;
+
+          if (p.dir != converted_root / g.name)
+            for (const decision& d: ds)
+              if (d.group == g.name && d.source == (p.dir == source_root / g.name))
+                what = d.what;
+
+          // print_where() prints nothing when there is nothing there, so it
+          // also says whether it printed.
+          //
+          if (print_where (p, n, what))
+            found++;
+        }
+      }
+
+      if (!found)
+        Components::Logger::Print ("ffstat: nothing called \"{}\" in any group\n", stem);
+    }
+
+    // Why the walk left a fastfile alone, or what it did with it, in as few
+    // words as a summary line allows. decided() spells the whole thing out for
+    // ffstat <name>; the reasons that come with an extra detail here - whose
+    // copy replaced it, whether we also took our old copy away - fold into the
+    // one they belong to so that the counts add up.
+    //
+    string
+    reason_of (const decision& d)
+    {
+      const string& w (d.what);
+
+      if (w.rfind ("leftover of ", 0) == 0)
+        return "a leftover its newer copy replaced";
+
+      const size_t c (w.find (','));
+      return c == string::npos ? w : w.substr (0, c);
+    }
+
+    // What the walk decided, group by group. The names come from own_groups so
+    // that the answer reads in the order the game searches, and a group with
+    // nothing in it says nothing.
+    //
+    void
+    stat_summary (bool all)
+    {
+      vector<decision> ds;
+
+      {
+        lock_guard<mutex> l (decision_mutex);
+        ds = decisions;
+      }
+
+      const unsigned int r (converted_revision ());
+
+      Components::Logger::Print ("ffstat: {} fastfiles decided, conversion revision {} "
+                                 "against {}\n",
+                                 ds.size (), r, conversion_revision);
+
+      if (ds.size () >= decision_limit)
+        Components::Logger::Print ("ffstat: only the first {} decisions are kept, so the "
+                                   "counts below are short\n",
+                                   decision_limit);
+
+      if (ds.empty ())
+      {
+        Components::Logger::Print ("ffstat: the walk remembered nothing - it only runs "
+                                   "while the game starts, so restart the game\n");
+        return;
+      }
+
+      if (r == 0)
+        Components::Logger::Print ("ffstat: no revision recorded under \"{}\", so the "
+                                   "copies there are from before this conversion\n",
+                                   converted_root.generic_string ());
+
+      for (const group_type& g: own_groups)
+      {
+        // One line per group: what we found there and what we did with it.
+        // The reasons come in the order the walk met them, which is roughly
+        // the order of the tests in plan_conversion().
+        //
+        vector<pair<string, size_t>> reasons;
+        size_t found (0);
+
+        for (const decision& d: ds)
+        {
+          if (d.group != g.name)
+            continue;
+
+          found++;
+
+          const string why (reason_of (d));
+
+          bool counted (false);
+
+          for (pair<string, size_t>& c: reasons)
+            if (c.first == why)
+            {
+              c.second++;
+              counted = true;
+              break;
+            }
+
+          if (!counted)
+            reasons.push_back ({why, 1});
+        }
+
+        if (!found)
+          continue;
+
+        string line;
+
+        for (const pair<string, size_t>& c: reasons)
+          line += format ("{} {}, ", c.second, c.first);
+
+        Components::Logger::Print ("ffstat: {:<11} {:>4} - {}\n",
+                                   g.name, found, line);
+
+        if (!all)
+          continue;
+
+        // The long form names every fastfile and, since the walk looks in two
+        // places per group, also says which one it met it in.
+        //
+        for (const decision& d: ds)
+        {
+          if (d.group != g.name)
+            continue;
+
+          const fs::path where (d.source ? source_root / g.name
+                                         : zone_root / g.name);
+
+          Components::Logger::Print ("ffstat:   {:<26} {:<26} {}\n",
+                                     d.name, where.generic_string (), d.what);
+        }
+      }
+    }
+  }
+
+  // IW4x-32: see ZoneConvert::Stat().
+  //
+  void
+  stat (const char* arg, bool all)
+  {
+    if (arg != nullptr && *arg != '\0')
+    {
+      // One fastfile, with or without its extension (stat_one() takes the
+      // stem). Anything else, a group name for one, is answered as a name
+      // that is nowhere rather than by guessing what was meant: the summary
+      // without an argument is the form that walks the groups.
+      //
+      const string a (arg);
+
+      stat_one (fs::path (a).stem ().generic_string ());
+      return;
+    }
+
+    stat_summary (all);
+  }
+
   string
   search_path (string_view g)
   {
@@ -2283,6 +2652,20 @@ namespace zone
 
 namespace Components
 {
+  Dvar::Var ZoneConvert::IW4x32FfStatAll;
+
+  void ZoneConvert::
+  Stat (const Command::Params* params)
+  {
+    // A name is optional; get it here rather than in zone::stat() so that the
+    // walk's own code only ever deals with the name itself.
+    //
+    const char* arg (params != nullptr && params->size () > 1 ? params->get (1)
+                                                              : nullptr);
+
+    zone::stat (arg, IW4x32FfStatAll.get<bool> ());
+  }
+
   std::string ZoneConvert::
   SearchPath (const std::string_view group)
   {
@@ -2305,5 +2688,21 @@ namespace Components
   ZoneConvert ()
   {
     zone::convert ();
+
+    // IW4x-32: the ffstat command. Not here: we are the first component the
+    // loader runs, before the game has an allocator to give a command or a
+    // dvar a name, and registering one this early hangs the start. (See Wide,
+    // which did exactly this.) Both wait for dvar init, and the dvar goes in
+    // first so that the command can read it.
+    //
+    Events::OnDvarInit (
+      []
+      {
+        IW4x32FfStatAll = Dvar::Register<bool> ("iw4x32_ffstat_all", false,
+                                                Game::DVAR_NONE,
+                                                "The ffstat command also names every fastfile, one per line");
+
+        Command::Add ("ffstat", Stat);
+      });
   }
 }

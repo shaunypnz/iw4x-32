@@ -23,6 +23,7 @@ namespace Components
   std::vector<std::string> Maps::FoundCustomMaps;
 
   Dvar::Var Maps::RListSModels;
+  Dvar::Var Maps::IW4x32EntsLog; // IW4x-32
 
   bool Maps::SPMap;
   std::vector<Maps::DLC> Maps::DlcPacks;
@@ -289,6 +290,25 @@ namespace Components
         mapEntities = ents.getBuffer();
         asset.mapEnts->entityString = mapEntities.data();
         asset.mapEnts->numEntityChars = static_cast<int>(mapEntities.size() + 1);
+      }
+
+      // IW4x-32: say what the .ents override did, for the diagnostics the mangled-name fix above was made for (off by default)
+      if (Maps::IW4x32EntsLog.get<bool>())
+      {
+        if (entitiesFilename != name)
+        {
+          Logger::Print("Mangled clipmap name normalized for the entities override: {} -> {}\n", name, entitiesFilename);
+        }
+
+        if (ents.exists())
+        {
+          Logger::Print("Map entities overridden from {} ({} chars)\n", ents.getName(), mapEntities.size());
+        }
+        else
+        {
+          // The answer to "why is my .ents override not applied" is the file we asked the database for
+          Logger::Print("No map entities override at {}\n", ents.getName());
+        }
       }
     }
 
@@ -1039,6 +1059,9 @@ namespace Components
       {
         Dvar::Register<bool>("isDlcInstalled_All", false, Game::DVAR_EXTERNAL | Game::DVAR_INIT, "");
         Maps::RListSModels = Dvar::Register<bool>("r_listSModels", false, Game::DVAR_NONE, "Display a list of visible SModels");
+
+        // IW4x-32: log what the .ents override did on map load, off by default
+        Maps::IW4x32EntsLog = Dvar::Register<bool>("iw4x32_ents_log", false, Game::DVAR_NONE, "Log the map entities (.ents) override applied on map load");
 
         Maps::AddDlc({ 1, "Stimulus Pack", {"mp_complex", "mp_compact", "mp_storm", "mp_overgrown", "mp_crash"} });
         Maps::AddDlc({ 2, "Resurgence Pack", {"mp_abandon", "mp_vacant", "mp_trailerpark", "mp_strike", "mp_fuel2"} });

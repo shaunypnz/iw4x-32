@@ -177,10 +177,15 @@ namespace Components
   /// This variable dispenses us from the horror of having a text file in IWD containing the menus we want to load
   std::vector<std::string> Menus::CustomIW4xMenus;
 
+  // IW4x-32: the menu file filters in registration order (see AddMenuFileFilter)
+  std::vector<std::function<std::optional<std::string>(const std::string&, std::optional<std::string>)>> Menus::MenuFileFilters;
+
   bool Menus::ReloadedWithModZone = false;
   bool Menus::UIInitialized = false;
 
   Dvar::Var Menus::PrintMenuDebug;
+  Dvar::Var Menus::IW4x32MenuStack; // IW4x-32
+  Dvar::Var Menus::IW4x32MenuZonesAuto; // IW4x-32
 
   Game::UiContext* Menus::GameUiContexts[] = {
     Game::uiContext,
@@ -217,12 +222,22 @@ namespace Components
       // may replace logo.inc with an empty file. So we check if we can open
       // it before we decide that it's missing.
       //
-      if (!f.exists() && !FileSystem::FileReader(file).exists())
+      // IW4x-32: the text then runs through the components' menu file filters
+      // (see AddMenuFileFilter): a component can answer for a file the disk
+      // does not have, or amend the text the disk has.
+      std::optional<std::string> text;
+
+      if (f.exists() || FileSystem::FileReader(file).exists())
       {
-        return std::nullopt;
+        text = std::move(f.getBuffer());
       }
 
-      return std::move(f.getBuffer());
+      for (const auto& filter : MenuFileFilters)
+      {
+        text = filter(file, std::move(text));
+      }
+
+      return text;
     };
 
     callbacks.material = [](const std::string& name)
@@ -697,6 +712,12 @@ namespace Components
     CustomIW4xMenus.push_back(menu);
   }
 
+  // IW4x-32: see AddMenuFileFilter (Menus.hpp)
+  void Menus::AddMenuFileFilter(std::function<std::optional<std::string>(const std::string&, std::optional<std::string>)> filter)
+  {
+    MenuFileFilters.push_back(std::move(filter));
+  }
+
 
   void Menus::FreeMenuListOnly(Game::MenuList* menuList)
   {
@@ -778,6 +799,8 @@ namespace Components
       && Game::CL_IsCgameInitialized();
 
     DebugPrint("Reloading disk menus...");
+
+    PrintMenuStack("menu stack before reload");
 
     // Step 1: unload everything
     const auto listsFromDisk = MenuListsFromDisk;
@@ -878,6 +901,117 @@ namespace Components
 
     // Debug-only check
     CheckMenus();
+
+    PrintMenuStack("menu stack after reload");
+
+    // IW4x-32: where every in-use menu comes from (see the cvar), off by default
+    if (IW4x32MenuZonesAuto.get<bool>())
+    {
+      PrintMenuZones("menu reload");
+    }
+  }
+
+  // IW4x-32: dump the whole menu stack of both contexts, open and stale
+  // entries alike (see the cvar). The stale entries past openMenuCount are
+  // exactly what a reload used to break on, so with this on a reload that
+  // loses an open menu shows it in the stack before and gone from it after
+  // (off by default)
+  //
+  void Menus::PrintMenuStack(const char* when)
+  {
+    if (!IW4x32MenuStack.get<bool>())
+    {
+      return;
+    }
+
+    for (size_t contextIndex = 0; contextIndex < ARRAYSIZE(Menus::GameUiContexts); contextIndex++)
+    {
+      const auto context = Menus::GameUiContexts[contextIndex];
+
+      for (size_t i = 0; i < ARRAYSIZE(context->menuStack); i++)
+      {
+        const auto menu = context->menuStack[i];
+
+        if (menu)
+        {
+          const auto state = static_cast<int>(i) < context->openMenuCount ? "open" : "stale";
+          Logger::Print("[MENUS] {} [{}] {} ({:X}) ({})\n", when, i, menu->window.name,
+            reinterpret_cast<std::uintptr_t>(menu), state);
+        }
+        else
+        {
+          Logger::Print("[MENUS] {} [{}] (empty)\n", when, i);
+        }
+      }
+
+      Logger::Print("[MENUS] {} openMenuCount {}\n", when, context->openMenuCount);
+    }
+  }
+
+  // IW4x-32: for every menu in each UI context, print the zone whose copy is
+  // the one in effect (the top of the name's override chain, read the way
+  // FastFiles::FindModZoneAsset() reads it) and mark a menu the mod's
+  // fastfile has but that another zone's copy is in effect - the "my mod.ff
+  // menu doesn't show" diagnostic (see the cvar/command)
+  //
+  void Menus::PrintMenuZones(const char* when)
+  {
+    const auto modZoneIndex = FastFiles::ModZoneIndex();
+
+    for (size_t contextIndex = 0; contextIndex < ARRAYSIZE(Menus::GameUiContexts); contextIndex++)
+    {
+      const auto context = Menus::GameUiContexts[contextIndex];
+
+      // The context may be mid-reset (see ReloadDiskMenus_OnUIInitialization),
+      // in which case menuCount is garbage
+      //
+      if (context->menuCount < 0 || static_cast<std::size_t>(context->menuCount) > ARRAYSIZE(context->Menus))
+      {
+        continue;
+      }
+
+      for (size_t i = 0; i < static_cast<std::size_t>(context->menuCount); i++)
+      {
+        const auto menu = context->Menus[i];
+
+        if (!menu)
+        {
+          continue;
+        }
+
+        Game::XAssetEntry* top = nullptr;
+        bool modHas = false;
+
+        Game::Sys_LockRead(Game::db_hashCritSect);
+        for (auto* entry = Game::DB_FindXAssetEntry(Game::ASSET_TYPE_MENU, menu->window.name); entry;
+          entry = entry->nextOverride ? &Game::g_assetEntryPool[entry->nextOverride] : nullptr)
+        {
+          if (!top)
+          {
+            top = entry;
+          }
+
+          if (static_cast<unsigned char>(entry->zoneIndex) == modZoneIndex)
+          {
+            modHas = true;
+          }
+        }
+        Game::Sys_UnlockRead(Game::db_hashCritSect);
+
+        const auto* zone = top ? Game::g_zones[static_cast<unsigned char>(top->zoneIndex)].name : nullptr;
+
+        if (modHas && static_cast<unsigned char>(top->zoneIndex) != modZoneIndex)
+        {
+          Logger::Print("[MENU-ZONES] {} [{}] {} -> {} (the mod's fastfile has its own copy, this one shadows it)\n",
+            when, contextIndex, menu->window.name, zone ? zone : "(none)");
+        }
+        else
+        {
+          Logger::Print("[MENU-ZONES] {} [{}] {} -> {}\n", when, contextIndex, menu->window.name,
+            zone ? zone : "(none)");
+        }
+      }
+    }
   }
 
   void Menus::CheckMenus()
@@ -978,6 +1112,15 @@ namespace Components
 
     Components::Scheduler::Once([]() {
       PrintMenuDebug = Dvar::Register<bool>("g_log_menu_allocations", false, Game::DVAR_SAVED, "Prints all menu allocations and swapping in the console");
+
+      // IW4x-32: the whole menu stack on every menu reload, off by default
+      IW4x32MenuStack = Dvar::Register<bool>("iw4x32_menu_stack", false, Game::DVAR_NONE, "Prints the whole menu stack, open and stale entries alike, on every menu reload");
+
+      // IW4x-32: where every in-use menu comes from, on every menu reload, off by default
+      IW4x32MenuZonesAuto = Dvar::Register<bool>("iw4x32_menu_zones_auto", false, Game::DVAR_NONE, "Prints which zone provides each in-use menu, and marks a mod.ff menu shadowed by another zone, on every menu reload");
+
+      // IW4x-32: the same table on demand
+      Components::Command::Add("iw4x32_menu_zones", []() { Menus::PrintMenuZones("command"); });
       }, Components::Scheduler::Pipeline::MAIN);
 
     // Hunk size (stock is 0xA00000). First raised to 0xB00000 for heavy-loaded menus. Large

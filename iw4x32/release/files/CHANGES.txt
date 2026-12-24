@@ -1,0 +1,328 @@
+v2.56-r5510: IW4x r5510 - this kit is built for official IW4x r5510 and passed the live 128-player test.
+v2.57-r5562: IW4x r5562 - this kit is built for official IW4x r5562 and passed the live 32-player test.
+    - Fix rcon lockout through failed attempts budget
+    - Fix IsShippedIwd() declaration to take std::string_view
+    - Reuse the dvars when refreshing the menu copies
+    - Fix Alt+Enter not changing the display mode
+    - Apply suggestion from @wroyca
+    - Share the shipped-iwd list with Sentry
+    - Keep IW4x's own and the DLC iwds in the shipped-iwd table
+    - Fix 'IWD modified.' when a mod's iwd is updated in game
+    - Change dedicated server snapshots to follow client snaps
+    - Send dedicated server snapshots every 50 ms
+    - Correct download progress
+    - Show download status before the first bytes arrive
+    - Fix Sentry upload by pinning sentry-cli to 3.8.2
+    - Add GSC logprint and print channels missing methods
+    - Add GSC line and print3d missing methods
+    - Change controller menus to category pages
+    - Fix dvar enum menu items showing first value for named values
+    - Fix controller aim settings not persisting across restarts
+    - Fix online servers ending up in favourites after a source switch
+    - Fix glass piece double free in shatter by id
+    - Add channel histories to CDN workflows
+    - Add CDN promote workflow
+    - Add CDN publish job to release workflow
+    - Add CDN publish job to build workflow
+    - Add CDN publish workflow
+    - Tighten comment
+    - Fix empty fastfiles hiding the ones in later groups
+    - Fix zone conversion failing on fastfiles the game never reads
+    - Fix ZoneConvert converting leftover fastfiles over the launcher's
+    - Add DS4Windows deadzone mode
+    - Add opt-in controller ADS sprint lock
+    - Add aim_curve dvar for choosing stick response curve
+    - Fix device discovery scanning after stop request
+    - Fix haptic audio callback racing endpoint assignment
+    - Fix driver outliving its device when a controller is removed
+    - Fix rumble_fields offsets and reversed broadcast check
+    - Remove unused controller frame ring
+    - Remove -disable-notifies from README
+    - Remove stb
+    - Remove BotLib precompiler
+
+
+v2.55-r5510: IW4x r5510 (now up to 128 players) - this kit is built for official IW4x r5510 and passed the live 128-player test.
+    - Fix Attach() to use System32 rundll32.exe
+    - Fix LoadServerCache() to not modify OnlineList
+    - Change oat submodule to latest commit
+    - Fix LoadWeaponFile() to keep empty last value
+    - Change oat submodule to latest commit
+    - Fix LoadMenuByName_Recursive() to accept empty files
+    - Fix FsRestartSync() to clear stream cache
+    - Change function comments to precede return types
+    - Fix IsUnsupported() to reject ID3 versions other than 2.3
+    - Change oat submodule to latest commit
+    - Change Menus_FindByName() to prefer exact name
+    - Fix DB_IsXAssetDefault() leaving database locked
+    - Change oat submodule to latest commit
+    - Add script memory usage to MT_AllocIndex() error
+    - Remove UserMapContainer destructor
+    - Remove printing from Pipe destructor
+    - Add unread entries check to FS_IsShippedIWD()
+    - Change oat to accept feeder on any menu item type
+    - Add LEGAL file
+    - Add bundled premake, protoc, and uasm for Linux
+    - Change premake version to 5.0.0
+    - Fix ZoneConvert to only convert .ff files
+    - Change build information to single version.hpp header
+    - Remove private key conversion scripts
+    - Change deps directory to upstream
+    - Change security vulnerability reporting and handling procedure
+    - Remove issue and remove pull request template
+    - Remove contributor covenant
+    - Change LICENSE format to markdown
+    - Remove CHANGELOG and CODESTYLE
+    - Add openscriptmenu command back on x64
+    - Fix server packets being processed on listen server's main thread
+    - Fix client command overflow from repeated notifies
+    - Fix out-of-bounds write in compass plane reuse
+    - Fix out-of-bounds write in compass missile reuse
+    - Fix server browser cells clipped to safe area
+    - Fix XP bar going off screen with adjusted safe area
+    - Update oat submodule
+    - Fix map not stopping party on dedicated server without party_enable
+    - Fix devmap stopping parties in wrong order
+
+v2.53-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.54-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
+
+v2.51-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.52-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
+
+v2.49-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.50-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
+
+v2.47-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.48-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
+
+v2.45-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.46-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
+
+v2.43-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.44-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
+
+v2.41-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.42-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
+
+v2.39-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.40-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
+
+v2.37-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.38-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
+
+v2.35-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.36-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
+
+v2.33-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.34-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
+
+v2.31-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.32-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
+
+v2.29-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.30-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
+
+v2.27-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.28-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+    - Official IW4x has moved to the 64-bit Steam game (r5423). IW4x-32 keeps working: it runs its own 32-bit build for IW4x-32 servers and normal 32-bit IW4x servers, and the official 64-bit IW4x stays you
+    - The launcher now says clearly when your official IW4x is 64-bit, instead of waiting for an IW4x-32 update that will not come for it.
+    - IW4x's official 32-bit iw4x.exe is backed up, and put back if it goes missing or is replaced by a 64-bit file.
+    - If iw4x.exe is gone and there is no backup, the launcher explains how to fix it instead of trying to start the game.
+    - A 64-bit IW4x-32 is in development.
+
+
+v2.25-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.26-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
+
+v2.23-r5318: IW4x r5318 (now up to 96 players) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+v2.24-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 96-player test.
+
+
+v2.21-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 64-player test.
+v2.22-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 64-player test.
+
+
+v2.19-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 64-player test.
+v2.20-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 64-player test.
+
+
+v2.17-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 64-player test.
+v2.18-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 64-player test.
+
+
+v2.15-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 64-player test.
+v2.16-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 64-player test.
+
+
+v2.13-r5318: IW4x r5318 - this kit is built for official IW4x r5318 and passed the live 64-player test.
+v2.14-r5318: IW4x r5318 (kit / launcher update) - this kit is built for official IW4x r5318 and passed the live 64-player test.
+
+
+v2.12-r5318: IW4x r5318 - this kit is built for official IW4x r5318 and passed the live 64-player test.
+    - Fix controller glyph images outliving device on vid_restart
+    - Add minidump to fatal error reports
+    - Fix fatal error when graphics driver resets GPU
+    - Fix hint text drawing button glyphs from unloaded zones
+    - Fix disc read error not naming the damaged file
+    - Add script functions to corrupt script state reports
+    - Fix empty error dialog on recursive errors
+    - Fix unclear error when the game files are missing
+    - Remove presence reports to master server
+    - Remove verified player count from server browser
+    - Change server browser back to show reported player count
+    - Remove verified and reported player counts from server info
+    - Fix crash when releasing a corrupt script object
+    - Fix out of memory when compiling scripts of large mods
+    - Add comment on gpad_type numbering
+    - Change gpad_type to gpad_style numbering
+    - Let menus follow gpad_style for button art
+    - Address review on controller prompts
+    - Match console spectating and hint glyphs with a controller
+    - Fix controller button prompts and menu dropdowns
+    - Add verified and reported player counts to server info
+    - Fix assertion failure when opening server info
+    - Change server browser to show verified player count
+    - Add verified player count to server browser
+    - Add presence reports to master server
+    - Fix crash when toast icon is freed by fastfile reload
+
+v2.10-r5292: IW4x r5292 (kit / launcher update) - this kit is built for official IW4x r5292 and passed the live 64-player test.
+v2.11-r5292: IW4x r5292 (kit / launcher update) - this kit is built for official IW4x r5292 and passed the live 64-player test.
+
+
+v2.8-r5292: IW4x r5292 (kit / launcher update) - this kit is built for official IW4x r5292 and passed the live 32-player test.
+v2.9-r5292: IW4x r5292 (now up to 64 players) - this kit is built for official IW4x r5292 and passed the live 64-player test.
+
+
+v2.6-r5278: IW4x r5278 (kit / launcher update) - this kit is built for official IW4x r5278 and passed the live 32-player test.
+v2.7-r5292: IW4x r5292 - this kit is built for official IW4x r5292 and passed the live 32-player test.
+    - Fix outdated legacy fastfiles replacing current ones during zone adoption
+    - Fix fatal error when dropping weapon with no world model
+    - Fix recoil multiplier discarding accumulated gun kick
+    - Change script stack corruption from crash to error
+    - Remove set optimal settings prompt
+    - Fix fatal error when starting match on DLC map not owned
+    - Fix unlocked items not marked new after map rotation
+    - Fix stats request putting disconnected client back to connecting
+    - Fix black screen after missing DLC error on map rotation
+    - Fix players reconnecting on every map rotation
+    - Fix client command overflow from repeated notifies
+    - Fix crash when Direct3D 9 fails to initialize
+    - Bump iw4-open-formats
+    - Fix ZoneBuilder not building secondary sound aliases
+    - Localize server browser toasts
+    - Fix localized zone not replacing stock strings
+    - Fix server browser counts not being localized
+    - Fix sounds silenced by late sound driver init
+
+
+v2.5: IW4x r5278 - this kit is built for official IW4x r5278 and passed the live 32-player test.
+    - Fix stats request putting disconnected client back to connecting
+    - Fix black screen after missing DLC error on map rotation
+    - Fix players reconnecting on every map rotation
+
+v2.4: IW4x r5275 - this kit is built for official IW4x r5275 and passed the live 32-player test.
+    - Fix sounds silenced by late sound driver init
+    - Remove main thread freeze reports
+    - Fix D3D9Ex wrapping device that failed to create
+    - Fix crash when DLC model surfaces share a name
+    - Fix build error in localized file lookup fallback
+    - Fix crash when server sets stats before they are fetched
+    - Change missing image error to say which file is missing
+    - Fix missing images when language differs from installation's
+    - Fix crash when DirectSound fails to initialize
+    - Fix sound initializing before the game window exists
+    - Fix crash when drawing item of weapon that isn't loaded
+    - Fix crash when weapon with noDualWield is dual wielded
+    - Fix crash when impact marks run out of room
+    - Change crash minidumps to include data segments
+    - Fix crash when display mode list shrinks after renderer restart
+    - Fix crash when Steam calls back handlers game has destroyed
+    - Fix map name not localized before arenas are loaded
+    - Fix silent disconnect when joining server on DLC map not owned
+    - Fix fatal error when server rotates to DLC map not owned
+    - Fix crash when connecting before stats are loaded
+    - Fix outdated values
+    - Add server name filter to the server browser
+    - Fix controller flooding server with commands while button held
+    - Fix fatal error when gamestate is for different map than preloaded
+    - Fix fatal error when server changes map while connecting
+
+v2.2: IW4x r5168 (kit / launcher update) - this kit is built for official IW4x r5168 and passed the live 32-player test.
+v2.3: IW4x r5250 - this kit is built for official IW4x r5250 and passed the live 32-player test.
+
+
+IW4x-32 v2.1 - what this release changes (player build)
+v2.1: IW4x r5168 (kit / launcher update) - this kit is built for official IW4x r5168 and passed the live 32-player test.
+
+============================================================
+Plain text on purpose, for people and for AI assistants. The program IS the source:
+https://github.com/shaunypnz/iw4x-32 - a fork of IW4x (https://github.com/iw4x/iw4x-client, GPL-3.0) with the
+IW4x-32 changes as ordinary commits (search for "IW4x-32:"). v1.x needed manifests and a byte-level checker
+because it shipped patched official files; v2.0 ships a DLL built from that source, so there is nothing to
+verify byte by byte - read the code, or build it yourself.
+
+THE FILES
+  files/iw4x.dll   the only game file this kit installs; built from this repo's tag (Release | Win32), the
+                   exact file that passed the live 32-player test; sha256 in SHA256SUMS.txt and latest.json.
+                   Made for official IW4x r5168 (the installer checks your iw4x.dll is that release first).
+  iw4x.exe         NOT touched. Your official IW4x iw4x.exe (unchanged since r5154) stays exactly where it is.
+  IW4x-32.bat / IW4x-32.sh (next to files/)
+                   the only things a player runs: setup on the first start, then the menu (play, vanilla IW4x,
+                   host a 32-player or normal server, uninstall) and the auto-update. They run files/iw4x32.ps1
+                   (Windows) / files/iw4x32.py (Linux), which do the same steps.
+  files/server_iw4x32.cfg, files/server_vanilla.cfg
+                   server settings templates, copied to the game folder's userraw/ on a server's first start.
+
+WHAT THE DLL DOES
+  IW4x already rewrites parts of the MW2 engine at start-up - that is what a client mod for a closed-source
+  engine does. IW4x-32 adds one component to it: src/Components/Modules/IW4x32.cpp (+ IW4x32Tables.hpp,
+  generated by iw4x32/tools/gen_tables.py from iw4x32/reference/engine_patches.json).
+    1. verify first: the running engine must be IW4x r5154 - the exe's MD5 and every byte the tables expect at
+       the sites it changes. If any of it differs, NOTHING is written. A file named iw4x32-disable next to
+       iw4x.exe skips it too.
+    2. room: the per-player arrays the engine sizes for 18 (server client array, g_clients, bgs, cg and its
+       clientinfo tail, scoreboard rows, minimap actor table, voice state, UI player lists) are allocated bigger
+       in one block, and every instruction that addressed them is pointed at the new address.
+    3. limits: the 18 in loop bounds, "entity number < 18 means player", the corpse table offsets, the snapshot
+       client/entity caps, the server browser's 18-slot cut-off, clan tags, calling-card titles, voice slots and
+       similar become 32.
+    4. guards: the session/party tables stay 18 entries; player slots >= 18 are kept out of them (that is what
+       stopped the crashes when more than 18 players were in a game).
+    5. one build, both servers: the sites whose bytes must differ between a normal 18-player server and a
+       32-player one are switched when the game joins - the server announces itself (sv_iw4x32), the client
+       sends its own marker (iw4x32 in userinfo). So IW4x-32 still joins normal IW4x servers.
+    6. lag compensation rewinds 32 clients instead of 18, in its own buffers (the engine's caller-stack space
+       would run over at 32).
+  Every site, with its reason, is listed entry by entry in iw4x32/reference/ in the repo.
+
+WHAT IS DIFFERENT FROM v1.x
+  - v1.x shipped a patched iw4x.exe (617 changed places) plus a patched iw4x.dll. v2.0 ships one DLL and
+    leaves iw4x.exe alone.
+  - source/engine32c (injected C/asm) and the two manifests are gone: the same work is now ordinary C++ in the
+    IW4x source, with the engine sites in a generated table.
+  - the installers and the auto-update only ever replace iw4x.dll. If a v1.x install replaced your iw4x.exe,
+    the installer restores the official one from IW4x-32\backup\ first.
+  - the IW4x "update available" notice is no longer switched off: v2.0 keeps IW4x's own behaviour.
+  - the kit is smaller: no source\ folder (the source is the repo).
+
+SAFETY
+  - Nothing is downloaded by the installers. The auto-update downloads only files listed in latest.json and
+    checks every SHA-256 before swapping anything in.
+  - The DLL writes to the game's own memory only, after the r5154 check, and never to disk.
+  - Your original iw4x.dll is backed up to IW4x-32\backup\ by the installer; "Uninstall IW4x-32.bat" puts it back.

@@ -5,6 +5,16 @@
 
 #include <version.hpp>
 
+// IW4x-32: the window title carries our own build name (see Branding.cpp; same fallback there)
+#if !defined(IW4X32_VERSION_STR) && defined(__has_include) && __has_include(<version.h>)
+#include <version.h>
+#endif
+#if defined(IW4X32_VERSION_STR)
+#define IW4X32_NAME IW4X32_VERSION_STR
+#else
+#define IW4X32_NAME REVISION_STR
+#endif
+
 #ifdef MOUSE_MOVED
   #undef MOUSE_MOVED
 #endif
@@ -77,7 +87,8 @@ namespace Components
       }
       else
       {
-        maxClientCount = *Game::party_maxplayers ? (*Game::party_maxplayers)->current.integer : 18;
+        // IW4x-32: with no party to ask, show our slot count.
+        maxClientCount = *Game::party_maxplayers ? (*Game::party_maxplayers)->current.integer : static_cast<int>(Game::MAX_CLIENTS);
         clientCount = Game::PartyHost_CountMembers(Game::g_lobbyData);
       }
 
@@ -88,9 +99,9 @@ namespace Components
     else if (IsWindow(GetWindow()) != FALSE)
     {
 #ifdef EXPERIMENTAL_BUILD
-      SetWindowTextA(GetWindow(), Utils::String::Format("IW4x " REVISION_STR "-develop : {}", hostname));
+      SetWindowTextA(GetWindow(), Utils::String::Format(IW4X32_NAME "-develop : {}", hostname));
 #else
-      SetWindowTextA(GetWindow(), Utils::String::Format("IW4x " REVISION_STR " : {}", hostname));
+      SetWindowTextA(GetWindow(), Utils::String::Format(IW4X32_NAME " : {}", hostname));
 #endif
     }
   }

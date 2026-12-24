@@ -1,0 +1,290 @@
+#include <STDInclude.hpp>
+
+#include "IW4x32GraphicsMenu.hpp"
+#include "Dedicated.hpp"
+#include "Events.hpp"
+#include "Logger.hpp"
+#include "Menus.hpp"
+#include "Scheduler.hpp"
+
+namespace Components
+{
+  const char* const IW4x32GraphicsMenu::MENU_FILE = "ui_mp/iw4x32_graphics.menu";
+  const char* const IW4x32GraphicsMenu::MENU_NAME = "iw4x32_graphics";
+  const char* const IW4x32GraphicsMenu::SETTINGS_ROW =
+      "IW4X32-GFX r_backend r_shadowQuality r_upscaler r_renderScale r_sharpness r_framegen cg_goreLevel cg_blood r_rtEffects";
+
+  namespace
+  {
+    // The settings the page controls, the key each has in the IW4X32_GFX line, and whether this module
+    // must add the archive flag: r_backend and r_shadowQuality are registered by the private renderer
+    // module with DVAR_NONE, so a choice made on the page would not be saved. The upscaler's four
+    // register with DVAR_ARCHIVE themselves, but a `+set` on the launch command line mints them as
+    // externals whose re-registration the engine answers by dropping our flags (2026-12-21 RX 9070:
+    // the kit's own line did that, and the settings never reached the config) - so the page re-asserts
+    // the bit on every one of its settings. Nothing here removes a flag.
+    struct Setting
+    {
+      const char* dvar;
+      const char* key;
+      bool addArchive;
+    };
+
+    constexpr Setting SETTINGS[] = {
+        {"r_backend", "backend", true},
+        {"r_shadowQuality", "shadow", true},
+        {"r_rtEffects", "rays", true},
+        {"r_upscaler", "upscaler", true},
+        {"r_renderScale", "scale", true},
+        {"r_sharpness", "sharpness", true},
+        {"r_framegen", "framegen", true},
+        {"cg_goreLevel", "gore", true},
+        {"cg_blood", "blood", true},
+    };
+
+    // The page. Built from IW4x's own option macros (ui_mp/pc_options.inc), so it looks and behaves like
+    // the stock option pages. Settings the renderer reads when it starts set ui_showApply: leaving the
+    // options then opens the game's own "apply changes" popup (main_options does that), and "Apply now"
+    // restarts the renderer at once.
+    constexpr const char* PAGE = R"IW4X32MENU(#include "ui/menudef.h"
+#include "ui_mp/main.inc"
+#include "ui_mp/pc_options.inc"
+
+#define PC_OPTIONS_ROW_MEM							ui_row_iw4x32_graphics
+
+#define MENU_NAME									"iw4x32_graphics"
+#define MENU_TITLE									"IW4X-32 GRAPHICS"
+
+#undef CHOICE_GROUP
+#define CHOICE_GROUP								MENU_NAME
+
+#define CLOSE_MENUS \
+	close "controls_multi"; \
+	close "main_controls"; \
+	close "main_options"; \
+	close "options_control_defaults"; \
+	close "options_graphics"; \
+	close "options_graphics_defaults"; \
+	close "options_graphics_texture"; \
+	close "options_multi"; \
+	close "options_voice"; \
+	close "pc_options_actions"; \
+	close "pc_options_advanced_video"; \
+	close "pc_options_audio"; \
+	close "pc_options_controls"; \
+	close "pc_options_game"; \
+	close "pc_options_look"; \
+	close "pc_options_movement"; \
+	close "pc_options_multi"; \
+	close "pc_options_video"; \
+	close "pc_options_voice";
+
+#define ON_MENU_OPEN \
+	CLOSE_MENUS \
+	PC_OPTIONS_ROW_RESTORE \
+	setLocalVarString								ui_hint_text "@NULL_EMPTY"; \
+	setLocalVarBool									ui_hint_display 1;
+
+#define ON_MENU_ESC \
+	close self; \
+	open "main_options"; \
+	setLocalVarString								ui_hint_text "@NULL_EMPTY";
+
+#define NEEDS_APPLY									setLocalVarBool "ui_showApply" (1);
+
+{
+	menuDef
+	{
+		name										MENU_NAME
+		rect										0 0 640 480
+		foreColor									CHOICE_TEXTCOLOR
+		focusColor									CHOICE_TEXTCOLOR
+		blurWorld									7
+
+		MENU_ON_OPEN(ON_MENU_OPEN)
+		MENU_ON_ESC(ON_MENU_ESC)
+
+		#define BACKGROUND_PC_OPTIONS
+		#define BACKGROUND_IW4
+		#define SIDEBAR_RIGHT
+		#include "ui_mp/bg.inc"
+
+		#include "ui_mp/leftside_options.inc"
+
+		PC_OPTIONS_SECTION_TITLE(MENU_TITLE)
+
+		PC_OPTIONS_STRLIST_RAW(0, "Renderer", "r_backend", {"Direct3D 9" "d3d9" "Vulkan (IW4x-32)" "vulkan"}, ;, "Takes effect the next time the game starts. A +set r_backend on the command line wins over this.", when(0), 1)
+		PC_OPTIONS_FLOATLIST_RAW(1, "Sun shadows", "r_shadowQuality", {"Stock" 0 "High (2048)" 1 "Ultra (4096)" 2 "Ultra + soft (4096)" 3}, NEEDS_APPLY, "Sharper sun shadows from a bigger shadow map. Applies when the renderer restarts.", when(0), 1)
+
+		PC_OPTIONS_FLOATLIST_RAW(2, "Ray tracing", "r_rtEffects", {"Off" 0 "Shadows" 1 "Shadows + ambient" 3 "Full" 7}, ;, "Full adds reflections. Needs the Vulkan renderer and a graphics card with ray tracing; does nothing otherwise. Costs frame rate.", when(0), 1)
+
+		PC_OPTIONS_SEPERATOR(2)
+
+		PC_OPTIONS_STRLIST_RAW(3, "Upscaler", "r_upscaler", {"Off" "off" "Bilinear" "bilinear" "FSR 1" "fsr1"}, NEEDS_APPLY, "How the screen is filled when render scale is below 100% - at 100% this does nothing. FSR 2/3, DLSS and XeSS are not built yet.", when(0), 1)
+		PC_OPTIONS_FLOATLIST_RAW(4, "Render scale", "r_renderScale", {"50%" 0.5 "67%" 0.67 "75%" 0.75 "85%" 0.85 "100%" 1 "125%" 1.25 "150%" 1.5 "200%" 2}, NEEDS_APPLY, "Below 100% renders fewer pixels and upscales; above 100% supersamples.", when(0), 1)
+		PC_OPTIONS_FLOATLIST_RAW(5, "Sharpening", "r_sharpness", {"Off" 0 "Low" 0.2 "Medium" 0.5 "High" 1 "Max" 2}, ;, "Sharpening after upscaling.", when(0), 1)
+		PC_OPTIONS_STRLIST_RAW(6, "Frame generation", "r_framegen", {"Off" "off" "MVFG" "mvfg"}, NEEDS_APPLY, "Generated frames between rendered ones (Vulkan renderer).", when(0), 1)
+
+		PC_OPTIONS_SEPERATOR(6)
+
+		PC_OPTIONS_FLOATLIST_RAW(7, "Gore", "cg_goreLevel", {"Off" 0 "Wounds" 1 "Wounds + dismemberment" 2}, ;, "Wounds on dead players; at full, explosions also take limbs off.", when(0), 1)
+		PC_OPTIONS_DVARYESNO_RAW(8, "@MENU_SHOW_BLOOD", "cg_blood", ;, "Blood off also turns gore off.", when(0), 1)
+
+		PC_OPTIONS_BUTTON_RIGHT_RAW(10, "buttonIw4x32Apply", "Apply now", exec "vid_restart"; setLocalVarBool "ui_showApply" (0);, "Restart the renderer so the changes above take effect.", when(0), when(localVarBool("ui_showApply")))
+
+		PC_OPTIONS_BUTTON_BACK(ON_MENU_ESC)
+	}
+}
+)IW4X32MENU";
+
+    std::string Normalized(const std::string& file)
+    {
+      std::string n = Utils::String::ToLower(file);
+      std::replace(n.begin(), n.end(), '\\', '/');
+      return n;
+    }
+
+    // Replace the one `from` in `text` with `to`; false (and text untouched) when `from` is not there
+    // exactly once - IW4x changed the file, and a guess would break every options page.
+    bool ReplaceOnce(std::string& text, const std::string& from, const std::string& to)
+    {
+      const auto at = text.find(from);
+      if (at == std::string::npos || text.find(from, at + from.size()) != std::string::npos)
+      {
+        return false;
+      }
+      text.replace(at, from.size(), to);
+      return true;
+    }
+
+    // IW4x's options list with our button added after Gamepad (row 6), the reset button moved down one,
+    // and our page closed with the others when a left button is clicked.
+    std::optional<std::string> PatchOptionsList(std::string text)
+    {
+      const std::string nl = text.find("\r\n") != std::string::npos ? "\r\n" : "\n";
+      std::string out = text;
+      const bool ok =
+          ReplaceOnce(out, "close \"pc_options_voice\";",
+                      "close \"iw4x32_graphics\"; \\" + nl + "\tclose \"pc_options_voice\";") &&
+          ReplaceOnce(out, "MENU_CHOICE_HORIZONTAL_LINE(6)",
+                      "PC_OPTIONS_BUTTON(6, \"buttonIw4x32Graphics\", \"IW4X-32 GRAPHICS\", "
+                      "PC_OPTIONS_BUTTON_LEFT_ACTION(open \"iw4x32_graphics\";))" + nl + nl +
+                      "\t\tMENU_CHOICE_HORIZONTAL_LINE(7)") &&
+          ReplaceOnce(out, "PC_OPTIONS_BUTTON_RAW(6, \"buttonDefaults\"", "PC_OPTIONS_BUTTON_RAW(7, \"buttonDefaults\"");
+
+      if (!ok)
+      {
+        Logger::Print("IW4X32_GFX_MENU;options_list=unpatched (IW4x's leftside_options.inc changed) - "
+                      "open the page with: openmenu iw4x32_graphics\n");
+        return text;
+      }
+
+      return out;
+    }
+
+    const Game::dvar_t* Find(const char* name)
+    {
+      return Game::Dvar_FindVar(name);
+    }
+  }
+
+  const char* IW4x32GraphicsMenu::PageText()
+  {
+    return PAGE;
+  }
+
+  std::optional<std::string> IW4x32GraphicsMenu::FilterMenuFile(const std::string& file, std::optional<std::string> text)
+  {
+    if (Dedicated::IsEnabled())
+    {
+      return text;
+    }
+
+    const auto name = Normalized(file);
+
+    if (name == MENU_FILE)
+    {
+      // A file on disk wins (a player or a mod can replace the page); otherwise the DLL's own.
+      return text ? text : std::optional<std::string>(PAGE);
+    }
+
+    if (name == "ui_mp/leftside_options.inc" && text)
+    {
+      return PatchOptionsList(std::move(*text));
+    }
+
+    return text;
+  }
+
+  std::string IW4x32GraphicsMenu::Summary()
+  {
+    std::string line = "IW4X32_GFX";
+    for (const auto& s : SETTINGS)
+    {
+      if (const auto* dvar = Find(s.dvar))
+      {
+        line += std::format(";{}={}", s.key, Game::Dvar_DisplayableValue(dvar));
+      }
+    }
+    return line;
+  }
+
+  void IW4x32GraphicsMenu::Frame()
+  {
+    // Archive what the page sets, once each dvar exists (the renderer's are registered at dvar init,
+    // the upscaler's again when the client game comes up - asking every pass covers both).
+    for (const auto& s : SETTINGS)
+    {
+      if (!s.addArchive)
+      {
+        continue;
+      }
+      if (auto* dvar = Game::Dvar_FindVar(s.dvar); dvar && !(dvar->flags & Game::DVAR_ARCHIVE))
+      {
+        dvar->flags |= Game::DVAR_ARCHIVE;
+      }
+    }
+
+    // The summary on start and after every change, wherever the change came from (the page, the
+    // console, a config) - a test reads the page's effect off this line. Plus the page line naming
+    // what this build's page controls (the row check_graphics_menu.py reads).
+    // Both repeat on a 30 s beat - the same cure vkwin_frame.c's heartbeat applies for the same
+    // reason (its words): the live test harness judges the client console from its last 400 KB, and
+    // the Vulkan renderer's own start-up log can run to ~750 KB while a map loads - measured
+    // 2026-12-20 (t1797728594), that pushed the first-second prints 11 KB out of the window and a
+    // good run read as "no line matches" for lines that printed. A line nobody can read is a line
+    // that did not print. Two lines every 30 s, beside the renderer's own heartbeat of one a
+    // second, stay quiet for the player.
+    static int beat = -1;
+    ++beat;
+    const bool beatLine = beat % 60 == 0; // this runs on the scheduler's 500 ms loop
+
+    if (beatLine)
+    {
+      Logger::Print("IW4X32_GFX_MENU;page={};{}\n", MENU_NAME, SETTINGS_ROW);
+    }
+
+    static std::string last;
+    auto now = Summary();
+    if (now != "IW4X32_GFX" && (now != last || beatLine))
+    {
+      last = std::move(now);
+      Logger::Print("{}\n", last);
+    }
+  }
+
+  IW4x32GraphicsMenu::IW4x32GraphicsMenu()
+  {
+    if (Dedicated::IsEnabled())
+    {
+      return; // no UI on a dedicated server
+    }
+
+    Menus::AddMenuFileFilter([](const std::string& file, std::optional<std::string> text)
+    {
+      return IW4x32GraphicsMenu::FilterMenuFile(file, std::move(text));
+    });
+    Menus::Add(MENU_FILE);
+    Scheduler::Loop(Frame, Scheduler::Pipeline::MAIN, 500ms);
+  }
+}

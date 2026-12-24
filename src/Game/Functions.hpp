@@ -676,7 +676,10 @@ namespace Game
 
   constexpr std::size_t STATIC_MAX_LOCAL_CLIENTS = 1;
   constexpr std::size_t MAX_LOCAL_CLIENTS = 1;
-  constexpr std::size_t MAX_CLIENTS = 18;
+  // IW4x-32: 32 player slots. The server's per-client arrays in the image are moved to 32 rows
+  // (Components::IW4x32X64); the cgame's still have the stock 18 (STOCK_CLIENTS) until the client side moves them.
+  constexpr std::size_t MAX_CLIENTS = 32;
+  constexpr std::size_t STOCK_CLIENTS = 18;
 
   constexpr auto MAX_CMD_BUFFER = 0x10000;
   constexpr auto MAX_CMD_LINE = 0x1000;

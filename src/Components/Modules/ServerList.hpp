@@ -123,6 +123,7 @@ namespace Components
 
       bool awaitingList;
       int awaitTime;
+      int lastRefresh; // IW4x-32: when Refresh() last ran, for browsersstat
       bool needsInitialRefresh;
       bool loadingCache;
 
@@ -169,6 +170,15 @@ namespace Components
     static void SaveServerCache();
     static void RemoveDeadServers();
     static void HeartbeatServers();
+
+    // IW4x-32: the browser, read back. The lists say what the user sees and the
+    // refresh queue says what is still in flight and which source each in-flight
+    // server was filed under - the signature of a list reply that crossed a
+    // source switch (iw4x/iw4x-client#452). Read-only: it walks what the browser
+    // already holds and sends nothing, so it reads the same on a native server.
+    //
+    static void PrintBrowserStat();
+    static Dvar::Var IW4x32BrowsersStatLog;
 
     static ServerInfo* GetServer(unsigned int index);
     static bool CompareVersion(const std::string& version1, const std::string& version2);

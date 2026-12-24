@@ -1,0 +1,20 @@
+[package]
+name = "iw4x32-bots"
+version = "0.1.0"
+edition = "2021"
+description = "IW4x-32 massive mode phase 1: the native bot brain (bot_native 1), linked into iw4x.dll"
+publish = false
+
+[lib]
+name = "iw4x32_bots"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[build-dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[profile.release]
+opt-level = 3
+debug = 1

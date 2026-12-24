@@ -25,7 +25,24 @@ namespace Components
     //
     static std::unordered_set<std::string> FileStrings;
 
+    // IW4x-32: the keys the iw4x32_modff_strings trace already printed
+    // (see Get()).
+    //
+    static std::unordered_set<std::string> ModffSeen;
+
     static Dvar::Var UseLocalization;
+
+    // IW4x-32: print where each localized string is resolved from, once per
+    // key (see Get()).
+    //
+    static Dvar::Var IW4x32ModffStrings;
+
+    // IW4x-32: report each language's install state while set (see the
+    // constructor and LocStatusReport()). Off by default.
+    //
+    static Dvar::Var IW4x32LocStatus;
+    static bool LocStatusPrinted;
+    static void LocStatusReport();
 
     static void Set(const std::string& psLocalReference, const std::string& psNewString, bool fromFile);
 

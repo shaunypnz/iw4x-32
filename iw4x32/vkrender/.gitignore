@@ -1,0 +1,3 @@
+# IW4x-32: the scratch of the checker, never the tree a build or a commit wants.
+.selftest/
+__pycache__/

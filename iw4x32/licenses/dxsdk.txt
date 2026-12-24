@@ -1,0 +1,9 @@
+Microsoft DirectX SDK headers and libraries (upstream/dxsdk, linked into iw4x.dll on Windows builds)
+
+Origin:   https://github.com/devKlausS/dxsdk (a copy of the Microsoft DirectX SDK, June 2010: Include/, Lib/)
+Commit:   996cf740444ce56178e6bc32e7fbe2c8b0f40f08 (the submodule pin)
+Licence:  Microsoft DirectX SDK licence terms (proprietary; the redistributable parts may be shipped
+          with an application). That repository carries no licence file of its own; the SDK's terms
+          are Microsoft's, at https://www.microsoft.com/en-us/download/details.aspx?id=6812 .
+
+Official IW4x links the same submodule the same way (upstream/premake/dxsdk.lua); IW4x-32 adds nothing.

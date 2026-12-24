@@ -1,0 +1,493 @@
+#!/usr/bin/env bash
+# kit_test.sh - run the kit's launchers (files/iw4x32.py, and files/iw4x32.ps1 under pwsh) against a fake Steam
+# library, a fake game folder, a fake official IW4x launcher and a local "GitHub" - no network, no real game,
+# nothing installed anywhere outside the test tree. x64 only: the fake game is a Steam x64 folder whose iw4mp.exe
+# hash is pinned through IW4X32_TEST_X64_EXE_SHA (honoured only for a http://127.0.0.1: update URL), and the fake
+# manifest's "official" block names that pin. Both launchers go through the same cases:
+#   setup from an extracted zip: finds MW2 in Steam, copies the kit to <game>/IW4x-32, the official launcher installs
+#   IW4x, the official dll is backed up, our x64 iw4x.dll goes in next to iw4mp.exe and no iw4x.exe is put anywhere;
+#   a second start changes nothing; the IW4x launcher putting the official dll back is repaired; an unknown
+#   iw4mp.exe hash changes nothing and starts nothing of ours; an old 32-bit kit folder is migrated (official files
+#   back, 32-bit copies to files/backup-x86/) and the game still starts; the kit carries no 32-bit PE file;
+#   server (port, the kit's PLAYERS slots - what files/iw4x.dll is built for - userraw cfg, never wider than the
+#   dll); vanilla puts the official dll back; a new release updates the kit (legacy shims skipped), a second run
+#   downloads nothing, an older one is refused (no downgrade); a download with a wrong SHA-256 changes nothing and
+#   the game still starts; latest.json unsigned or changed after signing is refused; the hardening (security review
+#   M2 + M3): a signed manifest whose files/legacy path leaves the kit folder is refused, a foreign (non-GitHub or
+#   non-https) base_url is refused, an "expires" in the past is refused and the game starts, a manifest issued
+#   before what the kit last installed is refused, and a release signed by the SECOND listed release key is
+#   accepted; an older copy of the kit hands
+#   over to the newer one in the game folder; versions (built-for x from our dll, your IW4x y from the official
+#   one): a newer y stays, an older y is updated by the official launcher (at most every 15 min); the official
+#   launcher gets the official dll and --skip-remote when it checked online recently; a v2.0 folder is migrated
+#   through its old entry point (iw4x32_update.py / .ps1); uninstall; --fix closes a crashed game's leftovers (py);
+#   only the launcher script downloaded (bootstrap).
+# Usage: bash iw4x32/tools/kit_test.sh [py|ps1]...      (default: both; test tree left under .scratch/)
+set -uo pipefail
+KIT_SRC=${KIT_SRC:-iw4x32/release}
+IMPLS=("$@"); [ ${#IMPLS[@]} = 0 ] && IMPLS=(py ps1)
+mkdir -p .scratch
+T=$(mktemp -d "$PWD/.scratch/kit-test.XXXX")
+PASS=0; FAIL=0
+ok() { PASS=$((PASS + 1)); echo "  ok   $*"; }
+bad() { FAIL=$((FAIL + 1)); echo "  FAIL $*"; }
+has() { grep -qF -- "$2" "$1" && ok "$3" || { bad "$3 (no '$2' in output)"; sed 's/^/       | /' "$1" | tail -15; }; }
+hasnt() { grep -qF -- "$2" "$1" && { bad "$3 ('$2' in output)"; sed 's/^/       | /' "$1" | tail -15; } || ok "$3"; }
+same() { [ "$(cat "$1" 2>/dev/null | sha256sum)" = "$(cat "$2" 2>/dev/null | sha256sum)" ] && ok "$3" || bad "$3"; }
+sha() { printf %s "$1" | sha256sum | cut -d' ' -f1; }
+# x = the IW4x release our dll is built for (its strings say "IW4x-32 rNNNN-N"); the fake official dll says the same
+X=$(grep -aoE 'IW4x-32 r[0-9]{4,}-[0-9]+|IW4x \(?r[0-9]{4,}' "$KIT_SRC/files/iw4x.dll" | head -1 | grep -oE 'r[0-9]+' | head -1)
+[ -n "$X" ] || { echo "no IW4x version in $KIT_SRC/files/iw4x.dll"; exit 1; }
+OFF="OFFICIAL-DLL IW4x $X"; export FAKE_OFF=$OFF
+# fake_pe <file> <machine-hex> <text>: a stand-in PE file pe_machine() can read (0x8664 = x64, 0x14c = x86)
+fake_pe() { python3 - "$1" "$2" "$3" <<'EOF'
+import sys
+mach = int(sys.argv[2], 16)
+body = (b"MZ" + b"\0" * 0x3a + (0x40).to_bytes(4, "little") + b"PE\0\0" + mach.to_bytes(2, "little")
+        + b"\0" * 32 + sys.argv[3].encode())
+open(sys.argv[1], "wb").write(body)
+EOF
+}
+# the PE machine of a file, from its COFF header: what "the kit carries no 32-bit PE file" is checked with
+pe_machine() { python3 - "$1" <<'EOF'
+import struct, sys
+try:
+    d = open(sys.argv[1], "rb").read(0x1000)
+    off = struct.unpack_from("<I", d, 0x3c)[0]
+    print(hex(struct.unpack_from("<H", d, off + 4)[0]) if d[:2] == b"MZ" and d[off:off + 4] == b"PE\0\0" else "-")
+except Exception:
+    print("-")
+EOF
+}
+
+# ---- the local "GitHub" -------------------------------------------------------------------------------------------
+# every launcher gets its own release folder ($T/<impl>/web): the scenarios rewrite the releases they serve
+# (7u6 copies the installed README back over rel99, mk_ver rebuilds dirs), and one section must not leave the
+# other one a rel99 whose README no longer says v9.9 - the whole ps1 update chain keys off that file.
+python3 -u -m http.server 0 --bind 127.0.0.1 --directory "$T" > "$T/http.log" 2>&1 &
+HTTP=$!; trap 'kill $HTTP 2>/dev/null' EXIT
+for _ in $(seq 50); do PORT=$(grep -o 'port [0-9]*' "$T/http.log" | cut -d' ' -f2); [ -n "$PORT" ] && break; sleep 0.1; done
+BASE=http://127.0.0.1:$PORT
+# the launchers take an update only from a latest.json signed with a release key: two throwaway keys here - one
+# listed and the key of a release that must be refused; both are handed to the launchers as IW4X32_TEST_RELEASE_KEY
+# (comma separated, honoured only for a localhost update URL - this fake GitHub). Everything below signs with
+# key 1 unless said otherwise.
+KEY=$T/release-test.pem
+KEY2=$T/release-test2.pem
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$KEY" 2>/dev/null
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$KEY2" 2>/dev/null
+MOD1="$(openssl rsa -in "$KEY" -noout -modulus 2>/dev/null | cut -d= -f2 | tr 'A-F' 'a-f'):10001"
+MOD2="$(openssl rsa -in "$KEY2" -noout -modulus 2>/dev/null | cut -d= -f2 | tr 'A-F' 'a-f'):10001"
+export IW4X32_TEST_RELEASE_KEY="$MOD1"
+sign() {       # sign [file] [key]: writes <file>.sig (base64, RSA-3072 PKCS#1 v1.5 SHA-256), throwaway key 1 default
+    local f=${1:-$WEB/latest.json} k=${2:-$KEY}
+    openssl dgst -sha256 -sign "$k" "$f" | base64 -w0 > "$f.sig"
+}
+manifest() {   # manifest <dir under web> <version> [file-with-wrong-hash]: writes $WEB/latest.json (+ its .sig)
+    python3 - "$WEB" "$1" "$2" "${3:-}" "$URL" <<'EOF'
+import hashlib, json, os, sys
+web, d, ver, wrong, url = sys.argv[1:]
+root = os.path.join(web, d)
+files = {}
+for dp, dn, fn in os.walk(root):
+    for n in fn:
+        p = os.path.relpath(os.path.join(dp, n), root).replace(os.sep, "/")
+        files[p] = hashlib.sha256(open(os.path.join(dp, n), "rb").read()).hexdigest()
+if wrong:
+    files[wrong] = "0" * 64
+off = {"iw4mp.exe": os.environ["FAKE_PIN"]}     # x64: the manifest pins the Steam x64 iw4mp.exe it is made for
+json.dump({"version": ver, "iw4x": os.environ["FAKE_OFF"].split()[-1], "official": off, "base_url": f"{url}/{d}/", "files": files,
+           "legacy": ["iw4x32_update.ps1", "iw4x32_update.py"]}, open(os.path.join(web, "latest.json"), "w"))
+EOF
+    sign
+}
+
+# ---- the kit as a player extracts it --------------------------------------------------------------------------------
+KIT0=$T/kit0
+cp -a "$KIT_SRC" "$KIT0"
+find "$KIT0" -name __pycache__ -prune -exec rm -rf {} +
+
+fake_game() {   # fake_game <dir>: an x64 Steam MW2 folder (no IW4x yet) with the official IW4x launcher in it
+    mkdir -p "$1"; printf 'STEAM-MW2' > "$1/iw4mp.exe"     # its SHA-256 is the pin (IW4X32_TEST_X64_EXE_SHA)
+    cat > "$1/iw4x-launcher" <<'EOF'
+#!/bin/sh
+printf '%s | dll: %s\n' "$*" "$(head -c 40 "$PWD/iw4x.dll" 2>/dev/null | tr -d '\0')" >> "$PWD/launcher-args.txt"
+printf '%s' "${FAKE_IW4X_DLL:-$FAKE_OFF}" > "$PWD/iw4x.dll"
+EOF
+    chmod +x "$1/iw4x-launcher"
+}
+PIN=$(sha "STEAM-MW2"); export FAKE_PIN=$PIN IW4X32_TEST_X64_EXE_SHA=$PIN
+
+for IMPL in "${IMPLS[@]}"; do
+    echo "== $IMPL"
+    PWSH=$(command -v pwsh || ls "$HOME/.local/bin/pwsh" /opt/microsoft/powershell/7/pwsh 2>/dev/null | head -1)
+    if [ "$IMPL" = ps1 ] && [ -z "$PWSH" ]; then bad "pwsh is not installed - the .ps1 was not tested"; continue; fi
+    R=$T/$IMPL; mkdir -p "$R"
+    WEB=$R/web; mkdir -p "$WEB/iw4x"; URL=$BASE/$IMPL/web    # this launcher's own fake GitHub (see above)
+    # release v2.0 = this kit; release v9.9-rX (the new version format) = this kit with a new README line 1 and a changed CHANGES.txt
+    cp -a "$KIT0" "$WEB/rel20"
+    cp -a "$KIT0" "$WEB/rel99"
+    sed -i "1s/v[0-9.]*\(-r[0-9]*\)\?/v9.9-$X/" "$WEB/rel99/README.txt"; printf 'new\r\n' >> "$WEB/rel99/files/CHANGES.txt"
+    STEAM=$R/steam; LIB=$R/lib; GAME="$LIB/steamapps/common/Call of Duty Modern Warfare 2"
+    mkdir -p "$STEAM/steamapps"
+    printf '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"%s"\n\t\t"apps"\n\t\t{\n\t\t\t"10190"\t\t"123"\n\t\t}\n\t}\n}\n' "$LIB" \
+        > "$STEAM/steamapps/libraryfolders.vdf"
+    fake_game "$GAME"
+    # the game's Proton prefix and the Proton that made it (what Steam leaves after MW2 ran once)
+    mkdir -p "$LIB/steamapps/compatdata/10190/pfx" "$LIB/steamapps/common/Proton 9.0/files/share/fonts"
+    printf '#!/bin/sh\n' > "$LIB/steamapps/common/Proton 9.0/proton"; chmod +x "$LIB/steamapps/common/Proton 9.0/proton"
+    printf 'Proton 9.0\n%s\n' "$LIB/steamapps/common/Proton 9.0/files/share/fonts/" > "$LIB/steamapps/compatdata/10190/config_info"
+    cp -a "$KIT0" "$R/download"; rm -f "$R/download/iw4x32_update.ps1" "$R/download/iw4x32_update.py"
+    export IW4X32_STEAM=$STEAM IW4X32_UPDATE_URL=$URL/latest.json \
+        IW4X32_LAUNCHER_RELEASE_URL=$URL/none IW4X32_NO_START=1 XDG_DATA_HOME=$R/xdg
+    unset IW4X32_YES FAKE_IW4X_DLL
+    run() {   # run <kit dir> <output file> args...      (KEYS=<comma list> overrides the listed release keys)
+        local k=$1 o=$2; shift 2
+        if [ "$IMPL" = py ]; then
+            if [ -n "${KEYS:-}" ]; then IW4X32_TEST_RELEASE_KEY="$KEYS" python3 "$k/files/iw4x32.py" "$@" </dev/null >"$o" 2>&1
+            else python3 "$k/files/iw4x32.py" "$@" </dev/null >"$o" 2>&1; fi
+        elif [ -n "${KEYS:-}" ]; then IW4X32_TEST_RELEASE_KEY="$KEYS" "$PWSH" -NoProfile -NonInteractive -File "$k/files/iw4x32.ps1" "$@" </dev/null >"$o" 2>&1
+        else "$PWSH" -NoProfile -NonInteractive -File "$k/files/iw4x32.ps1" "$@" </dev/null >"$o" 2>&1; fi
+    }
+    manifest rel20 v2.0
+
+    # 1. setup from the extracted zip
+    run "$R/download" "$R/1.out"
+    K="$GAME/IW4x-32"
+    [ -f "$K/files/iw4x32.$IMPL" ] && ok "setup copied the kit into the game folder" || bad "setup did not copy the kit"
+    same "$GAME/iw4x.dll" "$KIT0/files/iw4x.dll" "x64: the kit installs the x64 iw4x.dll next to the pinned iw4mp.exe"
+    [ "$(pe_machine "$KIT0/files/iw4x.dll")" = 0x8664 ] && ok "setup: the installed dll is an x64 PE (0x8664)" \
+        || bad "setup: the kit's iw4x.dll is not x64 ($(pe_machine "$KIT0/files/iw4x.dll"))"
+    [ ! -e "$GAME/iw4x.exe" ] && ok "x64: no iw4x.exe is put into the game folder" || bad "setup put an iw4x.exe into the game"
+    [ "$(cat "$GAME/iw4mp.exe")" = STEAM-MW2 ] && ok "setup: the pinned iw4mp.exe is left exactly as it is" || bad "setup touched iw4mp.exe"
+    [ "$(cat "$K/files/backup/iw4x.dll" 2>/dev/null)" = "$OFF" ] && ok "the official dll is backed up in files/backup" || bad "no backup of the official dll"
+    grep -q -- --skip-launch "$GAME/launcher-args.txt" 2>/dev/null && ok "the official launcher installed IW4x (--skip-launch)" || bad "the official launcher was not run"
+    has "$R/1.out" "command:" "setup goes on to start the game"
+    has "$R/1.out" "built for IW4x $X, your IW4x is $X - they match" "setup: built-for and installed IW4x versions shown"
+    if [ "$IMPL" = py ]; then [ -f "$R/xdg/applications/iw4x32.desktop" ] && ok "menu entry made" || bad "no menu entry"; fi
+
+    # 2. a second start changes nothing
+    rm -f "$GAME/launcher-args.txt"
+    run "$K" "$R/2.out" --play
+    [ ! -f "$GAME/launcher-args.txt" ] && ok "second start: the official launcher is not run" || bad "second start ran the launcher"
+    hasnt "$R/2.out" "downloading" "second start downloads nothing"
+    has "$R/2.out" "command:" "second start starts the game"
+
+    # 3. the IW4x launcher's file check put the official dll back
+    printf '%s' "$OFF" > "$GAME/iw4x.dll"
+    run "$K" "$R/3.out" --play
+    same "$GAME/iw4x.dll" "$KIT0/files/iw4x.dll" "repair: IW4x-32 is put back"
+
+    # 4. an IW4x-32 server (files/iw4x32.py PLAYERS slots) on another port
+    run "$K" "$R/4.out" --server 28961
+    [ -f "$GAME/userraw/server_iw4x32.cfg" ] && ok "server: userraw/server_iw4x32.cfg made" || bad "server: no userraw cfg"
+    has "$R/4.out" "net_port 28961" "server: the port is passed on"
+    P=$(sed -n 's/^PLAYERS = \([0-9]*\).*/\1/p' "$KIT0/files/iw4x32.py")
+    Q=$(sed -n 's/^\$Players = \([0-9]*\).*/\1/p' "$KIT0/files/iw4x32.ps1")
+    [ -n "$P" ] && [ "$P" = "$Q" ] && ok "host: both launchers host $P players" || bad "host: iw4x32.py PLAYERS=$P but iw4x32.ps1 Players=$Q"
+    # IW4x-32 x64: PLAYERS is the DLL's slot count (Game::MAX_CLIENTS) - the kit must host exactly what the dll holds.
+    D=$(grep -m1 -oE 'PLAYERS = [0-9]+' "$(dirname "$KIT_SRC")/../src/Game/IW4x32X64Engine.hpp" 2>/dev/null | grep -oE '[0-9]+')
+    [ -z "$D" ] || [ "$P" = "$D" ] && ok "host: PLAYERS = $P is the DLL's slot count" || bad "host: PLAYERS=$P but the x64 engine tables hold $D"
+    has "$R/4.out" "sv_maxclients $P" "server: $P slots"
+    has "$R/4.out" "party_maxplayers $P" "server: party_maxplayers follows the slots"
+    has "$R/4.out" "IW4x-32 server - $P players" "server: the label says $P players"
+    grep -qF "Host a $P-player server" "$KIT0/README.txt" && ok "host: the start menu offers hosting $P" || bad "host: the README menu does not offer hosting $P"
+    # IW4x-32: hosting takes a slot count, a rung of the ladder (32 -> 64 -> 96 -> 128), and remembers it. Nothing
+    # the kit's own iw4x.dll cannot hold ever reaches sv_maxclients: on the x64 line the ladder's ceiling is PLAYERS.
+    run "$K" "$R/4b.out" --server 28962 --slots 64
+    has "$R/4b.out" "sv_maxclients $P" "host --slots 64: never wider than the dll's $P"
+    has "$R/4b.out" "party_maxplayers $P" "host --slots 64: party_maxplayers follows"
+    [ "$(cat "$K/files/slots.txt" 2>/dev/null | tr -d '[:space:]')" = "$P" ] && ok "host: files/slots.txt remembers the clamped $P" \
+        || bad "host: files/slots.txt says '$(cat "$K/files/slots.txt" 2>/dev/null)', wanted $P"
+    run "$K" "$R/4c.out" --server 28963
+    has "$R/4c.out" "sv_maxclients $P" "host with no answer: the remembered slots"
+    run "$K" "$R/4d.out" --server 28964 --slots 999
+    has "$R/4d.out" "sv_maxclients $P" "host --slots 999: never wider than the dll's $P"
+    has "$R/4d.out" "IW4x-32 server - $P players" "host --slots 999: the label says $P players too"
+    printf '64\n' > "$K/files/slots.txt"
+    run "$K" "$R/4e.out" --server 28965
+    has "$R/4e.out" "sv_maxclients $P" "host: a remembered 64 above the dll is clamped back to $P"
+
+    # 5. vanilla puts the official dll back, IW4x-32 puts itself back
+    run "$K" "$R/5.out" --vanilla
+    [ "$(cat "$GAME/iw4x.dll")" = "$OFF" ] && ok "vanilla: the official dll is back" || bad "vanilla: official dll not restored"
+    run "$K" "$R/5b.out" --play
+    same "$GAME/iw4x.dll" "$KIT0/files/iw4x.dll" "after vanilla, IW4x-32 puts itself back"
+    # vanilla for real (the fake launcher): it gets the official dll, and no online check right after setup's
+    rm -f "$GAME/launcher-args.txt"
+    IW4X32_NO_START= run "$K" "$R/5c.out" --vanilla
+    grep -qF "dll: $OFF" "$GAME/launcher-args.txt" 2>/dev/null && ok "vanilla: the official launcher sees the official dll" || bad "vanilla: launcher got IW4x-32's dll"
+    grep -q -- "--skip-remote" "$GAME/launcher-args.txt" 2>/dev/null && ok "vanilla: --skip-remote within 15 min of the last online check" || bad "vanilla: online check again"
+    rm -f "$K/files/state.json" "$GAME/launcher-args.txt"
+    IW4X32_NO_START= run "$K" "$R/5d.out" --vanilla
+    grep -q -- "--skip-remote" "$GAME/launcher-args.txt" 2>/dev/null && bad "vanilla: --skip-remote with no recent check" || ok "vanilla: online check when none was recent"
+    run "$K" "$R/5e.out" --play
+
+    # 5x. an unknown iw4mp.exe hash (a Steam update): nothing is changed and nothing of ours starts
+    G1=$R/game1; fake_game "$G1"; printf 'OTHER-EXE' > "$G1/iw4mp.exe"   # a Steam update: an iw4mp.exe we do not know
+    cp -a "$KIT0"/. "$G1/IW4x-32"
+    printf '%s' "$OFF" > "$G1/iw4x.dll"
+    B1=$(cat "$G1/iw4x.dll"); B2=$(cat "$G1/iw4mp.exe")
+    run "$G1/IW4x-32" "$R/5x.out" --play; rcx=$?
+    [ "$rcx" != 0 ] && ok "unknown hash: the start exits with an error" || bad "unknown hash: exited 0"
+    has "$R/5x.out" "unknown hash" "x64: an unknown iw4mp.exe hash changes nothing and starts nothing of ours"
+    hasnt "$R/5x.out" "command:" "unknown hash: nothing of ours is started"
+    [ "$B1" = "$(cat "$G1/iw4x.dll")" ] && [ "$B2" = "$(cat "$G1/iw4mp.exe")" ] \
+        && ok "unknown hash: the game folder is exactly as it was" || bad "unknown hash: a file changed"
+    run "$G1/IW4x-32" "$R/5x2.out" --server 28970
+    hasnt "$R/5x2.out" "command:" "unknown hash: a server is not started either"
+    [ ! -e "$G1/userraw/server_iw4x32.cfg" ] && ok "unknown hash: no server cfg is written" || bad "unknown hash wrote userraw cfg"
+    printf 'STEAM-MW2' > "$G1/iw4mp.exe"      # the pin comes back: everything works again
+    run "$G1/IW4x-32" "$R/5x3.out" --play
+    has "$R/5x3.out" "command:" "control: the pinned iw4mp.exe starts again once the exe is the pinned one"
+
+    # 5y. an old 32-bit kit folder: the official files go back and the game still starts
+    G3=$R/game3; fake_game "$G3"
+    fake_pe "$G3/iw4x.dll" 14c "32-bit official IW4x dll"
+    fake_pe "$G3/iw4x.exe" 14c "32-bit official IW4x exe"
+    mkdir -p "$G3/IW4x-32/files/backup"
+    cp -a "$KIT0"/. "$G3/IW4x-32/"
+    fake_pe "$G3/IW4x-32/files/backup/iw4x.dll" 14c "32-bit official dll backup"
+    fake_pe "$G3/IW4x-32/files/backup/iw4x.exe" 14c "32-bit official exe backup"
+    run "$G3/IW4x-32" "$R/5y.out" --play; rcy=$?
+    [ "$rcy" = 0 ] && has "$R/5y.out" "command:" "x64: an old 32-bit kit folder is migrated and the game still starts" \
+        || { bad "old 32-bit kit: the game did not start (exit $rcy)"; sed 's/^/       | /' "$R/5y.out" | tail -15; }
+    same "$G3/iw4x.dll" "$KIT0/files/iw4x.dll" "migration: the x64 iw4x.dll is installed"
+    [ "$(pe_machine "$G3/iw4x.dll")" = 0x8664 ] && ok "migration: what went into the game folder is x64" || bad "migration: game dll is not x64"
+    [ "$(pe_machine "$G3/IW4x-32/files/backup-x86/iw4x.dll")" = 0x14c ] \
+        && ok "migration: the official 32-bit dll is kept in files/backup-x86" || bad "migration: no backup-x86 copy of the 32-bit dll"
+    [ "$(pe_machine "$G3/iw4x.exe")" = 0x14c ] && ok "migration: the official 32-bit iw4x.exe stays - vanilla still starts" \
+        || { bad "migration: the 32-bit iw4x.exe changed (got '$(pe_machine "$G3/iw4x.exe")')"; ls -la "$G3" | sed 's/^/       | /'; }
+    run "$G3/IW4x-32" "$R/5y2.out" --play
+    same "$G3/iw4x.dll" "$KIT0/files/iw4x.dll" "migration: the next start changes nothing more"
+
+    # 6. a new release
+    manifest rel99 "v9.9-$X"
+    run "$K" "$R/6.out" --play
+    head -1 "$K/README.txt" | grep -q "v9.9-$X " && ok "update: the kit is now v9.9" || bad "update: README is not v9.9"
+    same "$K/files/CHANGES.txt" "$WEB/rel99/files/CHANGES.txt" "update: changed file downloaded"
+    [ ! -e "$K/iw4x32_update.py" ] && [ ! -e "$K/iw4x32_update.ps1" ] && ok "update: the v2.0 shims are not downloaded" || bad "update downloaded the legacy shims"
+    has "$R/6.out" "command:" "update: the game starts"
+    run "$K" "$R/6b.out" --play
+    hasnt "$R/6b.out" "downloading" "after the update nothing is downloaded again"
+
+    # 6c. an OLDER signed release is never installed (no downgrade)
+    cp -a "$WEB/rel99" "$WEB/rel98"; sed -i "1s/v9\.9-/v9.8-/" "$WEB/rel98/README.txt"
+    manifest rel98 "v9.8-$X"
+    run "$K" "$R/6c.out" --play
+    has "$R/6c.out" "not downgrading" "update: an older signed release is refused"
+    head -1 "$K/README.txt" | grep -q "v9.9-$X " && ok "downgrade: nothing was changed" || bad "downgrade: the kit changed"
+    has "$R/6c.out" "command:" "downgrade: the game still starts"
+
+    # 7. a download that does not match latest.json changes nothing
+    cp -a "$WEB/rel99" "$WEB/rel910"; sed -i '1s/v9.9-/v9.10-/' "$WEB/rel910/README.txt"
+    manifest rel910 "v9.10-$X" files/CHANGES.txt
+    run "$K" "$R/7.out" --play
+    has "$R/7.out" "download check failed" "bad hash: refused"
+    head -1 "$K/README.txt" | grep -q "v9.9-$X " && ok "bad hash: nothing was changed" || bad "bad hash: the kit changed"
+    has "$R/7.out" "command:" "bad hash: the game still starts"
+    # 7s. owner 2026-10-25: an update whose latest.json is not signed by the release key changes nothing
+    manifest rel910 "v9.10-$X"
+    rm -f "$WEB/latest.json.sig"
+    run "$K" "$R/7s.out" --play
+    has "$R/7s.out" "update refused" "unsigned: refused"
+    head -1 "$K/README.txt" | grep -q "v9.9-$X " && ok "unsigned: nothing was changed" || bad "unsigned: the kit changed"
+    has "$R/7s.out" "command:" "unsigned: the game still starts"
+    manifest rel910 "v9.10-$X"
+    python3 -c "import sys; p=sys.argv[1]; b=open(p,'rb').read(); open(p,'wb').write(b.replace(b'v9.10', b'v9.11', 1))" "$WEB/latest.json"
+    run "$K" "$R/7t.out" --play
+    has "$R/7t.out" "not signed by the IW4x-32 release key" "tampered after signing: refused"
+    head -1 "$K/README.txt" | grep -q "v9.9-$X " && ok "tampered: nothing was changed" || bad "tampered: the kit changed"
+
+    # 7u. the hardening (security review M2 + M3): every case on a validly signed manifest - only the rule under
+    # test is broken, so "refused" cannot be an accidental signature failure. The planted path also exists for
+    # real: base_url ".../esc/" + "../escaped.txt" is what the fake GitHub would serve, so an implementation
+    # that skips the path check writes OUTSIDE the kit folder and fails the check.
+    mkdir -p "$WEB/esc"; printf 'escaped' > "$WEB/esc/escaped.txt"
+    plant() {   # plant <python statements on j>: rewrite $WEB/latest.json (re-sign afterwards, then run)
+        python3 -c "import json,sys; p=sys.argv[1]; j=json.load(open(p)); exec(sys.argv[2]); json.dump(j, open(p, 'w'))" \
+            "$WEB/latest.json" "$1"
+    }
+    mk_ver() {   # mk_ver <dst under web> <version>: a copy of rel99 whose README line 1 says <version>
+        rm -rf "$WEB/$1x"; cp -a "$WEB/rel99" "$WEB/$1x"; rm -rf "$WEB/$1"; mv "$WEB/$1x" "$WEB/$1"
+        sed -i "1s/v[0-9.]*\(-r[0-9]*\)\?/$2/" "$WEB/$1/README.txt"
+    }
+    iso() { python3 -c "import datetime; print((datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=$1)).isoformat())"; }
+    for name in "a ../ path:../escaped.txt" "an absolute path:/etc/iw4x32-escape.txt" \
+                "a backslash path:files\\\\iw4x.dll" "a drive-letter path:C:\\\\evil.dll"; do
+        label=${name%%:*}; badp=${name#*:}
+        manifest rel99 "v9.10-$X"
+        plant "j['files']['$badp'] = '0' * 64"
+        sign
+        run "$K" "$R/7u.out" --play
+        has "$R/7u.out" "a path outside the kit" "update: a manifest path outside the kit is refused ($label)"
+        has "$R/7u.out" "update refused" "path escape ($label): said refused"
+        head -1 "$K/README.txt" | grep -q "v9.9-$X " && ok "path escape ($label): nothing was changed" || bad "path escape ($label): the kit changed"
+        has "$R/7u.out" "command:" "path escape ($label): the game still starts"
+        [ ! -e "$R/escaped.txt" ] && [ ! -e "$GAME/escaped.txt" ] \
+            && ok "path escape ($label): nothing was written outside the kit folder" || bad "path escape ($label): a file landed outside the kit"
+    done
+    manifest rel99 "v9.10-$X"
+    plant "j['legacy'] = ['../shim.py']"
+    sign
+    run "$K" "$R/7u2.out" --play
+    has "$R/7u2.out" "a path outside the kit" "update: a manifest path outside the kit is refused (a legacy entry)"
+    head -1 "$K/README.txt" | grep -q "v9.9-$X " && ok "path escape (legacy): nothing was changed" || bad "path escape (legacy): the kit changed"
+    manifest rel99 "v9.10-$X"
+    plant "j['base_url'] = 'https://evil.example.com/iw4x-32/'"
+    sign
+    run "$K" "$R/7u3.out" --play
+    has "$R/7u3.out" "foreign base_url" "update: a manifest with a foreign base_url is refused"
+    has "$R/7u3.out" "command:" "foreign base_url: the game still starts"
+    head -1 "$K/README.txt" | grep -q "v9.9-$X " && ok "foreign base_url: nothing was changed" || bad "foreign base_url: the kit changed"
+    manifest rel99 "v9.10-$X"
+    plant "j['base_url'] = 'https://127.0.0.1:$PORT/rel99/'"    # this host, the wrong scheme: the pin is https GitHub
+    sign
+    run "$K" "$R/7u4.out" --play
+    has "$R/7u4.out" "foreign base_url" "update: a manifest whose base_url is not the pinned host is refused"
+    # an expired manifest is never used for an update (past dates from python: a shell date's "+00:00" would
+    # end up inside the launcher's URL); one issued before the last install neither.
+    manifest rel99 "v9.10-$X"
+    plant "j['expires'] = __import__('datetime').datetime.now(__import__('datetime').timezone.utc).replace(tzinfo=None).isoformat() + 'Z'"
+    sign
+    run "$K" "$R/7u5.out" --play
+    has "$R/7u5.out" "the update information is out of date" "update: an expired manifest is refused and the game starts"
+    has "$R/7u5.out" "command:" "expired: the game starts"
+    head -1 "$K/README.txt" | grep -q "v9.9-$X " && ok "expired: nothing was changed" || bad "expired: the kit changed"
+    # the replay floor: a release with "issued" installs and records it; an older-issued one is refused; a
+    # same-or-newer "issued" installs - the floor gate is not always-refuse.
+    mk_ver rel101 "v9.10-$X"
+    manifest rel101 "v9.10-$X"
+    plant "j['issued'] = '$(iso 0)'"
+    sign
+    run "$K" "$R/7u6.out" --play
+    head -1 "$K/README.txt" | grep -q "v9.10-$X " && ok "issued: a signed release with issued/expires installs" || { bad "issued: v9.10 did not install"; sed 's/^/       | /' "$R/7u6.out" | tail -15; }
+    cp -a "$K/README.txt" "$WEB/rel99/README.txt"      # rel99 says v9.9: K is now v9.10 - keep it what K holds
+    mk_ver rel102 "v9.11-$X"
+    manifest rel102 "v9.11-$X"
+    plant "j['issued'] = '$(iso -30)'"
+    sign
+    run "$K" "$R/7u7.out" --play
+    has "$R/7u7.out" "before what this IW4x-32 last installed" "update: a manifest older than the installed kit's issued is refused"
+    has "$R/7u7.out" "command:" "issued floor: the game still starts"
+    head -1 "$K/README.txt" | grep -q "v9.10-$X " && ok "issued floor: nothing was changed" || bad "issued floor: the kit changed"
+    mk_ver rel103 "v9.11-$X"
+    manifest rel103 "v9.11-$X"
+    plant "j['issued'] = '$(iso 1)'; j['expires'] = '$(iso 46)'"
+    sign
+    run "$K" "$R/7u8.out" --play
+    head -1 "$K/README.txt" | grep -q "v9.11-$X " && ok "update: a same-or-newer issued installs (control: the floor is not always-refuse)" || { bad "issued floor: v9.11 did not install"; sed 's/^/       | /' "$R/7u8.out" | tail -15; }
+    # the release key list: signed by the SECOND listed key = accepted; signed by a key nobody listed = refused
+    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$T/other-key.pem" 2>/dev/null
+    mk_ver rel104 "v9.12-$X"
+    manifest rel104 "v9.12-$X"
+    sign "$WEB/latest.json" "$KEY2"
+    KEYS="$MOD1,$MOD2" run "$K" "$R/7u9.out" --play
+    head -1 "$K/README.txt" | grep -q "v9.12-$X " && ok "update: a manifest signed by the second listed key is accepted" || { bad "second key: v9.12 did not install"; sed 's/^/       | /' "$R/7u9.out" | tail -15; }
+    manifest rel104 "v9.13-$X"
+    sign "$WEB/latest.json" "$T/other-key.pem"
+    KEYS="$MOD1,$MOD2" run "$K" "$R/7u10.out" --play
+    has "$R/7u10.out" "not signed by the IW4x-32 release key" "update: a manifest signed by an unlisted key is refused (control: the key list is enforced)"
+    head -1 "$K/README.txt" | grep -q "v9.12-$X " && ok "unlisted key: nothing was changed" || bad "unlisted key: the kit changed"
+    # rel99 says v9.9 again: point the fake GitHub at what K holds now (v9.12), so the cases after 7u see
+    # "no update needed". The rel99 dir itself stays as it is (its v9.9 README belongs to the 7t tamper gate).
+    mk_ver rel105 "v9.12-$X"
+    manifest rel105 "v9.12-$X"
+
+    # 7b. an older copy of the kit (the extracted v2.0 zip) hands over to the installed kit in the game folder
+    rm -f "$GAME/launcher-args.txt"
+    run "$R/download" "$R/7b.out" --play
+    has "$R/7b.out" "already set up" "older copy: hands over to the installed IW4x-32"
+    hasnt "$R/7b.out" "copying IW4x-32" "older copy: not copied over the newer one"
+    head -1 "$K/README.txt" | grep -q "v9.12-$X " && ok "older copy: the game folder keeps v9.12" || bad "older copy: downgraded the kit"
+    [ ! -f "$GAME/launcher-args.txt" ] && ok "older copy: the official launcher is not run" || bad "older copy ran the official launcher"
+    has "$R/7b.out" "command:" "older copy: the game starts"
+
+    # 8. versions: the official launcher (vanilla) installed a NEWER IW4x: it stays, IW4x-32 runs its own build
+    printf 'OFFICIAL-DLL IW4x r9999' > "$GAME/iw4x.dll"; rm -f "$GAME/launcher-args.txt"
+    run "$K" "$R/8.out" --play
+    has "$R/8.out" "your IW4x is r9999 (newer) - vanilla IW4x runs r9999, IW4x-32 runs its own $X build" "newer IW4x: both versions said"
+    [ "$(cat "$K/files/backup/iw4x.dll")" = "OFFICIAL-DLL IW4x r9999" ] && ok "newer IW4x: it is the backup (vanilla runs it)" || bad "newer IW4x: not backed up"
+    same "$GAME/iw4x.dll" "$KIT0/files/iw4x.dll" "newer IW4x: IW4x-32 is in"
+    [ ! -f "$GAME/launcher-args.txt" ] && ok "newer IW4x: the official launcher is not run" || bad "newer IW4x: launcher run"
+    has "$R/8.out" "command:" "newer IW4x: the game starts"
+    # an OLDER IW4x: the official launcher updates it (it brings $X), once per 15 min
+    printf 'OFFICIAL-DLL IW4x r1000' > "$GAME/iw4x.dll"; rm -f "$K/files/state.json"
+    run "$K" "$R/8b.out" --play
+    grep -q -- --skip-launch "$GAME/launcher-args.txt" 2>/dev/null && ok "older IW4x: the official launcher updates it" || bad "older IW4x: not updated"
+    [ "$(cat "$K/files/backup/iw4x.dll")" = "$OFF" ] && ok "older IW4x: the updated one is the backup" || bad "older IW4x: backup not updated"
+    has "$R/8b.out" "they match" "older IW4x: versions match after the update"
+    printf 'OFFICIAL-DLL IW4x r1000' > "$GAME/iw4x.dll"; rm -f "$GAME/launcher-args.txt"
+    run "$K" "$R/8c.out" --play
+    [ ! -f "$GAME/launcher-args.txt" ] && ok "older IW4x again: no second launcher run within 15 min" || bad "older IW4x: launcher run twice in 15 min"
+    has "$R/8c.out" "command:" "older IW4x again: the game starts"
+    printf '%s' "$OFF" > "$GAME/iw4x.dll"; run "$K" "$R/8d.out" --play
+
+    # 9. a v2.0 folder started through its old entry point
+    mv "$K/files/backup" "$K/backup"; printf 'old' > "$K/Play IW4x-32.bat"; mkdir -p "$K/server"; printf 'x' > "$K/server/server_iw4x32.cfg"
+    mkdir -p "$K/source"; printf '{}' > "$K/source/manifest.json"; printf '{}' > "$K/latest.json"   # v1.x leftovers
+    cp "$KIT0/iw4x32_update.py" "$KIT0/iw4x32_update.ps1" "$K/"
+    if [ "$IMPL" = py ]; then IW4X32_GAME="$GAME" python3 "$K/iw4x32_update.py" --play </dev/null >"$R/9.out" 2>&1; rc=$?
+        [ $rc = 20 ] && ok "v2.0 shim exits 20 (the old play-linux.sh stops)" || bad "v2.0 shim exit $rc"
+    else "$PWSH" -NoProfile -NonInteractive -File "$K/iw4x32_update.ps1" --play </dev/null >"$R/9.out" 2>&1; fi
+    [ ! -e "$K/Play IW4x-32.bat" ] && [ ! -e "$K/server" ] && [ ! -e "$K/iw4x32_update.py" ] && ok "migration: the old scripts are gone" || bad "migration: old files left"
+    [ -f "$K/files/backup/iw4x.dll" ] && [ ! -e "$K/backup" ] && ok "migration: backup/ moved into files/" || bad "migration: backup not moved"
+    [ ! -e "$K/source" ] && [ ! -e "$K/latest.json" ] && ok "migration: v1.x leftovers gone" || bad "migration: v1.x leftovers left"
+    has "$R/9.out" "command:" "migration: the game starts"
+
+    # 10. uninstall
+    IW4X32_YES=1 run "$K" "$R/10.out" --uninstall
+    [ "$(cat "$GAME/iw4x.dll")" = "$OFF" ] && ok "uninstall: the official dll is back" || bad "uninstall: dll not restored"
+    if [ "$IMPL" = py ]; then [ ! -f "$R/xdg/applications/iw4x32.desktop" ] && ok "uninstall: menu entry removed" || bad "uninstall: menu entry left"; fi
+
+    # 10b. a crashed game's leftovers (SteamAppId=10190 in their environment) are closed; a server never (py)
+    if [ "$IMPL" = py ]; then
+        if grep -lzs '^SteamAppId=10190$' /proc/[0-9]*/environ >/dev/null 2>&1; then
+            echo "  skip --fix test: a real MW2 process runs on this machine"
+        else
+            env SteamAppId=10190 sleep 300 & LEFT=$!
+            env SteamAppId=10190 python3 -c 'import time; time.sleep(300)' -dedicated & SRV=$!
+            sleep 0.5
+            IW4X32_GAME="$GAME" python3 "$K/files/iw4x32.py" --fix </dev/null >"$R/10b.out" 2>&1
+            sleep 0.3
+            kill -0 $LEFT 2>/dev/null && bad "--fix: a leftover game process is still there" || ok "--fix: leftover closed"
+            kill -0 $SRV 2>/dev/null && ok "--fix: a dedicated server is left alone" || bad "--fix killed a server"
+            kill $LEFT $SRV 2>/dev/null; wait $LEFT $SRV 2>/dev/null
+            IW4X32_GAME="$GAME" python3 "$K/files/iw4x32.py" --fix </dev/null >"$R/10c.out" 2>&1
+            has "$R/10c.out" "nothing of the game is running" "--fix: nothing left says so"
+        fi
+    fi
+
+    # 11. only the launcher downloaded: it fetches the release itself
+    G2=$R/game2; fake_game "$G2"
+    if [ "$IMPL" = py ]; then mkdir -p "$R/boot"; cp "$KIT0/IW4x-32.sh" "$R/boot/"
+        sh "$R/boot/IW4x-32.sh" --setup "$G2" </dev/null >"$R/11.out" 2>&1
+    else mkdir -p "$R/boot/IW4x-32/files"; cp "$KIT0/files/iw4x32.ps1" "$R/boot/IW4x-32/files/"
+        run "$R/boot/IW4x-32" "$R/11.out" --setup "$G2"; fi
+    [ -f "$G2/IW4x-32/files/iw4x.dll" ] && [ -f "$G2/IW4x-32/README.txt" ] && ok "bootstrap: the whole release was fetched and set up" || bad "bootstrap: kit missing"
+    same "$G2/iw4x.dll" "$KIT0/files/iw4x.dll" "bootstrap: IW4x-32 is installed"
+done
+
+# the kit itself, both launchers included: no 32-bit PE anywhere in the tree (backup/ is player data, never shipped)
+X86=$(python3 - "$KIT_SRC" <<'EOF'
+import os, struct, sys
+def mach(p):
+    try:
+        d = open(p, "rb").read(0x1000)
+        off = struct.unpack_from("<I", d, 0x3c)[0]
+        return 0x14c if d[:2] == b"MZ" and d[off:off + 4] == b"PE\0\0" and struct.unpack_from("<H", d, off + 4)[0] == 0x14c else 0
+    except Exception:
+        return 0
+out = []
+for dp, dn, fn in os.walk(sys.argv[1]):
+    dn[:] = [s for s in dn if s not in ("backup", "backup-x86", "__pycache__")]
+    for n in fn:
+        if mach(os.path.join(dp, n)):
+            out.append(os.path.relpath(os.path.join(dp, n), sys.argv[1]))
+print(" ".join(sorted(out)))
+EOF
+)
+[ -z "$X86" ] && ok "x64: the kit carries no 32-bit PE file" || bad "x64: the kit carries a 32-bit PE file: $X86"
+echo
+echo "kit_test: $PASS passed, $FAIL failed   (tree: $T)"
+[ "$FAIL" = 0 ]
