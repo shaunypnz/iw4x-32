@@ -3,7 +3,7 @@
 servers keep working.
 
 <!-- whats-new -->
-### What's new in v2.57-r5562
+### What's new in v2.58-r5562
 Built for official **IW4x r5562** (previous release: r5510) and live-tested on a 32-slot server (31 bots + a real client). It carries every IW4x fix from r5510 to r5562:
 - Fix rcon lockout through failed attempts budget
 - Fix IsShippedIwd() declaration to take std::string_view

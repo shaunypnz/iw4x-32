@@ -418,6 +418,11 @@ workspace "iw4x"
     --
     buildoptions {"/std:c17"}
 
+    -- C has no "if constexpr": a sizeof() or compile-time switch in a plain if is
+    -- C4127 to the MSVC of the GitHub runner (VS2022), and not to newer ones.
+    --
+    disablewarnings {"4127"}
+
 project "iw4x"
   kind "SharedLib"
 
