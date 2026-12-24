@@ -1,3 +1,45 @@
+v2.59-r5562: IW4x r5562 - this kit is built for official IW4x r5562 and passed the live 32-player test.
+    - Fix rcon lockout through failed attempts budget
+    - Fix IsShippedIwd() declaration to take std::string_view
+    - Reuse the dvars when refreshing the menu copies
+    - Fix Alt+Enter not changing the display mode
+    - Apply suggestion from @wroyca
+    - Share the shipped-iwd list with Sentry
+    - Keep IW4x's own and the DLC iwds in the shipped-iwd table
+    - Fix 'IWD modified.' when a mod's iwd is updated in game
+    - Change dedicated server snapshots to follow client snaps
+    - Send dedicated server snapshots every 50 ms
+    - Correct download progress
+    - Show download status before the first bytes arrive
+    - Fix Sentry upload by pinning sentry-cli to 3.8.2
+    - Add GSC logprint and print channels missing methods
+    - Add GSC line and print3d missing methods
+    - Change controller menus to category pages
+    - Fix dvar enum menu items showing first value for named values
+    - Fix controller aim settings not persisting across restarts
+    - Fix online servers ending up in favourites after a source switch
+    - Fix glass piece double free in shatter by id
+    - Add channel histories to CDN workflows
+    - Add CDN promote workflow
+    - Add CDN publish job to release workflow
+    - Add CDN publish job to build workflow
+    - Add CDN publish workflow
+    - Tighten comment
+    - Fix empty fastfiles hiding the ones in later groups
+    - Fix zone conversion failing on fastfiles the game never reads
+    - Fix ZoneConvert converting leftover fastfiles over the launcher's
+    - Add DS4Windows deadzone mode
+    - Add opt-in controller ADS sprint lock
+    - Add aim_curve dvar for choosing stick response curve
+    - Fix device discovery scanning after stop request
+    - Fix haptic audio callback racing endpoint assignment
+    - Fix driver outliving its device when a controller is removed
+    - Fix rumble_fields offsets and reversed broadcast check
+    - Remove unused controller frame ring
+    - Remove -disable-notifies from README
+    - Remove stb
+    - Remove BotLib precompiler
+
 v2.58-r5562: IW4x r5562 - this kit is built for official IW4x r5562 and passed the live 32-player test.
     - Fix rcon lockout through failed attempts budget
     - Fix IsShippedIwd() declaration to take std::string_view

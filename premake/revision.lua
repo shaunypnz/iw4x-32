@@ -155,7 +155,7 @@ function revision:write (directory)
     "",
     "// IW4x-32 build definition",
     "#define IW4X32_BUILD " .. self.name_build_,
-    "#define IW4X32_VERSION_STR \"IW4x-32 r" .. self.name_rev .. "-" ..
+    "#define IW4X32_VERSION_STR \"IW4x-32 r" .. self.name_rev_ .. "-" ..
       self.name_build_ .. "\""
   }
 

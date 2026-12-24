@@ -16,6 +16,8 @@ Gates (each prints "workflow: <text>: ok" or "FAIL workflow: <text>: <why>"):
   - latest.json and latest.json.sig are release assets and nothing regenerates or signs them (no make_latest, no
     redirect into latest.json, no signing tool);
   - warnings are errors: premake5.lua keeps fatalwarnings {"All"} and no msbuild step turns it off;
+  - premake5's generate-buildinfo works: the runner's build runs it as a prebuild step and the local build does not
+    (--no-buildinfo), so a Lua error in premake/revision.lua failed v2.58 on GitHub after every local check;
   - every dependency the x64 build links (premake5.lua's library list, upstream/premake/<name>.lua's directory)
     carries its licence: a LICENSE/COPYING/license file in its folder, its folder named in LEGAL, or a notice in
     iw4x32/licenses/<name>.txt with a "Licence:" line;
@@ -30,6 +32,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -117,6 +120,36 @@ def licence_of(root, name, d, legal):
     return None
 
 
+def buildinfo_error(root):
+    """run premake/revision.lua the way the generate-buildinfo prebuild step does, into a temporary folder: '' or why
+    it failed. The header is not left in the tree: the local build has its own (make_version_h.py)."""
+    exe = os.path.join(DEFAULT_ROOT, "tools", "linux", "premake5")
+    if not os.access(exe, os.X_OK):
+        return "tools/linux/premake5 is missing or not executable"
+    if not os.path.isfile(os.path.join(root, "premake", "revision.lua")):
+        return "premake/revision.lua is missing"
+    tmp = tempfile.mkdtemp(prefix="crw-info-")
+    try:
+        shutil.copytree(os.path.join(root, "premake"), os.path.join(tmp, "premake"))
+        with open(os.path.join(tmp, "premake5.lua"), "w", encoding="utf-8") as f:
+            f.write('local revision = dofile (path.join (_MAIN_SCRIPT_DIR, "premake/revision.lua"))\n'
+                    'newaction { trigger = "probe", description = "probe", execute = function ()\n'
+                    f'  revision.load ([[{DEFAULT_ROOT}]]):write (path.join (_MAIN_SCRIPT_DIR, "out"))\nend }}\n')
+        r = subprocess.run([exe, "probe"], cwd=tmp, capture_output=True, text=True, timeout=60)
+        if r.returncode:
+            return ((r.stdout + r.stderr).strip().splitlines() or ["exit code %d" % r.returncode])[-1]
+        text = open(os.path.join(tmp, "out", "version.hpp"), encoding="utf-8").read()
+        for name, value in (("GIT_BRANCH", r'".+"'), ("REVISION", r"\d+"), ("REVISION_STR", r'"r\d+"'),
+                            ("IW4X32_BUILD", r"\d+"), ("IW4X32_VERSION_STR", r'"IW4x-32 r\d+-\d+"')):
+            if not re.search(rf"^#define {name} {value}$", text, re.M):
+                return f"version.hpp has no usable {name}"
+        return ""
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 # --------------------------------------------------------------------------- gates
 
 def gates(root, wf_text, exp, rows):
@@ -192,6 +225,9 @@ def gates(root, wf_text, exp, rows):
          re.search(r'^\s*fatalwarnings\s*\{\s*"All"\s*\}', premake, re.M) and not off,
          "premake5.lua lost fatalwarnings {\"All\"}" if not off else f"msbuild turns it off: {off[0]}")
 
+    err = buildinfo_error(root)
+    gate("premake5 generate-buildinfo (the runner's prebuild step) writes version.hpp", not err, err)
+
     legal_path = os.path.join(root, "LEGAL")
     legal = open(legal_path, encoding="utf-8").read() if os.path.isfile(legal_path) else ""
     libs = libraries(root)
@@ -237,6 +273,7 @@ def licence_tree(root, dest):
         if os.path.isfile(os.path.join(root, f)):
             shutil.copy2(os.path.join(root, f), dest)
     shutil.copytree(os.path.join(root, "upstream", "premake"), os.path.join(dest, "upstream", "premake"))
+    shutil.copytree(os.path.join(root, "premake"), os.path.join(dest, "premake"))
     for _, d in libraries(root):
         if not d:
             continue
@@ -332,13 +369,20 @@ def self_test(root, exp):
     plant("32-bit release notes", wf, "RELEASE_NOTES",
           lambda t: open(os.path.join(t, "iw4x32", "RELEASE_NOTES.md"), "w").write("Win32 build @VERSION@ @IW4X@\n"))
 
+    def break_buildinfo(tmp):
+        p = os.path.join(tmp, "premake", "revision.lua")
+        text = open(p, encoding="utf-8").read()
+        open(p, "w", encoding="utf-8").write(text.replace("self.name_rev_ ..", "self.name_rev .."))
+
+    plant("a nil field in the version script (v2.58)", wf, "generate-buildinfo", break_buildinfo)
+
     if problems:
         print("self-test FAILED:")
         for p in problems:
             print("  " + p)
         return 1
     print(f"self-test ok: the real workflow passes {len(good)} gates and every one of the "
-          f"{len(plants) + 6} planted bad cases fails its gate")
+          f"{len(plants) + 7} planted bad cases fails its gate")
     return 0
 
 

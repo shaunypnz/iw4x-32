@@ -48,7 +48,17 @@ jobs:
         uses: ammaraskar/msvc-problem-matcher@master
 
       - name: Build Release x64 binaries (warnings are errors)
-        run: msbuild /m /v:minimal /p:Configuration=Release /p:Platform=x64 build/iw4x.sln
+        run: msbuild /m /v:minimal "/flp1:errorsonly;logfile=build-errors.log" /p:Configuration=Release /p:Platform=x64 build/iw4x.sln
+
+      # The problem matcher only sees "file(line): error". A failed prebuild step or a linker error has no line, and
+      # the run page then said nothing but "exit code 1" (v2.58).
+      - name: Name every build error on the run page
+        if: failure()
+        shell: pwsh
+        run: |
+          if (Test-Path build-errors.log) {
+            Get-Content build-errors.log | Where-Object { $_.Trim() } | Select-Object -Unique -First 30 | ForEach-Object { "::error::$($_.Trim())" }
+          }
 
       - name: The build is x64 (PE machine 0x8664)
         shell: python
