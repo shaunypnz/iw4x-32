@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # kit_test.sh - run the kit's launchers (files/iw4x32.py, and files/iw4x32.ps1 under pwsh) against a fake Steam
 # library, a fake game folder, a fake official IW4x launcher and a local "GitHub" - no network, no real game,
-# nothing installed anywhere outside the test tree. x64 only: the fake game is a Steam x64 folder whose iw4mp.exe
-# hash is pinned through IW4X32_TEST_X64_EXE_SHA (honoured only for a http://127.0.0.1: update URL), and the fake
-# manifest's "official" block names that pin. Both launchers go through the same cases:
+# nothing installed anywhere outside the test tree. x64 only: the fake game is a folder as Steam leaves it, with
+# Steam's own iw4mp.exe; the pinned file is the iw4x.exe the fake official launcher installs. The pin comes from
+# IW4X32_TEST_X64_EXE_SHA (honoured only for a http://127.0.0.1: update URL) and the fake manifest's "official" block. Both launchers go through the same cases:
 #   setup from an extracted zip: finds MW2 in Steam, copies the kit to <game>/IW4x-32, the official launcher installs
-#   IW4x, the official dll is backed up, our x64 iw4x.dll goes in next to iw4mp.exe and no iw4x.exe is put anywhere;
+#   IW4x, the official dll is backed up, our x64 iw4x.dll goes in next to IW4x's iw4x.exe, and that is what starts;
 #   a second start changes nothing; the IW4x launcher putting the official dll back is repaired; an unknown
-#   iw4mp.exe hash changes nothing and starts nothing of ours; an old 32-bit kit folder is migrated (official files
+#   iw4x.exe hash changes nothing and starts nothing of ours; an old 32-bit kit folder is migrated (official files
 #   back, 32-bit copies to files/backup-x86/) and the game still starts; the kit carries no 32-bit PE file;
 #   server (port, the kit's PLAYERS slots - what files/iw4x.dll is built for - userraw cfg, never wider than the
 #   dll); vanilla puts the official dll back; a new release updates the kit (legacy shims skipped), a second run
@@ -95,7 +95,7 @@ for dp, dn, fn in os.walk(root):
         files[p] = hashlib.sha256(open(os.path.join(dp, n), "rb").read()).hexdigest()
 if wrong:
     files[wrong] = "0" * 64
-off = {"iw4mp.exe": os.environ["FAKE_PIN"]}     # x64: the manifest pins the Steam x64 iw4mp.exe it is made for
+off = {"iw4x.exe": os.environ["FAKE_PIN"]}      # x64: the manifest pins IW4x's x64 iw4x.exe it is made for
 json.dump({"version": ver, "iw4x": os.environ["FAKE_OFF"].split()[-1], "official": off, "base_url": f"{url}/{d}/", "files": files,
            "legacy": ["iw4x32_update.ps1", "iw4x32_update.py", "files/iw4x.dll"]}, open(os.path.join(web, "latest.json"), "w"))
 EOF
@@ -107,16 +107,21 @@ KIT0=$T/kit0
 cp -a "$KIT_SRC" "$KIT0"
 find "$KIT0" -name __pycache__ -prune -exec rm -rf {} +
 
-fake_game() {   # fake_game <dir>: an x64 Steam MW2 folder (no IW4x yet) with the official IW4x launcher in it
-    mkdir -p "$1"; printf 'STEAM-MW2' > "$1/iw4mp.exe"     # its SHA-256 is the pin (IW4X32_TEST_X64_EXE_SHA)
+fake_game() {   # fake_game <dir>: a Steam MW2 folder as Steam leaves it (no IW4x yet) + the official IW4x launcher
+    # Steam's own iw4mp.exe is NOT the pinned file: IW4x's iw4x.exe is, and only the official launcher brings it
+    mkdir -p "$1"; printf 'STEAM-OWN-IW4MP' > "$1/iw4mp.exe"
     cat > "$1/iw4x-launcher" <<'EOF'
 #!/bin/sh
 printf '%s | dll: %s\n' "$*" "$(head -c 40 "$PWD/iw4x.dll" 2>/dev/null | tr -d '\0')" >> "$PWD/launcher-args.txt"
+[ -n "$FAKE_OFFLINE" ] && exit 1
 printf '%s' "${FAKE_IW4X_DLL:-$FAKE_OFF}" > "$PWD/iw4x.dll"
+cp "$FAKE_EXE" "$PWD/iw4x.exe"
 EOF
     chmod +x "$1/iw4x-launcher"
 }
-PIN=$(sha "STEAM-MW2"); export FAKE_PIN=$PIN IW4X32_TEST_X64_EXE_SHA=$PIN
+fake_pe "$T/iw4x-x64.exe" 8664 "IW4x's own x64 game"; fake_pe "$T/iw4x-other.exe" 8664 "another x64 game"
+export FAKE_EXE=$T/iw4x-x64.exe
+PIN=$(sha256sum "$FAKE_EXE" | cut -d' ' -f1); export FAKE_PIN=$PIN IW4X32_TEST_X64_EXE_SHA=$PIN
 
 for IMPL in "${IMPLS[@]}"; do
     echo "== $IMPL"
@@ -155,11 +160,13 @@ for IMPL in "${IMPLS[@]}"; do
     run "$R/download" "$R/1.out"
     K="$GAME/IW4x-32"
     [ -f "$K/files/iw4x32.$IMPL" ] && ok "setup copied the kit into the game folder" || bad "setup did not copy the kit"
-    same "$GAME/iw4x.dll" "$KIT0/files/iw4x.dll" "x64: the kit installs the x64 iw4x.dll next to the pinned iw4mp.exe"
+    same "$GAME/iw4x.dll" "$KIT0/files/iw4x.dll" "x64: the kit installs the x64 iw4x.dll next to IW4x's iw4x.exe"
     [ "$(pe_machine "$KIT0/files/iw4x.dll")" = 0x8664 ] && ok "setup: the installed dll is an x64 PE (0x8664)" \
         || bad "setup: the kit's iw4x.dll is not x64 ($(pe_machine "$KIT0/files/iw4x.dll"))"
-    [ ! -e "$GAME/iw4x.exe" ] && ok "x64: no iw4x.exe is put into the game folder" || bad "setup put an iw4x.exe into the game"
-    [ "$(cat "$GAME/iw4mp.exe")" = STEAM-MW2 ] && ok "setup: the pinned iw4mp.exe is left exactly as it is" || bad "setup touched iw4mp.exe"
+    same "$GAME/iw4x.exe" "$FAKE_EXE" "setup: iw4x.exe is the one the official launcher brought"
+    [ "$(cat "$GAME/iw4mp.exe")" = STEAM-OWN-IW4MP ] && ok "setup: Steam's iw4mp.exe is left exactly as it is" || bad "setup touched iw4mp.exe"
+    grep "command:" "$R/1.out" | grep -q "iw4x.exe" && ok "setup: what starts is IW4x's iw4x.exe" || bad "setup: iw4x.exe is not what starts"
+    grep "command:" "$R/1.out" | grep -qE "iw4mp|applaunch|rungameid" && bad "setup starts Steam's plain MW2" || ok "setup: Steam's plain MW2 is not started"
     [ "$(cat "$K/files/backup/iw4x.dll" 2>/dev/null)" = "$OFF" ] && ok "the official dll is backed up in files/backup" || bad "no backup of the official dll"
     grep -q -- --skip-launch "$GAME/launcher-args.txt" 2>/dev/null && ok "the official launcher installed IW4x (--skip-launch)" || bad "the official launcher was not run"
     has "$R/1.out" "command:" "setup goes on to start the game"
@@ -223,23 +230,37 @@ for IMPL in "${IMPLS[@]}"; do
     grep -q -- "--skip-remote" "$GAME/launcher-args.txt" 2>/dev/null && bad "vanilla: --skip-remote with no recent check" || ok "vanilla: online check when none was recent"
     run "$K" "$R/5e.out" --play
 
-    # 5x. an unknown iw4mp.exe hash (a Steam update): nothing is changed and nothing of ours starts
-    G1=$R/game1; fake_game "$G1"; printf 'OTHER-EXE' > "$G1/iw4mp.exe"   # a Steam update: an iw4mp.exe we do not know
+    # 5w. Steam updates its own iw4mp.exe: nothing to do with us, the game still starts
+    printf 'STEAM-NEW-IW4MP' > "$GAME/iw4mp.exe"
+    run "$K" "$R/5w.out" --play
+    has "$R/5w.out" "command:" "a Steam update of iw4mp.exe changes nothing for IW4x-32"
+    printf 'STEAM-OWN-IW4MP' > "$GAME/iw4mp.exe"
+    # 5w2. IW4x's 64-bit game is not there and cannot be fetched (GitHub's hourly limit, no internet): said plainly
+    G5=$R/game5; fake_game "$G5"; cp -a "$KIT0"/. "$G5/IW4x-32"
+    FAKE_OFFLINE=1 run "$G5/IW4x-32" "$R/5w2.out" --play; rcw=$?
+    [ "$rcw" != 0 ] && ok "no iw4x.exe: the start exits with an error" || bad "no iw4x.exe: exited 0"
+    has "$R/5w2.out" "start IW4x-32 again" "no iw4x.exe: the player is told to try again later"
+    hasnt "$R/5w2.out" "command:" "no iw4x.exe: nothing is started"
+    run "$G5/IW4x-32" "$R/5w3.out" --play
+    has "$R/5w3.out" "command:" "no iw4x.exe: the next start with internet gets it and starts"
+
+    # 5x. an unknown iw4x.exe hash (a new IW4x): nothing is changed and nothing of ours starts
+    G1=$R/game1; fake_game "$G1"; cp "$T/iw4x-other.exe" "$G1/iw4x.exe"   # a new IW4x: an iw4x.exe we do not know
     cp -a "$KIT0"/. "$G1/IW4x-32"
     printf '%s' "$OFF" > "$G1/iw4x.dll"
-    B1=$(cat "$G1/iw4x.dll"); B2=$(cat "$G1/iw4mp.exe")
+    B1=$(cat "$G1/iw4x.dll"); B2=$(sha256sum < "$G1/iw4x.exe")
     run "$G1/IW4x-32" "$R/5x.out" --play; rcx=$?
     [ "$rcx" != 0 ] && ok "unknown hash: the start exits with an error" || bad "unknown hash: exited 0"
-    has "$R/5x.out" "unknown hash" "x64: an unknown iw4mp.exe hash changes nothing and starts nothing of ours"
+    has "$R/5x.out" "unknown hash" "x64: an unknown iw4x.exe hash changes nothing and starts nothing of ours"
     hasnt "$R/5x.out" "command:" "unknown hash: nothing of ours is started"
-    [ "$B1" = "$(cat "$G1/iw4x.dll")" ] && [ "$B2" = "$(cat "$G1/iw4mp.exe")" ] \
+    [ "$B1" = "$(cat "$G1/iw4x.dll")" ] && [ "$B2" = "$(sha256sum < "$G1/iw4x.exe")" ] \
         && ok "unknown hash: the game folder is exactly as it was" || bad "unknown hash: a file changed"
     run "$G1/IW4x-32" "$R/5x2.out" --server 28970
     hasnt "$R/5x2.out" "command:" "unknown hash: a server is not started either"
     [ ! -e "$G1/userraw/server_iw4x32.cfg" ] && ok "unknown hash: no server cfg is written" || bad "unknown hash wrote userraw cfg"
-    printf 'STEAM-MW2' > "$G1/iw4mp.exe"      # the pin comes back: everything works again
+    cp "$FAKE_EXE" "$G1/iw4x.exe"             # the pin comes back: everything works again
     run "$G1/IW4x-32" "$R/5x3.out" --play
-    has "$R/5x3.out" "command:" "control: the pinned iw4mp.exe starts again once the exe is the pinned one"
+    has "$R/5x3.out" "command:" "control: it starts again once iw4x.exe is the pinned one"
 
     # 5y. an old 32-bit kit folder: the official files go back and the game still starts
     G3=$R/game3; fake_game "$G3"
@@ -256,8 +277,7 @@ for IMPL in "${IMPLS[@]}"; do
     [ "$(pe_machine "$G3/iw4x.dll")" = 0x8664 ] && ok "migration: what went into the game folder is x64" || bad "migration: game dll is not x64"
     [ "$(pe_machine "$G3/IW4x-32/files/backup-x86/iw4x.dll")" = 0x14c ] \
         && ok "migration: the official 32-bit dll is kept in files/backup-x86" || bad "migration: no backup-x86 copy of the 32-bit dll"
-    [ "$(pe_machine "$G3/iw4x.exe")" = 0x14c ] && ok "migration: the official 32-bit iw4x.exe stays - vanilla still starts" \
-        || { bad "migration: the 32-bit iw4x.exe changed (got '$(pe_machine "$G3/iw4x.exe")')"; ls -la "$G3" | sed 's/^/       | /'; }
+    same "$G3/iw4x.exe" "$FAKE_EXE" "migration: the official launcher brought IW4x's 64-bit iw4x.exe"
     run "$G3/IW4x-32" "$R/5y2.out" --play
     same "$G3/iw4x.dll" "$KIT0/files/iw4x.dll" "migration: the next start changes nothing more"
 
@@ -266,7 +286,7 @@ for IMPL in "${IMPLS[@]}"; do
     G4=$R/game4; fake_game "$G4"; mkdir -p "$G4/IW4x-32/files/backup"
     cp -a "$KIT0"/. "$G4/IW4x-32/"
     fake_pe "$G4/IW4x-32/files/iw4x.dll" 14c "IW4x-32 r5510-90 iw4x32"; cp "$G4/IW4x-32/files/iw4x.dll" "$G4/iw4x.dll"
-    fake_pe "$G4/iw4x.exe" 14c "32-bit official IW4x exe"; cp "$G4/iw4x.exe" "$G4/IW4x-32/files/backup/iw4x.exe"
+    fake_pe "$G4/iw4x.exe" 14c "32-bit official IW4x exe"; cp "$G4/iw4x.exe" "$G4/IW4x-32/files/backup/iw4x.exe"; cp "$G4/iw4x.exe" "$R/old32.exe"
     fake_pe "$G4/IW4x-32/files/backup/iw4x.dll" 14c "32-bit official dll backup"
     IW4X32_UPDATE_URL=$URL/none.json run "$G4/IW4x-32" "$R/5z0.out" --play
     has "$R/5z0.out" "could not be downloaded" "from v2.56, offline: says what to do"
@@ -275,7 +295,7 @@ for IMPL in "${IMPLS[@]}"; do
     run "$G4/IW4x-32" "$R/5z.out" --play
     has "$R/5z.out" "command:" "from v2.56: the next start moves to x64 and starts the game"
     same "$G4/iw4x.dll" "$KIT0/files/iw4x.dll" "from v2.56: the x64 iw4x.dll is in the game folder"
-    same "$G4/IW4x-32/files/backup-x86/iw4x.exe" "$G4/iw4x.exe" "from v2.56: the official 32-bit files are kept"
+    same "$G4/IW4x-32/files/backup-x86/iw4x.exe" "$R/old32.exe" "from v2.56: the official 32-bit files are kept"
     run "$G4/IW4x-32" "$R/5z2.out" --play
     hasnt "$R/5z2.out" "getting the new version" "from v2.56: that happens once"
 

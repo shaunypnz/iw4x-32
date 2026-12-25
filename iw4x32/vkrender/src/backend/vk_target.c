@@ -55,7 +55,8 @@
   V(vkBindBufferMemory) V(vkMapMemory) V(vkUnmapMemory) V(vkFlushMappedMemoryRanges)                           \
   V(vkCmdUpdateBuffer) V(vkCmdCopyImageToBuffer) V(vkCmdCopyBufferToImage) V(vkCmdBlitImage) V(vkCreateSampler) V(vkDestroySampler)                    \
   V(vkCreateDescriptorPool) V(vkDestroyDescriptorPool) V(vkAllocateDescriptorSets)                              \
-  V(vkUpdateDescriptorSets) V(vkCreateFence) V(vkWaitForFences) V(vkResetFences) V(vkCreateSemaphore)
+  V(vkUpdateDescriptorSets) V(vkCreateFence) V(vkWaitForFences) V(vkResetFences) V(vkCreateSemaphore)            \
+  V(vkCreateQueryPool) V(vkCmdResetQueryPool) V(vkCmdBeginQuery) V(vkCmdEndQuery) V(vkGetQueryPoolResults)
 
 #define VK_TARGET_FIELD(V) PFN_##V V;
 #define VK_TARGET_ASK(V)                                                                                       \
@@ -108,6 +109,12 @@
 // recorded as a clear of the whole target, and says so.
 #define VK_TARGET_RECTS 32u
 
+// IW4x-32: the engine's occlusion queries (how many pixels of the sun are not hidden: its glare). A
+// Vulkan query may not cross a render pass, a D3D9 one may, so every draw inside one counts on its
+// own and the counts are added up once the GPU is done with that frame.
+#define VK_TARGET_OCC_IDS 64u
+#define VK_TARGET_OCC_DRAWS 256u
+
 struct view_ent
 {
   const void* obj; // the device object this view was made for
@@ -130,6 +137,10 @@ struct frame_slot
   void* upMap;
   u32 upBytes, upUsed;
   VkDescriptorSet sets[VK_TARGET_DRAW_SLOTS];
+  VkQueryPool occ;
+  u32 occUsed;                       // queries of the pool this frame recorded
+  u8 occOf[VK_TARGET_OCC_DRAWS];     // which engine query each belongs to
+  u8 occEnded[VK_TARGET_OCC_IDS];    // the engine queries that ended in this frame
 };
 
 struct blit_slot // the copy onto the window, a submission of its own
@@ -211,6 +222,10 @@ struct vk_target
   struct att_fb attFb[VK_TARGET_FBS];
   u32 attViews, attFbs;
   struct frame_slot slot[VK_TARGET_FRAMES];
+  u8 occTaken[VK_TARGET_OCC_IDS];     // engine queries handed out
+  u32 occCount;                       // one past the highest of them so far
+  u32 occOpen;                        // the one between its Begin and End, + 1
+  u32 occPixels[VK_TARGET_OCC_IDS];   // what each counted the last time it was finished
   u32 cur;        // the slot being recorded, or the last one that was
   u64 serial;     // submissions so far
   struct blit_slot blit[VK_TARGET_FRAMES];
@@ -748,9 +763,58 @@ static int fence_done(struct vk_target* t, VkFence fence, int* pending)
   return 1;
 }
 
+// IW4x-32: the GPU is done with the frame, so its counts are there to read.
+static void occ_collect(struct vk_target* t, struct frame_slot* f)
+{
+  u64 sum[VK_TARGET_OCC_IDS] = { 0 };
+  u32 got[VK_TARGET_OCC_DRAWS];
+  u32 i;
+
+  if (f->occUsed && t->vkGetQueryPoolResults(t->dev, f->occ, 0, f->occUsed, sizeof(got), got, sizeof(got[0]), 0) == VK_SUCCESS)
+  {
+    for (i = 0; i < f->occUsed; i++)
+    {
+      sum[f->occOf[i]] += got[i];
+    }
+  }
+  for (i = 0; i < t->occCount; i++)
+  {
+    if (f->occEnded[i])
+    {
+      t->occPixels[i] = sum[i] > 0xFFFFFFFFull ? 0xFFFFFFFFu : (u32)sum[i];
+      f->occEnded[i] = 0;
+    }
+  }
+  f->occUsed = 0;
+}
+
 static int slot_done(struct vk_target* t, struct frame_slot* f)
 {
-  return fence_done(t, f->fence, &f->pending);
+  int was = f->pending;
+
+  if (!fence_done(t, f->fence, &f->pending))
+  {
+    return 0;
+  }
+  if (was)
+  {
+    occ_collect(t, f);
+  }
+  return 1;
+}
+
+// A query for the draw about to be recorded, when the engine is counting. -1: none.
+static int occ_begin(struct vk_target* t)
+{
+  struct frame_slot* f = &t->slot[t->cur];
+
+  if (!t->occOpen || !f->occ || f->occUsed >= VK_TARGET_OCC_DRAWS)
+  {
+    return -1;
+  }
+  f->occOf[f->occUsed] = (u8)(t->occOpen - 1u);
+  t->vkCmdBeginQuery(t->cmd, f->occ, f->occUsed, vk_res_precise_queries(t->res) ? VK_QUERY_CONTROL_PRECISE_BIT : 0u);
+  return (int)f->occUsed++;
 }
 
 // Every submission of this layer, finished: for whoever reads the result or destroys what it used.
@@ -959,6 +1023,23 @@ static int ensure_cmd(struct vk_target* t, char* why, size_t whySize)
   t->setsUsed = 0u;
   memset(t->setBucket, 0, sizeof(t->setBucket));
   f->upUsed = 0u;
+  if (t->occCount && !f->occ)
+  {
+    VkQueryPoolCreateInfo qi;
+
+    memset(&qi, 0, sizeof(qi));
+    qi.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+    qi.queryType = VK_QUERY_TYPE_OCCLUSION;
+    qi.queryCount = VK_TARGET_OCC_DRAWS;
+    if (t->vkCreateQueryPool(t->dev, &qi, NULL, &f->occ) != VK_SUCCESS)
+    {
+      f->occ = VK_NULL_HANDLE;
+    }
+  }
+  if (f->occ)
+  {
+    t->vkCmdResetQueryPool(t->cmd, f->occ, 0, VK_TARGET_OCC_DRAWS);
+  }
   forget_bound(t);
   return 1;
 }
@@ -3155,6 +3236,7 @@ int vk_target_draw(const struct vk_draw_bind* b, int indexed, u32 baseVertex, u3
   VkDescriptorSet set = VK_NULL_HANDLE;
   u32 count, i, off[2] = {0u, 0u};
   u64 from = vk_target_now_us();
+  int occ = -1;
   int ok = 0;
 
   if (why && whySize)
@@ -3357,11 +3439,17 @@ int vk_target_draw(const struct vk_draw_bind* b, int indexed, u32 baseVertex, u3
       t->boundIndexOffset = b->indexOffset;
       t->boundIndexType = type;
     }
+    occ = occ_begin(t);
     t->vkCmdDrawIndexed(t->cmd, count, 1, (int32_t)startIndex, (int32_t)baseVertex, 0);
   }
   else
   {
+    occ = occ_begin(t);
     t->vkCmdDraw(t->cmd, count, 1, (int32_t)baseVertex, 0);
+  }
+  if (occ >= 0)
+  {
+    t->vkCmdEndQuery(t->cmd, t->slot[t->cur].occ, (u32)occ);
   }
   t->c.verts += count;
   /* IW4x-32: the draw count the IW4X32_VK line prints - bumped at the real vkCmdDrawIndexed /
@@ -3471,6 +3559,74 @@ int vk_target_pixels(void* dst, u32 dstBytes, u32* got, char* why, size_t whySiz
 }
 
 // ---- the report ----
+// IW4x-32: an occlusion query of the engine: its number (+ 1; 0 = no room), where it begins and ends,
+// and the pixels it last counted. The answer is a frame or two old and never waits for the GPU.
+u32 vk_target_occ_new(void)
+{
+  u32 i = 0;
+
+  pthread_mutex_lock(&g_lock);
+  while (i < VK_TARGET_OCC_IDS && g_t.occTaken[i])
+  {
+    i++;
+  }
+  if (i < VK_TARGET_OCC_IDS)
+  {
+    g_t.occTaken[i] = 1;
+    g_t.occPixels[i] = 0;
+    g_t.occCount = g_t.occCount > i ? g_t.occCount : i + 1u;
+  }
+  pthread_mutex_unlock(&g_lock);
+  return i < VK_TARGET_OCC_IDS ? i + 1u : 0u;
+}
+
+void vk_target_occ_free(u32 id)
+{
+  if (!id || id > VK_TARGET_OCC_IDS)
+  {
+    return;
+  }
+  pthread_mutex_lock(&g_lock);
+  g_t.occTaken[id - 1u] = 0;
+  if (g_t.occOpen == id)
+  {
+    g_t.occOpen = 0;
+  }
+  pthread_mutex_unlock(&g_lock);
+}
+
+void vk_target_occ_issue(u32 id, int begin)
+{
+  if (!id || id > VK_TARGET_OCC_IDS)
+  {
+    return;
+  }
+  pthread_mutex_lock(&g_lock);
+  if (begin)
+  {
+    g_t.occOpen = id;
+  }
+  else
+  {
+    if (g_t.occOpen == id)
+    {
+      g_t.occOpen = 0;
+    }
+    g_t.slot[g_t.cur].occEnded[id - 1u] = 1;
+  }
+  pthread_mutex_unlock(&g_lock);
+}
+
+u32 vk_target_occ_pixels(u32 id)
+{
+  u32 n;
+
+  pthread_mutex_lock(&g_lock);
+  n = id && id <= VK_TARGET_OCC_IDS ? g_t.occPixels[id - 1u] : 0u;
+  pthread_mutex_unlock(&g_lock);
+  return n;
+}
+
 void vk_target_report(void)
 {
   struct vk_target* t = &g_t;

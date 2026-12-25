@@ -228,6 +228,7 @@ struct vk_d3d9_obj
   // engine wrote are known and an Unlock compares those instead of the whole buffer. `watchLost` says
   // an upload failed after the pages were asked for: the next one compares everything.
   u32 watched, watchLost;
+  u32 occ; // IW4x-32: an occlusion query's number in the target layer; 0 = none, or another kind of query
   // 5.1b: what this object is on the loader's Vulkan device - a VkImage for a texture, surface or
   // volume, a VkBuffer for a vertex or index buffer. `made` says it exists; a lock fills the mirror
   // above and the matching Unlock copies it into this (src/backend/vk_res.c).
@@ -482,6 +483,7 @@ static struct vk_d3d9_obj* vk_d3d9_new(u32 iface)
 #define VKD9_IF_CUBE 2
 #define VKD9_IF_DEVICE 3
 #define VKD9_IF_IBUFFER 4
+#define VKD9_IF_QUERY 6
 #define VKD9_IF_SURFACE 9
 #define VKD9_IF_SWAPCHAIN 10
 #define VKD9_IF_TEXTURE 11
@@ -696,6 +698,9 @@ static void vk_d3d9_size_object(u32 iface, u32 slot, void** argv, struct vk_d3d9
     case 25: // CreateCubeTexture(EdgeLength, Levels, Usage, Format, Pool, ...)
       vk_d3d9_res_geometry(o, (u32)(uintptr_t)argv[0], (u32)(uintptr_t)argv[0], 0,
                            (u32)(uintptr_t)argv[1], 6, (u32)(uintptr_t)argv[3]);
+      break;
+    case 118: // CreateQuery(Type, ppQuery): D3DQUERYTYPE_OCCLUSION is 9, the engine's others are events
+      o->occ = (u32)(uintptr_t)argv[0] == 9u ? vk_target_occ_new() : 0u;
       break;
     case 26: // CreateVertexBuffer(Length, Usage, FVF, Pool, ...)
       o->bytes = (u32)(uintptr_t)argv[0];
@@ -995,6 +1000,18 @@ static void* vk_d3d9_object_answer(u32 iface, u32 slot, void* self, void** argv)
     {
       o->lockLevel = (u32)(uintptr_t)argv[0];
       return vk_d3d9_resource_write(o, 0);
+    }
+    break;
+  case VKD9_IF_QUERY: // IW4x-32: an unanswered count reads as "nothing visible", and the sun lost its glare
+    if (o->occ && slot == 6) // Issue(Flags): D3DISSUE_BEGIN 2, D3DISSUE_END 1
+    {
+      vk_target_occ_issue(o->occ, ((u32)(uintptr_t)argv[0] & 2u) != 0);
+      return (void*)(uintptr_t)VK_OK;
+    }
+    if (o->occ && slot == 7 && argv[0] && (u32)(uintptr_t)argv[1] >= 4u) // GetData(pData, dwSize, Flags)
+    {
+      *(u32*)argv[0] = vk_target_occ_pixels(o->occ);
+      return (void*)(uintptr_t)VK_OK;
     }
     break;
   case VKD9_IF_VBUFFER:
@@ -3157,6 +3174,8 @@ static u32 WINAPI vk_d3d9_Release(void* self)
       o->watched = 0;
       o->bits = NULL;
     }
+    vk_target_occ_free(o->occ);
+    o->occ = 0;
     free(o->shadow);
     o->shadow = NULL;
     if (o->capacity <= g_mirrorBytes)

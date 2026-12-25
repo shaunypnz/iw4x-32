@@ -1,4 +1,4 @@
-IW4x-32 v2.60-r5562 - Modern Warfare 2 (2009) multiplayer with up to 32 players instead of 18
+IW4x-32 v2.61-r5562 - Modern Warfare 2 (2009) multiplayer with up to 32 players instead of 18
 ==================================================================================
 
   WINDOWS:  double-click  IW4x-32.bat
@@ -17,17 +17,18 @@ After that the shortcut opens this menu - press a number, or wait 5 seconds:
   [5] Uninstall IW4x-32
 It updates IW4x-32 (and IW4x) by itself. Without internet the game just starts.
 
-You need: Call of Duty: Modern Warfare 2 (2009) from Steam, the 64-bit build. Nothing else.
+You need: Call of Duty: Modern Warfare 2 (2009) from Steam. Nothing else.
 
 WHAT IT IS
-  One file, an iw4x.dll built from public source, for the 64-bit Steam game: the game's
-  own iw4mp.exe loads the iw4x.dll next to it, so Steam's Play button starts IW4x-32 too.
-  IW4x-32 installs only that dll - your iw4mp.exe is never changed. Scoreboard, minimap,
+  One file, an iw4x.dll built from public source. The official IW4x launcher puts IW4x's
+  own 64-bit game (iw4x.exe) in your MW2 folder, and that loads the iw4x.dll next to it.
+  IW4x-32 installs only that dll; Steam's own iw4mp.exe is never touched, so Steam's Play
+  button still starts plain MW2 - start IW4x-32 with its shortcut. Scoreboard, minimap,
   kill feed, voice and killstreaks work for all 32 players, and normal 18-player IW4x
   servers keep working. IW4x-32 servers show in the in-game server browser.
-  The dll is made for one Steam build (its SHA-256 is pinned, every engine address in it
-  is for that image). After a Steam update of iw4mp.exe IW4x-32 changes nothing and
-  starts nothing of itself until the matching IW4x-32 update is out - vanilla IW4x keeps
+  The dll is made for one IW4x game file (its SHA-256 is pinned, every engine address in
+  it is for that image). When IW4x brings a new one, IW4x-32 changes nothing and starts
+  nothing of itself until the matching IW4x-32 update is out - vanilla IW4x keeps
   working all the while (IW4x-32.bat --vanilla).
   Coming from the old 32-bit IW4x-32? Start it twice: the first start gets the new launcher
   and still plays the old version, the second moves you to 64-bit. The old 32-bit files
@@ -51,8 +52,8 @@ GOOD TO KNOW
     the 18-player iw4x.dll back (IW4x-32 puts itself back on its next start).
   - When IW4x releases something newer than this IW4x-32, you get a warning and it
     starts anyway; the matching IW4x-32 update follows by itself.
-  - Linux + Steam: it runs the game with the game's own Proton; --direct runs iw4mp.exe
-    with that Proton straight away, no Steam window.
+  - Linux + Steam: it runs the game with the game's own Proton. Start "Modern Warfare 2 -
+    Multiplayer" once from Steam first if you never have, so Steam sets that up.
   - Windows "protected your PC" message: More info -> Run anyway (the files are
     plain scripts; read them first if you like).
   - Tested: the 32-player server and the client under Wine/Proton on Linux.

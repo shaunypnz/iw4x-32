@@ -223,6 +223,7 @@ u32 vk_res_texel_offset(u32 d3d9format, u32 w, u32 h, u32 x, u32 y, u32 z);
 VkComponentMapping vk_res_swizzle(u32 d3d9format);
 
 float vk_res_max_anisotropy(const struct vk_res* res); // 0 = the device was opened without it
+int vk_res_precise_queries(const struct vk_res* res);   // occlusion queries may count exactly
 // The same bytes read (D3DSAMP_SRGBTEXTURE) or written (D3DRS_SRGBWRITEENABLE) as sRGB; 0 = D3D9 has no such
 // format, and the state changes nothing.
 VkFormat vk_res_srgb_twin(VkFormat format);

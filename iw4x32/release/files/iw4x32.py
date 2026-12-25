@@ -12,14 +12,16 @@ this file. IW4x-32.sh runs it. Windows: iw4x32.ps1 next to it does the same step
   ./IW4x-32.sh --fix                    the game crashed / hangs and Steam will not start it: close what is left
   --no-update  skip the update check     --dry  only print what would be started
   --self-test  check this launcher's own logic (setup, the x64 gates, updates); starts no game
-  --direct     Steam install: run iw4mp.exe with the game's Proton instead of through Steam
+  --direct     Steam install: only the game's own Proton, never the official launcher as the fallback
   --slots N    host this many players (up to what files/iw4x.dll is built for)
   anything else goes to the game, e.g.  +connect 1.2.3.4:28960
 
-x64 only. IW4x-32 is one file, files/iw4x.dll, built for the 64-bit Steam game: the Steam x64 iw4mp.exe loads the
-iw4x.dll next to it, so installing IW4x-32 = our x64 iw4x.dll next to iw4mp.exe. Only the Steam build whose SHA-256
-is pinned below (X64_EXE_SHA, or the pin in a signed latest.json) is accepted: every engine address in the DLL is
-for that one image. Any other iw4mp.exe: nothing in the game folder is changed and nothing of IW4x-32 is started.
+x64 only. IW4x-32 is one file, files/iw4x.dll. The game that loads it is IW4x's own 64-bit iw4x.exe, which the
+OFFICIAL IW4x launcher puts next to Steam's iw4mp.exe (Steam's own iw4mp.exe never loads an iw4x.dll: it is plain
+MW2, and it is never touched, checked or started here). Installing IW4x-32 = our x64 iw4x.dll next to iw4x.exe. Only
+the iw4x.exe whose SHA-256 is pinned below (X64_EXE_SHA, or the pin in a signed latest.json) is accepted: every
+engine address in the DLL is for that one image. No iw4x.exe, a 32-bit one or an older IW4x: the official launcher
+updates IW4x first. Any other one: nothing in the game folder is changed and nothing of IW4x-32 is started.
 There is no 32-bit IW4x-32 any more; a game folder that still has the old 32-bit IW4x-32 gets its official files
 back (from files/backup/; the 32-bit copies are kept in files/backup-x86/) and then the x64 layout.
 
@@ -36,7 +38,7 @@ signed by a key on the release key list, every file's SHA-256 checked, all downl
 swapped in; an older release than the installed one is never installed. A signed manifest is still refused when a
 "files"/"legacy" path leaves the kit folder, its base_url is not this repo on GitHub (https), its "expires" is in
 the past, or its "issued" predates the last install. A failed check never blocks a start.
-Steam (Proton): Steam starts iw4mp.exe and iw4mp.exe loads IW4x-32 - the Play button in Steam starts IW4x-32 too.
+Steam (Proton): IW4x-32 starts iw4x.exe with the game's own Proton. The Play button in Steam starts plain MW2.
 Test hooks: IW4X32_GAME, IW4X32_STEAM, IW4X32_UPDATE_URL, IW4X32_LAUNCHER_RELEASE_URL,
 IW4X32_NO_START=1 (print the command, start nothing), IW4X32_NO_SHORTCUTS=1, IW4X32_YES=1 (uninstall without asking),
 IW4X32_DESKTOP_DIR=<dir> (where the menu entries go). IW4X32_TEST_RELEASE_KEY / IW4X32_TEST_X64_EXE_SHA are honoured
@@ -50,9 +52,10 @@ OFFICIAL_VER = "r5562"
 # IW4x-32: the player count files/iw4x.dll is built for (Game::MAX_CLIENTS) - what "host" runs
 PLAYERS = 32
 SLOT_RUNGS = (32, 64, 96, 128)          # IW4x-32: what "host" may be asked for; PLAYERS is the ceiling
-# the x64 layout: the Steam x64 iw4mp.exe in the game folder loads the iw4x.dll next to it. Pinned: the build the
-# DLL's engine addresses are for (a signed latest.json's "official" block may name a newer one)
-X64_EXE = "iw4mp.exe"
+# the x64 layout: IW4x's own 64-bit iw4x.exe (from the official launcher, iw4x-rawfiles) loads the iw4x.dll next to
+# it. Pinned: the build the DLL's engine addresses are for (a signed latest.json's "official" block may name a newer
+# one). Up to v2.60 this said iw4mp.exe - Steam's file, which no player has with this hash: nothing ever started.
+X64_EXE = "iw4x.exe"
 X64_EXE_SHA = "76218b4965cb91de4577883effd77086dc6a51a7317e77275301a10b7b39bfde"
 V1_EXE = "2609c2687dd2ffb3f32c7687ed04f57b38ef6879c14b1c546faf8bfd8f35ea6b"   # iw4x.exe of an IW4x-32 v1.x install
 # the IW4x-32 release keys (RSA-3072, "modulus:exponent" in hex): an update is taken only from a latest.json
@@ -199,7 +202,7 @@ class Refused(Exception):
 
 
 class UnknownExe(RuntimeError):
-    """the game folder's iw4mp.exe is not the pinned Steam x64 build: nothing is changed, nothing of ours started"""
+    """the game folder's iw4x.exe is not the pinned x64 build: nothing is changed, nothing of ours started"""
 
 
 def signed(data, sig):
@@ -439,7 +442,7 @@ def version_status():
 
 def game_running():
     """only THIS game folder's game counts (a dedicated server elsewhere does not)"""
-    for name in (X64_EXE, "iw4x.exe"):
+    for name in (X64_EXE, "iw4mp.exe"):
         r = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True)
         for pid in r.stdout.split():
             try:
@@ -450,24 +453,39 @@ def game_running():
     return False
 
 
-# ---- the x64 layout: our x64 iw4x.dll next to the pinned Steam x64 iw4mp.exe --------------------------------------
+# ---- the x64 layout: our x64 iw4x.dll next to IW4x's pinned x64 iw4x.exe -------------------------------------------
 def x64_pin(m):
-    """the expected SHA-256 of the Steam x64 iw4mp.exe: the signed release's pin when online, the built-in one
+    """the expected SHA-256 of IW4x's x64 iw4x.exe: the signed release's pin when online, the built-in one
     otherwise"""
     want = ((m or {}).get("official") or {}).get(X64_EXE) if isinstance(m, dict) else None
     return want if isinstance(want, str) and re.fullmatch(r"[0-9a-f]{64}", want) else X64_EXE_SHA
 
 
 def check_exe(m=None):
-    """an unknown iw4mp.exe hash: leave the game as it is and start nothing of ours"""
+    """an unknown iw4x.exe hash: leave the game as it is and start nothing of ours"""
     have, want = sha(G(X64_EXE)), x64_pin(m)
     if have == want:
         return
-    raise UnknownExe(f"the Steam x64 {X64_EXE} in {GAME} "
-                     + ("is missing" if not have else f"has an unknown hash ({have[:16]}..., IW4x-32 is made for "
-                                                      f"{want[:16]}...)")
-                     + " - nothing was changed and nothing of IW4x-32 is started. An IW4x-32 update for this Steam "
-                       "build follows; vanilla IW4x still runs: ./IW4x-32.sh --vanilla")
+    if not have or pe_machine(G(X64_EXE)) == "x86":
+        raise UnknownExe(f"IW4x's 64-bit {X64_EXE} is not in {GAME} and the official IW4x launcher did not put it there "
+                         "- is the internet working? GitHub allows only so many downloads an hour: start IW4x-32 again "
+                         "a little later")
+    raise UnknownExe(f"IW4x's x64 {X64_EXE} in {GAME} has an unknown hash ({have[:16]}..., IW4x-32 is made for "
+                     f"{want[:16]}...) - nothing was changed and nothing of IW4x-32 is started. An IW4x-32 update for "
+                     "this IW4x follows; vanilla IW4x still runs: ./IW4x-32.sh --vanilla")
+
+
+def ensure_exe(m=None):
+    """IW4x's 64-bit iw4x.exe in the game folder. None there, a 32-bit one, or one of an IW4x older than the one
+    IW4x-32 is built for: the official launcher installs / updates IW4x. A 64-bit one we do not know next to an IW4x
+    that is new enough is left alone (check_exe refuses)."""
+    if sha(G(X64_EXE)) == x64_pin(m):
+        return
+    y = iw4x_version()
+    if pe_machine(G(X64_EXE)) != "x64" or (y and vtuple(y) < vtuple(built_for())):
+        say(f"IW4x's 64-bit {X64_EXE} is not here yet - the official IW4x launcher gets it")
+        install_official()
+    check_exe(m)
 
 
 def backup_dll():
@@ -613,12 +631,12 @@ def restore_official():
 
 # ---- updates and repairs ------------------------------------------------------------------------------------------
 def repair(m):
-    """IW4x-32's x64 iw4x.dll belongs next to the pinned iw4mp.exe whenever IW4x-32 starts: an old 32-bit IW4x-32 is
-    migrated first; an unknown iw4mp.exe changes nothing (UnknownExe); the official IW4x launcher (vanilla, its file
+    """IW4x-32's x64 iw4x.dll belongs next to the pinned iw4x.exe whenever IW4x-32 starts: an old 32-bit IW4x-32 is
+    migrated first; an unknown iw4x.exe changes nothing (UnknownExe); the official IW4x launcher (vanilla, its file
     check) puts the official one back - a new official one becomes the backup. An IW4x older than the one IW4x-32 is
     built for is updated first; a newer one stays (vanilla runs it, IW4x-32 runs its own build)."""
-    check_exe(m)                                         # first: an unknown iw4mp.exe changes nothing at all
     migrate_x86()
+    ensure_exe(m)                                        # an unknown iw4x.exe changes nothing from here on
     if not os.path.isfile(G("iw4x.dll")) and not sha(F("backup/iw4x.dll")):
         say("IW4x is not installed here - the official IW4x launcher installs it")
         install_official()
@@ -721,14 +739,31 @@ def do_update():
         say("the game is running - updating next time")
         m = None
     finish_x64_update(m)
-    repair(m)
-    if not m or kver(m["version"]) <= kver(have):
-        return
-    update_kit(m)
-    record_issued(m)                                     # the replay floor moves with every install
-    repair(m)                                            # the new iw4x.dll in; an IW4x older than it is built for: updated
-    migrate_legacy()
-    say(f"updated to IW4x-32 {m['version']} (built for IW4x {built_for()})")
+    # the update before the repair: a launcher whose own check is wrong (v2.57 - v2.60 looked for the wrong file) must
+    # still be able to fetch the one that is right. A failed download changes nothing and is said after the repair.
+    failed = None
+    if m and kver(m["version"]) > kver(have):
+        me = sha(F("iw4x32.py"))
+        try:
+            update_kit(m)
+            record_issued(m)                             # the replay floor moves with every install
+            migrate_legacy()
+            say(f"updated to IW4x-32 {m['version']} (built for IW4x {built_for()})")
+        except Exception as e:
+            failed = e
+        if not failed and sha(F("iw4x32.py")) != me:
+            restart_updated()
+    repair(m)                                            # iw4x.dll in; an IW4x older than it is built for: updated
+    if failed:
+        raise failed
+
+
+def restart_updated():
+    """the update brought a new launcher: that one does the rest of this start, not the old one still in memory"""
+    asked = any(a in ("--play", "--iw4x32", "--server") for a in sys.argv[1:])
+    args = sys.argv[1:] + ([] if asked else ["--play" if O.mode == "iw4x32" else "--" + str(O.mode or "play")])
+    sys.stdout.flush()
+    os.execv(sys.executable, [sys.executable, F("iw4x32.py")] + args + ["--no-update"])
 
 
 # ---- setup ----------------------------------------------------------------------------------------------------------
@@ -851,8 +886,8 @@ def install_here():
     if game_running():
         say("ERROR: the game is running - close it and try again")
         return False
-    check_exe(None)                                      # an unknown iw4mp.exe: UnknownExe, nothing changed
     migrate_x86()
+    ensure_exe(None)                                     # IW4x's 64-bit game; an unknown one: UnknownExe, nothing changed
     # the official launcher only when there is no official IW4x here (it asks GitHub and checks every file)
     if not sha(official_dll()):
         install_official()
@@ -880,7 +915,6 @@ def do_setup():
         return False
     g = os.path.realpath(g)
     GAME = g
-    check_exe(None)                                      # an unknown iw4mp.exe: not even the kit is copied there
     dest = os.path.join(g, "IW4x-32")
     if os.path.realpath(dest) != os.path.realpath(KIT):
         theirs, mine = installed_version(dest), installed_version()
@@ -1186,8 +1220,10 @@ def play(start):
 
 
 def start_game():
-    """the Steam x64 iw4mp.exe with IW4x-32's iw4x.dll next to it: through Steam (Steam's own Proton), with the game's
-    Proton directly (--direct), or with Wine outside a Steam library"""
+    """IW4x's iw4x.exe with IW4x-32's iw4x.dll next to it: with the game's own Proton in its own prefix, through the
+    official launcher when Steam has not made those yet, or with Wine outside a Steam library. Never through Steam's
+    Play / -applaunch: that starts Steam's iw4mp.exe, plain MW2. Without steam_appid.txt / SteamAppId Steam takes over
+    and does the same."""
     if not os.path.isfile(G(X64_EXE)):
         say(f"ERROR: no {X64_EXE} in {GAME} - run ./IW4x-32.sh --setup")
         return 1
@@ -1200,21 +1236,20 @@ def start_game():
         say("starting IW4x-32 with Wine" + (f" (prefix {os.environ['WINEPREFIX']})" if os.environ.get("WINEPREFIX") else ""))
         return run(["wine", X64_EXE] + O.game_args, cwd=GAME, env=dict(os.environ, SteamAppId="10190", SteamGameId="10190"))
     appid, compat = steam_app()
-    if not O.direct:
-        say(f"starting IW4x-32 through Steam ({X64_EXE} loads IW4x-32's iw4x.dll next to it)")
-        O.detached = True
-        if shutil.which("steam"):
-            return run(["steam", "-applaunch", appid] + O.game_args)
-        return run(["xdg-open", f"steam://rungameid/{appid}"])
-    if not compat:
-        say("Steam has not made MW2's Proton files yet: start 'Modern Warfare 2 - Multiplayer' once from Steam, "
-            "close it, then start IW4x-32 again")
-        return 1
-    info = open(f"{compat}/config_info", errors="replace").read().splitlines() if os.path.isfile(f"{compat}/config_info") else []
+    info = open(f"{compat}/config_info", errors="replace").read().splitlines() if compat and os.path.isfile(f"{compat}/config_info") else []
     proton = next((re.sub(r"/(files|dist)/share/fonts/?$", "", l) for l in info if re.search(r"/share/fonts/?$", l)), "")
     if not os.access(f"{proton}/proton", os.X_OK):
-        say("could not find this game's Proton - start IW4x-32 without --direct (through Steam)")
-        return 1
+        launcher = None if O.direct else next((G(n) for n in ("iw4x-launcher",) if os.path.isfile(G(n))), None)
+        if not launcher:
+            say("Steam has not made MW2's Proton files yet: start 'Modern Warfare 2 - Multiplayer' once from Steam, "
+                "close it, then start IW4x-32 again")
+            return 1
+        # --skip-remote: no file check, so IW4x-32's iw4x.dll stays in; the launcher finds a Proton and makes the prefix
+        say("starting IW4x-32 with the official IW4x launcher (this game's own Proton is not set up yet)")
+        O.detached = True
+        extra = [x for a in O.game_args for x in ("--game-args", a)]
+        return run([launcher, "--skip-remote", "--no-self-update", "--no-shortcuts", "--no-connect-protocol",
+                    "--game-exe", X64_EXE] + extra, cwd=GAME)
     steam = steam_dirs()[0] if steam_dirs() else proton.split("/steamapps/common/")[0]
     say(f"starting IW4x-32 with {info[0] if info else 'Proton'} in the game's own prefix")
     env = dict(os.environ, STEAM_COMPAT_DATA_PATH=compat, STEAM_COMPAT_CLIENT_INSTALL_PATH=steam,
@@ -1280,7 +1315,7 @@ def do_uninstall():
 # ---- --self-test: this launcher's own logic, on a throwaway tree -----------------------------------------------------
 def self_test():
     """python3 files/iw4x32.py --self-test - the launcher's own gates, run here: a fake Steam library, a fake game
-    folder (a stand-in iw4mp.exe whose hash is the pin for this run), a fake official IW4x launcher and a fake GitHub
+    folder (Steam's own iw4mp.exe, never the pin), a fake official IW4x launcher that brings iw4x.exe (the pin) and a fake GitHub
     on localhost, always with IW4X32_NO_START=1, so no game, no Wine and no Proton is ever started and nothing outside
     the throwaway tree is touched. Every gate is also run against the bad case it exists to catch."""
     import http.server
@@ -1306,7 +1341,7 @@ def self_test():
 
     REV = built_for()                                     # the IW4x release our own dll is built for (its string)
     OFF = fake_pe(0x8664, f"OFFICIAL-DLL IW4x {REV}")     # what the fake official IW4x launcher installs (x64)
-    EXE = b"STEAM-MW2-X64 pinned build"                   # the stand-in Steam x64 iw4mp.exe: its hash is the pin
+    EXE = fake_pe(0x8664, "IW4X-X64 pinned build")        # the stand-in IW4x iw4x.exe: its hash is the pin
     PIN = hashlib.sha256(EXE).hexdigest()
     kit = os.path.join(t, "kit")
     shutil.copytree(KIT, kit, ignore=shutil.ignore_patterns("__pycache__", "backup", "backup-x86", "mode.txt",
@@ -1330,18 +1365,22 @@ def self_test():
     open(os.path.join(steam, "steamapps", "libraryfolders.vdf"), "w").write(
         '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n}\n' % lib)
 
-    def fake_game(name, exe=EXE):
+    def fake_game(name, exe=None):
         g = os.path.join(lib, "steamapps", "common", name)
         os.makedirs(g, exist_ok=True)
-        open(os.path.join(g, "iw4mp.exe"), "wb").write(exe)
+        open(os.path.join(g, "iw4mp.exe"), "wb").write(b"STEAM'S OWN IW4MP")   # as Steam leaves it: never the pin
+        if exe:
+            open(os.path.join(g, "iw4x.exe"), "wb").write(exe)
         lch = os.path.join(g, "iw4x-launcher")
         open(lch, "w").write('#!/bin/sh\nprintf "%s\\n" "$*" >> "$PWD/launcher-args.txt"\n'
-                             'cp "$FAKE_IW4X_DLL" "$PWD/iw4x.dll"\n')
+                             'cp "$FAKE_IW4X_DLL" "$PWD/iw4x.dll"\ncp "$FAKE_IW4X_EXE" "$PWD/iw4x.exe"\n')
         os.chmod(lch, 0o755)
         return g
 
     off_file = os.path.join(t, "official-iw4x.dll")
     open(off_file, "wb").write(OFF)
+    exe_file = os.path.join(t, "official-iw4x.exe")
+    open(exe_file, "wb").write(EXE)
     game = fake_game(MW2)
 
     # the fake GitHub: localhost only, its latest.json signed with a THROWAWAY key (the release key is never here)
@@ -1398,7 +1437,7 @@ def self_test():
                  IW4X32_LAUNCHER_RELEASE_URL=f"{url}/none", IW4X32_NO_START="1", IW4X32_YES="1",
                  IW4X32_NO_MENU="1", IW4X32_TEST_RELEASE_KEY=",".join(keys if keys is not None else [f"{n_hex}:10001"]),
                  IW4X32_TEST_X64_EXE_SHA=PIN,
-                 FAKE_IW4X_DLL=off_file, XDG_DATA_HOME=os.path.join(t, "xdg"),
+                 FAKE_IW4X_DLL=off_file, FAKE_IW4X_EXE=exe_file, XDG_DATA_HOME=os.path.join(t, "xdg"),
                  IW4X32_DESKTOP_DIR=os.path.join(t, "desktop"))
         e.update(env or {})
         r = subprocess.run([sys.executable, os.path.join(k or kit, "files", "iw4x32.py"), *args], env=e,
@@ -1413,24 +1452,27 @@ def self_test():
     shutil.copytree(kit, publish_dir)
     publish("rel0", installed_version(kit))
 
-    # ---- setup: the x64 iw4x.dll next to the pinned iw4mp.exe -----------------------------------------------------
+    # ---- setup: the x64 iw4x.dll next to IW4x's iw4x.exe ------------------------------------------------------------
     out, rc = run_kit("--setup", game, "--play", env={"IW4X32_GAME": ""})
     gk = os.path.join(game, "IW4x-32")
     gate(rc == 0 and sha(os.path.join(game, "iw4x.dll")) == sha(ours) and pe_machine(os.path.join(game, "iw4x.dll")) == "x64"
          and rd(os.path.join(gk, "files", "backup", "iw4x.dll")) == OFF and "command:" in out
          and "--skip-launch" in open(os.path.join(game, "launcher-args.txt")).read(),
-         "x64: the kit installs the x64 iw4x.dll next to the pinned iw4mp.exe")
-    gate("steam://rungameid/10190" in out or "-applaunch 10190" in out,
-         "x64: a Steam game starts through Steam (iw4mp.exe loads the dll next to it)")
-    gate(not os.path.exists(os.path.join(game, "iw4x.exe")), "x64: no iw4x.exe is put into the game folder")
+         "x64: the kit installs the x64 iw4x.dll next to IW4x's iw4x.exe", out)
+    cmd = " ".join(l for l in out.splitlines() if "command:" in l)
+    gate("iw4x.exe" in cmd and "iw4mp" not in cmd and "applaunch" not in cmd and "rungameid" not in cmd,
+         "x64: what starts is IW4x's iw4x.exe, never Steam's plain MW2", out)
+    gate(rd(os.path.join(game, "iw4x.exe")) == EXE and rd(os.path.join(game, "iw4mp.exe")) == b"STEAM'S OWN IW4MP",
+         "x64: iw4x.exe comes from the official launcher, Steam's iw4mp.exe is untouched")
     kit = gk                                              # the installed copy from here on
 
-    # ---- an unknown iw4mp.exe: nothing changed, nothing of ours started --------------------------------------------
-    g2 = fake_game(MW2 + "-other", exe=b"STEAM-MW2-X64 some other build")
+    # ---- an unknown iw4x.exe: nothing changed, nothing of ours started ---------------------------------------------
+    g2 = fake_game(MW2 + "-other", exe=fake_pe(0x8664, "IW4X-X64 some other build"))
     shutil.copy2(off_file, os.path.join(g2, "iw4x.dll"))
     before = tree(g2)
     out, rc = run_kit("--setup", g2, "--play", k=gk, env={"IW4X32_GAME": ""})
-    # the same kit already in that folder (a Steam update after the install): every start refuses, nothing changes
+    # the same kit already in that folder (a new IW4x after the install): every start refuses, nothing changes
+    shutil.rmtree(os.path.join(g2, "IW4x-32"), ignore_errors=True)
     shutil.copytree(gk, os.path.join(g2, "IW4x-32"), ignore=shutil.ignore_patterns("backup", "backup-x86"))
     before2 = tree(g2)
     out2, rc2 = run_kit("--play", k=os.path.join(g2, "IW4x-32"), env={"IW4X32_GAME": g2})
@@ -1438,9 +1480,9 @@ def self_test():
          and not os.path.isdir(os.path.join(g2, "IW4x-32", "files", "backup"))
          and tree(g2) == before2 and {p: h for p, h in before2.items() if not p.startswith("IW4x-32")} == before
          and sha(os.path.join(g2, "iw4x.dll")) != sha(ours),
-         "x64: an unknown iw4mp.exe hash changes nothing and starts nothing of ours")
+         "x64: an unknown iw4x.exe hash changes nothing and starts nothing of ours", out + out2)
     out, rc = run_kit("--play", k=gk)
-    gate(rc == 0 and "command:" in out, "control: the pinned iw4mp.exe still starts")
+    gate(rc == 0 and "command:" in out, "control: the pinned iw4x.exe still starts")
 
     # ---- an old 32-bit kit folder: official files back, then the x64 layout, and the game starts ------------------
     g3 = fake_game(MW2 + "-x86")
@@ -1449,7 +1491,7 @@ def self_test():
     old_ours = fake_pe(0x14c, "IW4x-32 r5510-244 iw4x32 32-bit")
     old_off = fake_pe(0x14c, "OFFICIAL-DLL IW4x r5510 32-bit")
     open(os.path.join(g3, "iw4x.dll"), "wb").write(old_ours)
-    open(os.path.join(g3, "iw4x.exe"), "wb").write(b"OFFICIAL-EXE")
+    open(os.path.join(g3, "iw4x.exe"), "wb").write(fake_pe(0x14c, "OFFICIAL-EXE 32-bit"))
     os.makedirs(os.path.join(k3, "files", "backup"))
     open(os.path.join(k3, "files", "backup", "iw4x.dll"), "wb").write(old_off)
     open(os.path.join(k3, "files", "backup", "iw4x.exe"), "wb").write(b"OFFICIAL-EXE")
@@ -1458,7 +1500,7 @@ def self_test():
     gate(rc == 0 and "command:" in out and sha(os.path.join(g3, "iw4x.dll")) == sha(ours)
          and rd(os.path.join(k3, "files", "backup-x86", "iw4x.dll")) == old_off
          and rd(os.path.join(k3, "files", "backup-x86", "iw4x.exe")) == b"OFFICIAL-EXE"
-         and rd(os.path.join(g3, "iw4x.exe")) == b"OFFICIAL-EXE"
+         and rd(os.path.join(g3, "iw4x.exe")) == EXE
          and not os.path.exists(os.path.join(k3, "files", "iw4x-native"))
          and rd(os.path.join(k3, "files", "backup", "iw4x.dll")) == OFF,
          "x64: an old 32-bit kit folder is migrated and the game still starts", out)

@@ -13,16 +13,18 @@
 #   --slots N    host this many players (up to what files\iw4x.dll is built for)
 #   anything else goes to the game, e.g.   +connect 1.2.3.4:28960
 #
-# x64 only. IW4x-32 is one file, files\iw4x.dll, built for the 64-bit Steam game: the Steam x64 iw4mp.exe loads the
-# iw4x.dll next to it, so installing IW4x-32 = our x64 iw4x.dll next to iw4mp.exe. Only the Steam build whose SHA-256
-# is pinned below ($X64_EXE_SHA, or the pin in a signed latest.json) is accepted. Any other iw4mp.exe: nothing in the
+# x64 only. IW4x-32 is one file, files\iw4x.dll. The game that loads it is IW4x's own 64-bit iw4x.exe, which the
+# OFFICIAL IW4x launcher puts next to Steam's iw4mp.exe (Steam's own iw4mp.exe never loads an iw4x.dll: it is plain
+# MW2, and it is never touched, checked or started here). Installing IW4x-32 = our x64 iw4x.dll next to iw4x.exe. Only
+# the iw4x.exe whose SHA-256 is pinned below ($X64_EXE_SHA, or the pin in a signed latest.json) is accepted. None, a
+# 32-bit one or an older IW4x: the official launcher updates IW4x first. Any other one: nothing in the
 # game folder is changed and nothing of IW4x-32 is started. A game folder that still has the old 32-bit IW4x-32 gets
 # its official files back (from files\backup\; the 32-bit copies are kept in files\backup-x86\), then the x64 layout.
 #
 # Setup (the first start does it by itself): finds MW2 (the folder this IW4x-32 folder is in, then every Steam
 # library), copies IW4x-32 to <game>\IW4x-32 (when that game already has this IW4x-32 or a newer one, that one is
 # started instead), lets the OFFICIAL IW4x launcher install IW4x when there is none (IW4x-32 never downloads IW4x's
-# own files), backs up the official iw4x.dll, installs files\iw4x.dll next to iw4mp.exe and makes the shortcuts.
+# own files), backs up the official iw4x.dll, installs files\iw4x.dll next to iw4x.exe and makes the shortcuts.
 # Versions: IW4x-32's iw4x.dll is built for one IW4x release (x, e.g. r5278); your official IW4x is y. Both are read
 # from the dlls themselves. x = y: all good. Otherwise vanilla IW4x runs y and IW4x-32 runs its own x build; a y
 # older than x is updated with the official launcher first.
@@ -33,7 +35,7 @@
 # install. The official IW4x launcher only
 # runs when it is needed (it checks GitHub, which allows 60 requests an hour): to install or update IW4x, or for
 # vanilla IW4x - at most every 15 minutes with its online check, in between with --skip-remote.
-# A crash: a hung iw4mp.exe or its crash reporter keeps Steam saying MW2 is running. Before every start they are
+# A crash: a hung game or its crash reporter keeps Steam saying MW2 is running. Before every start they are
 # closed (a game that still runs only after a yes); [6] in the menu / --fix does it on its own.
 # Test hooks: IW4X32_GAME, IW4X32_STEAM, IW4X32_UPDATE_URL, IW4X32_LAUNCHER_RELEASE_URL,
 # IW4X32_NO_START=1 (print the command, start nothing), IW4X32_NO_SHORTCUTS=1, IW4X32_YES=1 (uninstall without asking).
@@ -44,9 +46,10 @@ $Repo = 'shaunypnz/iw4x-32'
 $Players = 32
 $SlotRungs = @(32, 64, 96, 128)         # IW4x-32: what "host" may be asked for; $Players is the ceiling
 $OFFICIAL_VER = 'r5562'
-# the x64 layout: the Steam x64 iw4mp.exe in the game folder loads the iw4x.dll next to it. Pinned: the build the
-# DLL's engine addresses are for (a signed latest.json's "official" block may name a newer one)
-$X64_EXE = 'iw4mp.exe'
+# the x64 layout: IW4x's own 64-bit iw4x.exe (from the official launcher, iw4x-rawfiles) loads the iw4x.dll next to
+# it. Pinned: the build the DLL's engine addresses are for (a signed latest.json's "official" block may name a newer
+# one). Up to v2.60 this said iw4mp.exe - Steam's file, which no player has with this hash: nothing ever started.
+$X64_EXE = 'iw4x.exe'
 $X64_EXE_SHA = '76218b4965cb91de4577883effd77086dc6a51a7317e77275301a10b7b39bfde'
 $V1_EXE = '2609c2687dd2ffb3f32c7687ed04f57b38ef6879c14b1c546faf8bfd8f35ea6b'   # iw4x.exe of an IW4x-32 v1.x install
 # the IW4x-32 release keys (RSA-3072 moduli, exponent 65537): an update is taken only from a latest.json signed
@@ -345,19 +348,33 @@ function Restore-V1Exe {
     Say 'an older IW4x-32 replaced your iw4x.exe and there is no backup of it - the official IW4x launcher repairs it'
     Remove-Item -LiteralPath (G 'iw4x.exe') -Force
 }
-# ---- the x64 layout: our x64 iw4x.dll next to the pinned Steam x64 iw4mp.exe ----------------------------------
+# ---- the x64 layout: our x64 iw4x.dll next to IW4x's pinned x64 iw4x.exe ---------------------------------------
 function X64-Pin($m) {
-    # the expected SHA-256 of the Steam x64 iw4mp.exe: the signed release's pin when online, the built-in one otherwise
+    # the expected SHA-256 of IW4x's x64 iw4x.exe: the signed release's pin when online, the built-in one otherwise
     if ($m -and $m.official) { $w = "$($m.official.$X64_EXE)"; if ($w -match '^[0-9a-f]{64}$') { return $w } }
     return $X64_EXE_SHA
 }
 function Check-Exe($m) {
-    # an unknown iw4mp.exe hash: leave the game as it is and start nothing of ours
+    # an unknown iw4x.exe hash: leave the game as it is and start nothing of ours
     $have = Sha (G $X64_EXE); $want = X64-Pin $m
     if ($have -eq $want) { return }
     $script:UnknownExe = $true
-    $why = if (-not $have) { 'is missing' } else { "has an unknown hash ($($have.Substring(0, 16))..., IW4x-32 is made for $($want.Substring(0, 16))...)" }
-    throw "the Steam x64 $X64_EXE in $Game $why - nothing was changed and nothing of IW4x-32 is started. An IW4x-32 update for this Steam build follows; vanilla IW4x still runs: IW4x-32.bat --vanilla"
+    if (-not $have -or (Pe-Machine (G $X64_EXE)) -eq 'x86') {
+        throw "IW4x's 64-bit $X64_EXE is not in $Game and the official IW4x launcher did not put it there - is the internet working? GitHub allows only so many downloads an hour: start IW4x-32 again a little later"
+    }
+    throw "IW4x's x64 $X64_EXE in $Game has an unknown hash ($($have.Substring(0, 16))..., IW4x-32 is made for $($want.Substring(0, 16))...) - nothing was changed and nothing of IW4x-32 is started. An IW4x-32 update for this IW4x follows; vanilla IW4x still runs: IW4x-32.bat --vanilla"
+}
+function Ensure-Exe($m) {
+    # IW4x's 64-bit iw4x.exe in the game folder. None there, a 32-bit one, or one of an IW4x older than the one IW4x-32
+    # is built for: the official launcher installs / updates IW4x. A 64-bit one we do not know next to an IW4x that is
+    # new enough is left alone (Check-Exe refuses).
+    if ((Sha (G $X64_EXE)) -eq (X64-Pin $m)) { return }
+    $y = Iw4x-Version
+    if ((Pe-Machine (G $X64_EXE)) -ne 'x64' -or ($y -and (VNum $y) -lt (VNum (Built-For)))) {
+        Say "IW4x's 64-bit $X64_EXE is not here yet - the official IW4x launcher gets it"
+        Install-Official | Out-Null
+    }
+    Check-Exe $m
 }
 function Migrate-X86 {
     # a game folder with the old 32-bit IW4x-32 (v2.56 and older): the official files go back first, the 32-bit
@@ -447,12 +464,12 @@ function Restore-Official {
 
 # ---- updates and repairs ---------------------------------------------------------------------------------------
 function Repair($m) {
-    # IW4x-32's x64 iw4x.dll belongs next to the pinned iw4mp.exe whenever IW4x-32 starts: an unknown iw4mp.exe
-    # changes nothing (first), an old 32-bit IW4x-32 is migrated; the official IW4x launcher (vanilla, its file check)
+    # IW4x-32's x64 iw4x.dll belongs next to the pinned iw4x.exe whenever IW4x-32 starts: an old 32-bit IW4x-32 is
+    # migrated first; an unknown iw4x.exe changes nothing; the official IW4x launcher (vanilla, its file check)
     # puts the official one back - a new official one becomes the backup. An IW4x older than the one IW4x-32 is built
     # for is updated first; a newer one stays (vanilla runs it, IW4x-32 runs its own build).
-    Check-Exe $m
     Migrate-X86 | Out-Null
+    Ensure-Exe $m
     if (-not (Test-Path -LiteralPath (G 'iw4x.dll')) -and -not (Sha (F 'backup/iw4x.dll'))) {
         Say 'IW4x is not installed here - the official IW4x launcher installs it'; Install-Official | Out-Null
         if (-not (Test-Path -LiteralPath (G 'iw4x.dll'))) { throw 'IW4x is not installed in the game folder' }
@@ -529,13 +546,28 @@ function Do-Update {
     if ($m -and (KVer $m.version) -lt (KVer $have)) { Say "the release on GitHub ($($m.version)) is older than this IW4x-32 ($have) - not downgrading" }
     if ($m -and (KVer $m.version) -gt (KVer $have) -and (Game-Running)) { Say 'the game is running - updating next time'; $m = $null }
     Finish-X64Update $m
-    Repair $m
-    if (-not $m -or (KVer $m.version) -le (KVer $have)) { return }
-    Update-Kit $m
-    Record-Issued $m                             # the replay floor moves with every install
-    Repair $m                                    # the new iw4x.dll in; an IW4x older than it is built for: updated
-    Migrate-Legacy | Out-Null
-    Say "updated to IW4x-32 $($m.version) (built for IW4x $(Built-For))"
+    # the update before the repair: a launcher whose own check is wrong (v2.57 - v2.60 looked for the wrong file) must
+    # still be able to fetch the one that is right. A failed download changes nothing and is said after the repair.
+    $failed = $null
+    if ($m -and (KVer $m.version) -gt (KVer $have)) {
+        $me = Sha (F 'iw4x32.ps1')
+        try {
+            Update-Kit $m
+            Record-Issued $m                     # the replay floor moves with every install
+            Migrate-Legacy | Out-Null
+            Say "updated to IW4x-32 $($m.version) (built for IW4x $(Built-For))"
+        } catch { $failed = $_ }
+        if (-not $failed -and (Sha (F 'iw4x32.ps1')) -ne $me) {
+            # the update brought a new launcher: that one does the rest of this start, not the old one still in memory
+            $again = @($Argv)
+            if (-not @($again | Where-Object { "$_" -in '--play', '--iw4x32', '--server' }).Count) { $again += $(if ($Mode -eq 'server') { '--server' } else { '--play' }) }
+            $again += '--no-update'
+            & (F 'iw4x32.ps1') @again | Out-Host
+            exit $LASTEXITCODE
+        }
+    }
+    Repair $m                                    # iw4x.dll in; an IW4x older than it is built for: updated
+    if ($failed) { throw $failed }
 }
 
 # ---- setup -----------------------------------------------------------------------------------------------------
@@ -626,8 +658,8 @@ function Install-Here {
     # IW4x (official launcher) + IW4x-32 x64 into $Game, then the shortcuts
     Say "setting up IW4x-32 in $Game"
     if (Game-Running) { Say 'ERROR: the game is running - close it and try again'; return $false }
-    Check-Exe $null                                  # an unknown iw4mp.exe: nothing changed
     Migrate-X86 | Out-Null
+    Ensure-Exe $null                                 # IW4x's 64-bit game; an unknown one: nothing changed
     # the official launcher only when there is no official IW4x here (it asks GitHub and checks every file)
     if (-not (Sha (Official-Dll))) { Install-Official | Out-Null }
     if (-not (Sha (Official-Dll))) {
@@ -649,7 +681,6 @@ function Do-Setup {
     if (-not (Is-Game $g)) { Say "ERROR: no iw4mp.exe in $g - nothing was changed"; return $false }
     $g = (Resolve-Path -LiteralPath $g).Path
     $script:Game = $g
-    Check-Exe $null                                  # an unknown iw4mp.exe: not even the kit is copied there
     $dest = P $g 'IW4x-32'
     if ($dest -ne $Kit) {
         $theirs = Installed-Version $dest; $mine = Installed-Version
@@ -759,8 +790,8 @@ function Do-Fix {
 
 # ---- start things ----------------------------------------------------------------------------------------------
 function Start-Game {
-    # the Steam x64 iw4mp.exe: it loads IW4x-32's iw4x.dll next to it. steam_appid.txt / SteamAppId keep Steam from
-    # taking over
+    # IW4x's iw4x.exe: it loads IW4x-32's iw4x.dll next to it. steam_appid.txt / SteamAppId keep Steam from taking
+    # over and starting plain MW2
     $exe = G $X64_EXE
     if (-not (Test-Path -LiteralPath $exe)) { Say "ERROR: no $X64_EXE in $Game - run IW4x-32.bat --setup"; return 1 }
     Write-Host "  command: `"$exe`" $($GameArgs -join ' ')"

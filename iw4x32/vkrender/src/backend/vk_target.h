@@ -78,6 +78,12 @@ struct vk_target_counts
 };
 void vk_target_counts(struct vk_target_counts* out);
 
+// IW4x-32: the engine's occlusion queries (the sun's glare asks one).
+u32 vk_target_occ_new(void);
+void vk_target_occ_free(u32 id);
+void vk_target_occ_issue(u32 id, int begin);
+u32 vk_target_occ_pixels(u32 id);
+
 // The target for an extent CreateDevice / Reset named. Idempotent: the same extent keeps the target
 // it has; a new extent rebuilds it. 1 = ready, 0 with `why` naming the refusal.
 int vk_target_open(u32 width, u32 height, char* why, size_t whySize);

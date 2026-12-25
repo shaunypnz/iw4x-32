@@ -509,6 +509,7 @@ struct vk_res
   int surfaceExt; // IW4x-32 step 2: VK_KHR_surface + VK_KHR_win32_surface are ENABLED on the
                   // instance - src/vkwin_frame.c builds the game window's VkSurfaceKHR on it.
                   // 0 says the loader offered no pair, which is a line the frame says out loud.
+  int precise;    // IW4x-32: occlusion queries count pixels, not just "any"
   int swapchain;  // IW4x-32 step 2: VK_KHR_swapchain is enabled on the logical device.
   int instance12;
   int api12;    // the device and the instance are Vulkan 1.2 or later
@@ -699,6 +700,11 @@ static void res_leave(void)
 float vk_res_max_anisotropy(const struct vk_res* res)
 {
   return res->maxAniso;
+}
+
+int vk_res_precise_queries(const struct vk_res* res)
+{
+  return res && res->precise;
 }
 
 void vk_res_allow_srgb(const struct vk_res* res, VkImageCreateInfo* ici, VkImageFormatListCreateInfo* list,
@@ -1124,6 +1130,8 @@ static int vk_res_open(struct vk_res* res, char* why, size_t whySize)
     use.samplerAnisotropy = can.samplerAnisotropy;
     use.textureCompressionBC = can.textureCompressionBC;
     use.fillModeNonSolid = can.fillModeNonSolid;
+    use.occlusionQueryPrecise = can.occlusionQueryPrecise;
+    res->precise = can.occlusionQueryPrecise ? 1 : 0;
     res->maxAniso = can.samplerAnisotropy ? res->limitAniso : 0.0f;
     dci.pEnabledFeatures = plain.pEnabledFeatures = &use;
     rays = vk_rtx_device_ask(gpa, instance, res->physical, &use, &dci, devWant, &devWants);

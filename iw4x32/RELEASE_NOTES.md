@@ -1,5 +1,5 @@
 **IW4x-32 is Modern Warfare 2 (2009) multiplayer with up to 32 players instead of 18.** This is the 64-bit version, made for
-the 64-bit Steam game and IW4x @IW4X@. You can still join normal IW4x servers with it.
+IW4x @IW4X@. You can still join normal IW4x servers with it.
 
 ### Install
 You need Call of Duty: Modern Warfare 2 (2009) from Steam.
@@ -9,6 +9,11 @@ You need Call of Duty: Modern Warfare 2 (2009) from Steam.
 - **Linux and Steam Deck:** download `IW4x-32.sh` below and run `sh IW4x-32.sh` in a terminal. It runs through Proton or Wine.
 
 That file downloads everything else and makes a shortcut. If you'd rather have a zip, take `IW4x-32-@VERSION@.zip`.
+
+### If v2.57, v2.58, v2.59 or v2.60 didn't start for you
+That was our mistake. Those versions checked the wrong game file and stopped with "unknown hash" on a normal Steam copy. This
+is fixed. If IW4x-32 was already set up, just start it again and it updates itself. That first start may open plain Modern
+Warfare 2, so close it and start IW4x-32 once more. If the setup itself had failed, download the file below again.
 
 ### Updating from v2.56 or older
 Just start IW4x-32 like you normally do. The first start gets the new launcher and still plays the old version. The second
@@ -32,7 +37,8 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 `spawnBot 10` in the server console.
 
 ### Good to know
-- After a Steam update of the game, IW4x-32 waits until we've released a matching version. Normal IW4x keeps working.
+- Start IW4x-32 with its own shortcut. Steam's Play button starts plain Modern Warfare 2.
+- When IW4x changes its game file, IW4x-32 waits until we've released a matching version. Normal IW4x keeps working.
 - Most of our testing is on Linux. If you have trouble on Windows, please open an issue.
 - Checksums are in `files/SHA256SUMS.txt`. Every change is listed in `files/CHANGES.txt`. The source is this repo, GPL-3.0
   like IW4x, and third-party licenses are in `LEGAL` and `iw4x32/licenses/`.
@@ -41,48 +47,12 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 <summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v2.60-r5562
-Built for official **IW4x r5562** (previous release: r5510) and live-tested on a 32-slot server (31 bots + a real client). It carries every IW4x fix from r5510 to r5562:
-- Fix rcon lockout through failed attempts budget
-- Fix IsShippedIwd() declaration to take std::string_view
-- Reuse the dvars when refreshing the menu copies
-- Fix Alt+Enter not changing the display mode
-- Apply suggestion from @wroyca
-- Share the shipped-iwd list with Sentry
-- Keep IW4x's own and the DLC iwds in the shipped-iwd table
-- Fix 'IWD modified.' when a mod's iwd is updated in game
-- Change dedicated server snapshots to follow client snaps
-- Send dedicated server snapshots every 50 ms
-- Correct download progress
-- Show download status before the first bytes arrive
-- Fix Sentry upload by pinning sentry-cli to 3.8.2
-- Add GSC logprint and print channels missing methods
-- Add GSC line and print3d missing methods
-- Change controller menus to category pages
-- Fix dvar enum menu items showing first value for named values
-- Fix controller aim settings not persisting across restarts
-- Fix online servers ending up in favourites after a source switch
-- Fix glass piece double free in shatter by id
-- Add channel histories to CDN workflows
-- Add CDN promote workflow
-- Add CDN publish job to release workflow
-- Add CDN publish job to build workflow
-- Add CDN publish workflow
-- Tighten comment
-- Fix empty fastfiles hiding the ones in later groups
-- Fix zone conversion failing on fastfiles the game never reads
-- Fix ZoneConvert converting leftover fastfiles over the launcher's
-- Add DS4Windows deadzone mode
-- Add opt-in controller ADS sprint lock
-- Add aim_curve dvar for choosing stick response curve
-- Fix device discovery scanning after stop request
-- Fix haptic audio callback racing endpoint assignment
-- Fix driver outliving its device when a controller is removed
-- Fix rumble_fields offsets and reversed broadcast check
-- Remove unused controller frame ring
-- Remove -disable-notifies from README
-- Remove stb
-- Remove BotLib precompiler
+### What's new in v2.61-r5562
+A kit / launcher update on the same official **IW4x r5562**, live-tested on a 32-slot server (31 bots + a real client).
+- IW4x-32 starts on normal Steam copies again. v2.57 to v2.60 checked the wrong game file and stopped with "unknown hash"
+- If IW4x isn't installed yet, or is too old, the launcher now gets it for you before the first start
+- The launcher updates itself first, so a launcher problem can't block its own fix
+- Vulkan: the sun's glare is drawn
 <!-- /whats-new -->
 
 </details>

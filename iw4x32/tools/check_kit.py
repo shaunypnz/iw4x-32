@@ -7,7 +7,7 @@ check_kit.py - the IW4x-32 player kit must be installable as it stands:
   x64 only (owner 2026-12-20): the kit is the x64 line - the PE machine field of every kit binary is read
   (0x8664 ok, 0x14c refused);
   - latest.json (repo root) parses and names the version, the IW4x release it is made for and a base_url
-    that points at that tag's copy of the kit; its "official" block names the pinned Steam x64 iw4mp.exe
+    that points at that tag's copy of the kit; its "official" block names IW4x's pinned x64 iw4x.exe
     (the manifest no longer names 32-bit iw4x.exe / iw4x.dll);
   - every file it lists exists in iw4x32/release/ with exactly that SHA-256, and every kit file is listed
     (an unlisted file would never reach a player);
@@ -153,13 +153,17 @@ def check_manifest(root, kit, files, bad):
     want = (LEGACY | {"files/iw4x.dll"}) & set(files)    # the x64 dll too: a 32-bit launcher must not install it
     if set(m.get("legacy") or []) != want:
         bad.append(f"latest.json: legacy {m.get('legacy')} != the v2.0 shims and the x64 dll {sorted(want)}")
-    if not re.fullmatch(r"[0-9a-f]{64}", str((m.get("official") or {}).get("iw4mp.exe", ""))):
-        bad.append("latest.json: official['iw4mp.exe'] must be a sha256 - the pinned Steam x64 build the kit is made for")
+    off = m.get("official") or {}
+    if not re.fullmatch(r"[0-9a-f]{64}", str(off.get("iw4x.exe", ""))):
+        bad.append("latest.json: official['iw4x.exe'] must be a sha256 - IW4x's x64 game the kit is made for")
+    if not re.fullmatch(r"[0-9a-f]{64}", str(off.get("iw4mp.exe", ""))) or off.get("iw4mp.exe") == off.get("iw4x.exe"):
+        bad.append("latest.json: official['iw4mp.exe'] must be Steam's own file (never IW4x's iw4x.exe): v2.57 - v2.60 "
+                   "launchers compare it before they can update themselves")
     return m
 
 
 def check_no_exe_install(kit, files, bad):
-    """the x64 kit installs one DLL next to iw4mp.exe: nothing may put an iw4x.exe of ours into the game folder"""
+    """the x64 kit installs one DLL next to IW4x's iw4x.exe: nothing may put an iw4x.exe of ours into the game folder"""
     if "files/iw4x.exe" in files:
         bad.append("kit: files/iw4x.exe is in the kit - the x64 kit ships only files/iw4x.dll (x64)")
     for p in files:
@@ -175,7 +179,7 @@ def check_no_exe_install(kit, files, bad):
 
 
 def check_x64_pins(kit, files, manifest, bad):
-    """the launchers' pin describes the Steam x64 build latest.json is made for"""
+    """the launchers' pin describes the iw4x.exe latest.json is made for"""
     if not os.path.isfile(os.path.join(kit, "files", "iw4x.dll")):
         bad.append("kit: files/iw4x.dll is missing - build x64 Release and copy it in (make_latest.py --dll)")
         return
@@ -184,7 +188,7 @@ def check_x64_pins(kit, files, manifest, bad):
                    "- the kit installs an x64 DLL built from this branch")
     if not manifest:
         return
-    want = {"X64_EXE_SHA": (manifest.get("official") or {}).get("iw4mp.exe"), "OFFICIAL_VER": manifest.get("iw4x")}
+    want = {"X64_EXE_SHA": (manifest.get("official") or {}).get("iw4x.exe"), "OFFICIAL_VER": manifest.get("iw4x")}
     for p in ("files/iw4x32.ps1", "files/iw4x32.py"):
         if p not in files:
             continue
@@ -304,7 +308,7 @@ def main():
         bad = [b for b in bad if not PIPELINE_WRITES.search(b) and not PIPELINE_NOT_YET.match(b)]
         if not bad:
             print(f"check_kit: ok (pre-release) - {len(files)} kit file(s), x64 only: line endings, entry points, PE "
-                  "machines, README, the pinned iw4mp.exe; latest.json and the release workflow come with the pipeline")
+                  "machines, README, the pinned iw4x.exe; latest.json and the release workflow come with the pipeline")
             return 0
     if bad:
         print("check_kit: %d problem(s):" % len(bad))
