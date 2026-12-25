@@ -1,26 +1,11 @@
 # IW4x-32
 
-Modern Warfare 2 (2009) multiplayer with up to <!--iw4x32:slots-->128<!--/iw4x32:slots--> players on a server instead of 18.
+Modern Warfare 2 (2009) multiplayer with up to <!--iw4x32:slots-->32<!--/iw4x32:slots--> players on a server instead of 18.
 
-It's a modified version of [IW4x](https://github.com/iw4x/iw4x-client). The maps, guns and killstreaks are the ones you know, and
+It's a modified version of [IW4x](https://github.com/iw4x/iw4x-client) for the 64-bit Steam game. The maps, guns and killstreaks are the ones you know, and
 you can still join normal IW4x servers with it.
 
-Current version: <!--iw4x32:version-->v2.56-r5510<!--/iw4x32:version-->, built on IW4x <!--iw4x32:iw4x-->r5510<!--/iw4x32:iw4x-->. [Release notes](https://github.com/shaunypnz/iw4x-32/releases/latest)
-
-## v2.60 is on the way
-
-v2.60 is being tested now and should be out soon. It's the first 64-bit version, and the biggest update so far:
-
-- Our own Vulkan renderer. It's optional: Direct3D 9 stays the default, and you can switch in the graphics menu.
-- Ray traced shadows, ambient light and reflections if your graphics card supports it. Off by default, and it does cost
-  frame rate.
-- FSR 1 upscaling for more frames, or a higher render scale if you have power to spare.
-- New blood, wounds and dismemberment, with a switch to turn them off.
-
-Two things to know before you update. The 64-bit version is limited to 32 players for now, while v2.56 goes up to 128. And
-on Linux and Steam Deck it still runs through Proton or Wine. A native Linux version is being worked on but isn't in v2.60.
-
-If you already play IW4x-32, it will update itself when v2.60 comes out.
+Current version: <!--iw4x32:version-->v2.60-r5562<!--/iw4x32:version-->, built on IW4x <!--iw4x32:iw4x-->r5562<!--/iw4x32:iw4x-->. [Release notes](https://github.com/shaunypnz/iw4x-32/releases/latest)
 
 ## Install
 
@@ -36,34 +21,52 @@ IW4x-32 and makes a shortcut. After that, use the shortcut. It checks for update
 The shortcut opens a small menu where you can play IW4x-32, play normal IW4x, host a server or uninstall. If you don't
 press anything it starts IW4x-32 after 5 seconds.
 
+## Graphics
+
+Look under Options > IW4X-32 GRAPHICS. The game starts with Direct3D 9, like it always has. From that menu you can:
+
+- switch to our Vulkan renderer (restart the game afterwards)
+- turn on ray traced shadows, ambient light and reflections, if you use Vulkan and your graphics card supports it
+- use FSR 1 for more frames, or raise the render scale for a sharper picture
+- change or turn off blood and gore
+
+Vulkan and ray tracing are new. If something looks wrong, switch back to Direct3D 9 and
+[tell us about it](https://github.com/shaunypnz/iw4x-32/issues).
+
+Known issue in v2.60: with Vulkan, the bright glare around the sun is missing. It's fixed for the next version.
+
 ## Host a server
 
-Pick "Host a <!--iw4x32:slots-->128<!--/iw4x32:slots-->-player server" in the menu. The first start creates `userraw\server_iw4x32.cfg` in your game folder. Set
+Pick "Host a <!--iw4x32:slots-->32<!--/iw4x32:slots-->-player server" in the menu. The first start creates `userraw\server_iw4x32.cfg` in your game folder. Set
 the server name, rcon password and maps there, then restart the server.
 
 Forward UDP port 28960 on your router so other people can join. To add bots, type `spawnBot 10` in the server console.
 
+v2.56 (32-bit) was the last version that allowed up to 128 players. The 64-bit version stops at 32 for now.
+
 ## What we're working on
 
 - a native Linux version, without Proton or Wine
-- HDR and SMAA
+- HDR and SMAA in the Vulkan renderer
 - map voting, squads and better match stats
 - more than 32 players on 64-bit
 
 ## What we changed
 
 <!--iw4x32:patches-->
-IW4x-32 is official IW4x r5510 with these changes:
+IW4x-32 is official IW4x r5562 with these changes:
 
-- The player limit goes from 18 to 128.
+- The player limit goes from 18 to 32.
 - The game's per-player tables are made bigger in memory when it starts. The game's own exe is not modified.
 - Networking, the server browser and server status can count past 18 players.
 - Voice, votes, UAV and the game scripts work for the extra players too.
 - Bot aiming and pathfinding can run in the DLL instead of in scripts, which leaves room for more bots.
+- There is a graphics menu, with our own Vulkan renderer as an option.
+- Blood and wounds were redone, and can be turned off.
 - Updates come from this repo, and only signed ones are installed. Crash reports are switched off.
 
 Every change in the source has a comment starting with `IW4x-32:`, so `git grep "IW4x-32:"` finds them all.
-When IW4x puts out a new version we merge it, rebuild, and test on a 128-slot server with bots and a real client before releasing.
+When IW4x puts out a new version we merge it, rebuild, and test on a 32-slot server with bots and a real client before releasing.
 <!--/iw4x32:patches-->
 
 ## Is it safe?
@@ -109,6 +112,24 @@ IW4x is distributed through the [IW4x Launcher](https://github.com/iw4x/launcher
 
 To use the `iw4x.dll`, you must have a valid Modern Warfare 2 installation with the [IW4x Rawfiles](https://github.com/iw4x/iw4x-rawfiles) installed.
 
+### Cross-compiling with MinGW-w64
+
+On Linux, we can cross-compile IW4x using MinGW-w64. This requires GNU Make 4.3 or later and a 64-bit MinGW-w64 GCC toolchain with POSIX threads and C++20 `<format>` support. The latter should provide `x86_64-w64-mingw32-g++` and `x86_64-w64-mingw32-windres`.
+
+We can then build IW4x as follows:
+
+```sh
+git submodule update --init
+tools/linux/premake5 --mingw gmake
+make -C build/mingw -j"$(nproc)" config=release_x64
+```
+
+For a Debug build, use `config=debug_x64`. The resulting DLL and Sentry helpers can be found under `build/mingw/bin/x64/Release/` (or `Debug/`).
+
+Premake 5.0.0, `protoc` 3.20.3, and UASM 2.60 are bundled in `tools/linux/`. They require an x86_64 host with glibc 2.34 or later, and Premake also requires `libuuid`. On other hosts, install Premake 5.0.0 or later, `protoc` 3.20.3, and UASM. Note that the `protoc` version has to match the bundled Protobuf runtime. To use a different `protoc` or UASM, pass its path to make with `PROTOC=` or `UASM=`.
+
+UASM is distributed under the [Sybase Open Watcom Public License](LEGAL), and using it constitutes acceptance of this license. If you do not accept all of its terms, do not use the bundled UASM. Its source code is available under the same license from the [UASM repository](https://github.com/Terraspace/UASM/tree/v2.60).
+
 <details>
 <summary>Development Setup</summary>
 
@@ -139,10 +160,12 @@ To use the `iw4x.dll`, you must have a valid Modern Warfare 2 installation with 
 
 | Argument                    | Description                                    |
 |:----------------------------|:-----------------------------------------------|
-| `--copy-to=PATH`            | Optional, copy the DLL to a custom folder after build, define the path here if wanted. |
-| `--copy-pdb`                | Copy debug information for binaries as well to the path given via --copy-to. |
-| `--disable-binary-check`    | Do not perform integrity checks on the exe. |
+| `--copy-to=PATH`            | Copy the binaries into `PATH` after each build. |
+| `--copy-pdb`                | Copy the debug information along with the binaries (requires `--copy-to`). |
+| `--disable-binary-check`    | Don't verify that the game executable is the supported one. |
 | `--sentry-dsn=URL`          | Submit crash reports to this Sentry DSN. Crash reporting is compiled out when it is not given. |
+| `--profile`                 | Build with Tracy (see [Profiling](#profiling)). |
+| `--no-buildinfo`            | Don't regenerate the build information (`version.hpp`) before each build. `generate-linux.sh` passes it since the build can't run git under Wine. |
 
 ## Command line arguments
 
@@ -155,11 +178,7 @@ To use the `iw4x.dll`, you must have a valid Modern Warfare 2 installation with 
 | `-dump`                 | Write info of loaded assets to the raw folder as they are being loaded. |
 | `-nointro`              | Skip game's cinematic intro.                   |
 | `-version`              | Print IW4x build info on startup.              |
-| `-steam`                | Enable friends feature and other Steam integrations. |
 | `-unprotect-dvars`      | Allow the server to modify saved/archive dvars. |
-| `-zonebuilder`          | Start the interactive zonebuilder tool console instead of starting the game. |
-| `-original-str-parsing` | (ZoneBuilder mode only) Parse .str files in the same manner as the CoD4 Mod Tools. |
-| `-disable-notifies`     | Disable "Anti-CFG" checks |
 | `-disable-mongoose`     | Disable Mongoose HTTP server |
 | `-disable-rate-limit-check` | Disable RCon rate limit checks |
 | `-disable-mod-unloading` | Disable automatic mod (fs_game) unloading when disconnecting |
@@ -204,6 +223,50 @@ Create `user.bat` next to `generate.bat` containing:
 ```bat
 @echo off
 call generate.bat --sentry-dsn=https://...
+```
+
+## Profiling
+
+Profiling builds embed [Tracy](https://github.com/wolfpld/tracy), which streams
+timing data to its viewer over the network.
+
+### Enabling it in a development build
+
+Profiling is compiled out unless `--profile` is passed to premake.
+`generate-linux.sh` takes the same option:
+
+```sh
+sh generate-linux.sh --profile release
+```
+
+With the MinGW-w64 build from above, the option goes to premake:
+
+```sh
+tools/linux/premake5 --mingw --profile gmake
+make -C build/mingw -j"$(nproc)" config=release_x64
+```
+
+Note that make doesn't notice changed compiler flags, so remove
+`build/mingw` before adding `--profile` to an existing build directory
+and again before dropping it.
+
+On Windows, pass the option to `generate.bat`, for example from the
+`user.bat` described in [Crash reporting](#crash-reporting):
+
+```bat
+@echo off
+call generate.bat --profile
+```
+
+### Capturing a profile
+
+Start the game, then connect the viewer (`tracy-profiler`) to `127.0.0.1`.
+
+To record a profile without the viewer, use `tracy-capture`. For example,
+to save 30 seconds into `iw4x.tracy`:
+
+```sh
+tracy-capture -o iw4x.tracy -a 127.0.0.1 -s 30
 ```
 
 ## Disclaimer
