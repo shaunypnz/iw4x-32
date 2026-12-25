@@ -87,6 +87,7 @@ enum
   SpvOpFOrdGreaterThanEqual = 190,
   SpvOpDPdx = 207,
   SpvOpDPdy = 208,
+  SpvOpLoopMerge = 246,
   SpvOpSelectionMerge = 247,
   SpvOpLabel = 248,
   SpvOpBranch = 249,
@@ -284,12 +285,14 @@ struct tr
   u32 fragCoord, frontFacing;
   u32 iface[64];
   u32 nIface;
-  // control flow: ifc / else / endif
+  // control flow: ifc / else / endif, and rep / endrep (loopL is set, and count is its turns so far)
   struct
   {
     u32 elseL, mergeL;
     int hadElse;
+    u32 loopL, contL, count;
   } cf[24];
+  u32 defi[16], defiMask; // the first component of the integer literals: how often a rep goes round
   int depth;
   struct vk_spirv_info* info;
 };
@@ -707,6 +710,10 @@ static u32 reg_value(struct tr* t, u32 type, u32 num)
     {
       u32 u = ubo_var(t), p = id(t);
 
+      if (t->info && num >= t->info->constCount)
+      {
+        t->info->constCount = num + 1u;
+      }
       INS(t, &t->body, SpvOpAccessChain, t->pUniV4, p, u, ki(t, 0), ki(t, (int)num));
       return load(t, t->tV4, p);
     }
@@ -1329,7 +1336,13 @@ static void instruction(struct tr* t, u32 op, u32 ctrl, const u32* a, u32 n, int
   case 0x51: // def (pre-pass)
     return;
   case 0x2F: // defb
-  case 0x30: // defi: literals for b/i registers, which nothing here reads (refused where read)
+    return;
+  case 0x30: // defi: a rep's turns
+    if (n >= 2u && REG_NUM(a[0]) < 16u)
+    {
+      t->defi[REG_NUM(a[0])] = a[1];
+      t->defiMask |= 1u << REG_NUM(a[0]);
+    }
     return;
   case 0x1C: // ret
     if (lastBeforeEnd && t->depth == 0)
@@ -1564,6 +1577,7 @@ static void instruction(struct tr* t, u32 op, u32 ctrl, const u32* a, u32 n, int
     t->cf[t->depth].elseL = id(t);
     t->cf[t->depth].mergeL = id(t);
     t->cf[t->depth].hadElse = 0;
+    t->cf[t->depth].loopL = 0;
     INS(t, &t->body, SpvOpSelectionMerge, t->cf[t->depth].mergeL, 0);
     INS(t, &t->body, SpvOpBranchConditional, cond, thenL, t->cf[t->depth].elseL);
     label(t, thenL);
@@ -1571,7 +1585,7 @@ static void instruction(struct tr* t, u32 op, u32 ctrl, const u32* a, u32 n, int
     return;
   }
   case 0x2A: // else
-    if (t->depth <= 0 || t->cf[t->depth - 1].hadElse)
+    if (t->depth <= 0 || t->cf[t->depth - 1].hadElse || t->cf[t->depth - 1].loopL)
     {
       bad(t, op, "%s", "an else with no open ifc");
       return;
@@ -1581,7 +1595,7 @@ static void instruction(struct tr* t, u32 op, u32 ctrl, const u32* a, u32 n, int
     t->cf[t->depth - 1].hadElse = 1;
     return;
   case 0x2B: // endif
-    if (t->depth <= 0)
+    if (t->depth <= 0 || t->cf[t->depth - 1].loopL)
     {
       bad(t, op, "%s", "an endif with no open ifc");
       return;
@@ -1595,6 +1609,95 @@ static void instruction(struct tr* t, u32 op, u32 ctrl, const u32* a, u32 n, int
     }
     label(t, t->cf[t->depth].mergeL);
     return;
+  case 0x26: // rep i#: the body as many times as the literal says
+  {
+    u32 num = REG_NUM(a[0]), bodyL, testL, cond;
+
+    if (num >= 16u || !(t->defiMask & (1u << num)))
+    {
+      bad(t, op, "%s", "a rep whose count is not a literal of the program");
+      return;
+    }
+    if (t->depth >= (int)(sizeof(t->cf) / sizeof(t->cf[0])))
+    {
+      bad(t, op, "%s", "a rep nested deeper than this layer keeps");
+      return;
+    }
+    memset(&t->cf[t->depth], 0, sizeof(t->cf[0]));
+    t->cf[t->depth].count = fn_var(t);
+    t->cf[t->depth].loopL = id(t);
+    t->cf[t->depth].contL = id(t);
+    t->cf[t->depth].mergeL = id(t);
+    store(t, t->cf[t->depth].count, v4_zero(t));
+    testL = id(t);
+    bodyL = id(t);
+    INS(t, &t->body, SpvOpBranch, t->cf[t->depth].loopL);
+    label(t, t->cf[t->depth].loopL);
+    INS(t, &t->body, SpvOpLoopMerge, t->cf[t->depth].mergeL, t->cf[t->depth].contL, 0);
+    INS(t, &t->body, SpvOpBranch, testL);
+    label(t, testL);
+    cond = op2(t, SpvOpFOrdLessThan, t->tBool, extract(t, load(t, t->tV4, t->cf[t->depth].count), 0),
+               kf(t, (float)(t->defi[num] & 0xFFu)));
+    INS(t, &t->body, SpvOpBranchConditional, cond, bodyL, t->cf[t->depth].mergeL);
+    label(t, bodyL);
+    t->depth++;
+    return;
+  }
+  case 0x27: // endrep
+  {
+    u32 one;
+
+    if (t->depth <= 0 || !t->cf[t->depth - 1].loopL)
+    {
+      bad(t, op, "%s", "an endrep with no open rep");
+      return;
+    }
+    t->depth--;
+    INS(t, &t->body, SpvOpBranch, t->cf[t->depth].contL);
+    label(t, t->cf[t->depth].contL);
+    one = splat(t, kf(t, 1.0f));
+    store(t, t->cf[t->depth].count, op2(t, SpvOpFAdd, t->tV4, load(t, t->tV4, t->cf[t->depth].count), one));
+    INS(t, &t->body, SpvOpBranch, t->cf[t->depth].loopL);
+    label(t, t->cf[t->depth].mergeL);
+    return;
+  }
+  case 0x2C: // break
+  case 0x2D: // breakc: out of the loop around it
+  {
+    static const u32 cmp[7] = { 0, SpvOpFOrdGreaterThan, SpvOpFOrdEqual, SpvOpFOrdGreaterThanEqual,
+                                SpvOpFOrdLessThan, SpvOpFUnordNotEqual, SpvOpFOrdLessThanEqual };
+    u32 nextL;
+    int at = t->depth - 1;
+
+    while (at >= 0 && !t->cf[at].loopL)
+    {
+      at--;
+    }
+    if (at < 0 || (op == 0x2D && (ctrl < 1u || ctrl > 6u)))
+    {
+      bad(t, op, "%s", "a break outside a rep, or with a comparison this layer does not know");
+      return;
+    }
+    if (op == 0x2D)
+    {
+      s0 = src_scalar(t, a[0]);
+      s1 = src_scalar(t, a[1]);
+      if (!s0 || !s1)
+      {
+        return;
+      }
+      s0 = op2(t, cmp[ctrl], t->tBool, s0, s1);
+      nextL = id(t);
+      INS(t, &t->body, SpvOpBranchConditional, s0, t->cf[at].mergeL, nextL);
+    }
+    else
+    {
+      nextL = id(t); // whatever the program has after it: never reached, but a block of its own
+      INS(t, &t->body, SpvOpBranch, t->cf[at].mergeL);
+    }
+    label(t, nextL);
+    return;
+  }
   case 0x41: // texkill: any masked component < 0
     if (t->info)
     {
@@ -1923,14 +2026,14 @@ int vk_spirv_translate_shadow(u32 stage, const u32* code, u32 words, u32 shadowM
       // the operand count each opcode reads, so a short instruction is refused rather than read past
       switch (op)
       {
-      case 0x00: case 0x1C: case 0x2A: case 0x2B: case 0x2F: case 0x30: case 0x1F: case 0x51:
+      case 0x00: case 0x1C: case 0x2A: case 0x2B: case 0x2F: case 0x30: case 0x1F: case 0x51: case 0x27: case 0x2C:
         opsNeed = 0;
         break;
-      case 0x41:
+      case 0x41: case 0x26:
         opsNeed = 1;
         break;
       case 0x01: case 0x06: case 0x07: case 0x0E: case 0x0F: case 0x13: case 0x22: case 0x23:
-      case 0x24: case 0x25: case 0x5B: case 0x5C: case 0x29:
+      case 0x24: case 0x25: case 0x5B: case 0x5C: case 0x29: case 0x2D:
         opsNeed = 2;
         break;
       case 0x04: case 0x12: case 0x50: case 0x58: case 0x5A:
@@ -1971,7 +2074,7 @@ int vk_spirv_translate_shadow(u32 stage, const u32* code, u32 words, u32 shadowM
   }
   if (!t->bad && t->depth != 0)
   {
-    bad(t, 0x2B, "%s", "an ifc that never closes");
+    bad(t, 0x2B, "%s", "an ifc or rep that never closes");
   }
   if (!t->bad)
   {
@@ -2004,6 +2107,7 @@ int vk_spirv_translate_shadow(u32 stage, const u32* code, u32 words, u32 shadowM
   {
     INS(t, &head, SpvOpCapability, 4472); // RayQueryKHR
     INS(t, &head, SpvOpCapability, 50); // ImageQuery: the history images' size
+    INS(t, &head, SpvOpCapability, 51); // DerivativeControl: one reflection ray for 2x2 pixels
     INS(t, &head, SpvOpCapability, 5301); // ShaderNonUniform
     INS(t, &head, SpvOpCapability, 5302); // RuntimeDescriptorArray
     INS(t, &head, SpvOpCapability, 5307); // SampledImageArrayNonUniformIndexing

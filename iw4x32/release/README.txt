@@ -1,4 +1,4 @@
-IW4x-32 v2.61-r5562 - Modern Warfare 2 (2009) multiplayer with up to 32 players instead of 18
+IW4x-32 v3.0-r5562 - Modern Warfare 2 (2009) multiplayer with up to 32 players instead of 18
 ==================================================================================
 
   WINDOWS:  double-click  IW4x-32.bat
@@ -15,6 +15,8 @@ After that the shortcut opens this menu - press a number, or wait 5 seconds:
   [3] Host a 32-player server
   [4] Host a normal IW4x server
   [5] Uninstall IW4x-32
+  [6] Game crashed / stuck
+  [7] Renderer: Direct3D 9, Vulkan, or Vulkan + ray tracing - 7 goes to the next one
 It updates IW4x-32 (and IW4x) by itself. Without internet the game just starts.
 
 You need: Call of Duty: Modern Warfare 2 (2009) from Steam. Nothing else.
@@ -45,6 +47,7 @@ OPTIONS (for your own shortcuts, or a terminal)
   --play  --vanilla  --server [port]  --vanilla-server [port]  --uninstall
   --setup [game folder]   set up again (another game folder)
   --no-update             skip the update check
+  --renderer d3d9 | vulkan | vulkan-rt    what draws this start
   anything else goes to the game, e.g.  IW4x-32.bat --play +connect 1.2.3.4:28960
 
 GOOD TO KNOW

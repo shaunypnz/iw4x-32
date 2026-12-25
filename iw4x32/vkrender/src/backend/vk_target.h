@@ -134,6 +134,15 @@ typedef int (*vk_target_fsr1_policy)(struct iw4x32_fsr1_con* con, unsigned int i
                                      unsigned int outW, unsigned int outH);
 void vk_target_set_fsr1_policy(vk_target_fsr1_policy policy);
 unsigned int vk_target_fsr1_frames(void); // frames FSR 1 has enlarged since the start
+// IW4x-32: SMAA and the HDR output (post/scenefx_vk.h). The settings may come from any thread. scene_done is the
+// render thread's word that the 3D picture is finished and the HUD comes next: SMAA runs there, and HDR keeps
+// that picture so it can tell the world from the HUD.
+void vk_target_scene_settings(int smaa, int hdr, float paperNits, float peakNits);
+void vk_target_scene_done(void);
+int vk_target_hdr_wanted(void);        // asked for, and the passes for it have not been refused
+void vk_target_hdr_space(int space);   // what the window's swap chain takes: 0 SDR, 1 HDR10 (PQ), 2 scRGB
+float vk_target_hdr_peak(void);
+void vk_target_scene_counts(unsigned int* smaa, unsigned int* hdr, int* space); // frames since the start
 // IW4x-32: where the render thread's time goes, for the IW4X32_VK_COST line. Totals since the start.
 struct vk_target_cost
 {

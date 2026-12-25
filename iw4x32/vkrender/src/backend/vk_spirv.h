@@ -19,7 +19,7 @@
 //                            0 (D3DCMPFUNC, 8 = always) and 1 (the reference, 0..1): D3D9's
 //                            D3DRS_ALPHATEST* is fixed function, Vulkan has none
 //
-// What it refuses, by name: relative addressing (a0 / aL), predication, loops, subroutines,
+// What it refuses, by name: relative addressing (a0 / aL), predication, `loop` (`rep` is fine), subroutines,
 // boolean/integer branches, the PS 1.x opcodes and modifiers, and any register file it does not
 // connect. A refused program never yields words.
 //
@@ -56,6 +56,7 @@ struct vk_spirv_info
   u32 outSem[16];
   u32 instructions;    // instructions translated
   u32 usesConsts;      // 1 = it reads the uniform block
+  u32 constCount;      // IW4x-32: the highest register it reads there, + 1
   u32 badOpcode;       // the opcode a refusal names (0xFFFFFFFF = none)
 };
 

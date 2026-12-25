@@ -99,7 +99,7 @@ $LegacyDirs = @('source')                                                    # v
 $LegacyX86 = @('files/iw4x-native', 'files/lib/libdxvk_d3d9.so.0', 'files/runtime.txt')   # the 32-bit kits' native run
 
 $Mode = $null; $Port = '28960'; $Dry = $false; $NoUpdate = ($env:IW4X32_NO_UPDATE -eq '1'); $Setup = $false
-$SetupPath = $null; $GameArgs = @(); $Warned = $false; $Slots = $null   # IW4x-32: --slots (files/slots.txt is the standing choice)
+$SetupPath = $null; $GameArgs = @(); $Warned = $false; $Renderer = $null; $Slots = $null   # IW4x-32: --slots (files/slots.txt is the standing choice)
 for ($i = 0; $i -lt $args.Count; $i++) {
     $a = "$($args[$i])"
     if ($a -eq '--play' -or $a -eq '--iw4x32') { $Mode = 'iw4x32' }
@@ -113,6 +113,9 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         if ($i + 1 -lt $args.Count -and "$($args[$i + 1])" -notmatch '^[-+]') { $i++; $SetupPath = "$($args[$i])" }
     }
     elseif ($a -eq '--no-update') { $NoUpdate = $true }
+    elseif ($a -eq '--renderer' -and $i + 1 -lt $args.Count -and "$($args[$i + 1])" -in 'd3d9', 'vulkan', 'vulkan-rt') {
+        $i++; $Renderer = [array]::IndexOf(@('d3d9', 'vulkan', 'vulkan-rt'), "$($args[$i])")
+    }
     elseif ($a -eq '--slots' -and $i + 1 -lt $args.Count -and "$($args[$i + 1])" -match '^\d+$') {
         $i++; $Slots = [int]$args[$i]        # IW4x-32: host this many players (Ask-Slots keeps it on the ladder)
     }
@@ -722,6 +725,56 @@ function Read-Mode {
     }
     return 'iw4x32'
 }
+# IW4x-32: the renderer. The game's own config is the one place it is kept, so the start menu and the game's
+# Options > IW4X-32 GRAPHICS page always show the same thing.
+$Renderers = @(
+    @{ Name = 'Direct3D 9'; Set = @(, @('r_backend', 'd3d9')) },
+    @{ Name = 'Vulkan'; Set = @(@('r_backend', 'vulkan'), @('r_rtEffects', '0')) },
+    @{ Name = 'Vulkan + ray tracing'; Set = @(@('r_backend', 'vulkan'), @('r_rtEffects', '7')) })
+$Latin1 = [Text.Encoding]::GetEncoding(28591)
+function Game-Setting($name, $text) {
+    $m = [regex]::Matches($text, "(?im)^\s*seta?\s+$name\s+`"?([^`"\r\n]*)`"?")
+    if ($m.Count) { return $m[$m.Count - 1].Groups[1].Value.Trim() }
+    return ''
+}
+function Read-Renderer {
+    # index into $Renderers of what the game starts with
+    if ($null -ne $script:Renderer) { return $script:Renderer }
+    $t = ''
+    try { $t = [IO.File]::ReadAllText((G 'players/iw4x_config.cfg'), $Latin1) } catch { }
+    for ($i = 0; $i + 2 -lt $GameArgs.Count; $i++) {     # a shortcut's own +set wins over the config, in the game too
+        if ("$($GameArgs[$i])" -in '+set', '+seta') { $t += "`nseta $($GameArgs[$i + 1]) $($GameArgs[$i + 2])" }
+    }
+    if ((Game-Setting 'r_backend' $t) -ne 'vulkan') { return 0 }
+    if ((Game-Setting 'r_rtEffects' $t) -in '', '0') { return 1 }
+    return 2
+}
+function Save-Renderer($n) {
+    # into the game's config; without one yet (never started) it goes with this start and the game saves it
+    $script:Renderer = $n
+    $cfg = G 'players/iw4x_config.cfg'
+    if ($Dry -or -not (Test-Path -LiteralPath $cfg)) { return }
+    try {
+        $t = [IO.File]::ReadAllText($cfg, $Latin1)
+        foreach ($s in $Renderers[$n].Set) {
+            $re = "(?im)^([ \t]*seta?[ \t]+$($s[0])[ \t]+)[^\r\n]*"
+            if ([regex]::IsMatch($t, $re)) { $t = [regex]::Replace($t, $re, "`${1}`"$($s[1])`"") }
+            else { if ($t -and -not $t.EndsWith("`n")) { $t += "`r`n" }; $t += "seta $($s[0]) `"$($s[1])`"`r`n" }
+        }
+        [IO.File]::WriteAllText("$cfg.iw4x32", $t, $Latin1)
+        Move-Item -LiteralPath "$cfg.iw4x32" -Destination $cfg -Force
+    } catch { }
+}
+function Start-Args {
+    # the game's arguments: a renderer picked for this start first, and a shortcut's own +set of it gone
+    if ($null -eq $script:Renderer) { return $GameArgs }
+    $out = @(); foreach ($s in $Renderers[$script:Renderer].Set) { $out += @('+set', $s[0], $s[1]) }
+    for ($i = 0; $i -lt $GameArgs.Count; $i++) {
+        if ("$($GameArgs[$i])" -in '+set', '+seta' -and $i + 2 -lt $GameArgs.Count -and "$($GameArgs[$i + 1])" -in 'r_backend', 'r_rtEffects') { $i += 2; continue }
+        $out += $GameArgs[$i]
+    }
+    return $out
+}
 function Select-Mode {
     $modes = @('iw4x32', 'vanilla', 'server', 'vanilla-server', 'uninstall', 'fix')
     $def = Read-Mode
@@ -738,14 +791,22 @@ function Select-Mode {
     Write-Host "  [4] Host a normal IW4x server (port $Port)"
     Write-Host '  [5] Uninstall IW4x-32'
     Write-Host '  [6] Game crashed / stuck?  closes what is left of it, so Steam can start it again'
-    Write-Host ''
-    Write-Host -NoNewline "  Press 1-6 - or wait: [$d] starts in 5 s "
+    $rend = Read-Renderer
+    Write-Host "  [7] Renderer: $($Renderers[$rend].Name)   (7 changes it)"
+    Write-Host -NoNewline "  Press 1-7 - or wait: [$d] starts in 5 s "
     $end = (Get-Date).AddSeconds(5); $pick = $d
     while ((Get-Date) -lt $end) {
         if (-not [Console]::KeyAvailable) { Start-Sleep -Milliseconds 100; continue }
         $k = [Console]::ReadKey($true)
         if ($k.Key -eq [ConsoleKey]::Enter) { break }
         if ("$($k.KeyChar)" -match '^[1-6]$') { $pick = [int]"$($k.KeyChar)"; break }
+        if ("$($k.KeyChar)" -eq '7') {
+            $rend = ($rend + 1) % $Renderers.Count; Save-Renderer $rend
+            Write-Host 7
+            Write-Host "  [7] Renderer: $($Renderers[$rend].Name)   (7 changes it)"
+            Write-Host -NoNewline "  Press 1-7 - or wait: [$d] starts in 15 s "
+            $end = (Get-Date).AddSeconds(15); continue   # time to look, and to press 7 again
+        }
         $end = (Get-Date).AddSeconds(30)                 # a key that is no choice: wait for one
     }
     Write-Host $pick
@@ -794,12 +855,13 @@ function Start-Game {
     # over and starting plain MW2
     $exe = G $X64_EXE
     if (-not (Test-Path -LiteralPath $exe)) { Say "ERROR: no $X64_EXE in $Game - run IW4x-32.bat --setup"; return 1 }
-    Write-Host "  command: `"$exe`" $($GameArgs -join ' ')"
+    $sa = @(Start-Args)
+    Write-Host "  command: `"$exe`" $($sa -join ' ')"
     if ($Dry -or $env:IW4X32_NO_START -eq '1') { return 0 }
     if (-not (Test-Path -LiteralPath (G 'steam_appid.txt'))) { Set-Content -LiteralPath (G 'steam_appid.txt') -Value '10190' -Encoding ASCII }
     $env:SteamAppId = '10190'; $env:SteamGameId = '10190'
     Say 'starting IW4x-32 ...'
-    if ($GameArgs.Count) { Start-Process -FilePath $exe -WorkingDirectory $Game -ArgumentList $GameArgs } else { Start-Process -FilePath $exe -WorkingDirectory $Game }
+    if ($sa.Count) { Start-Process -FilePath $exe -WorkingDirectory $Game -ArgumentList $sa } else { Start-Process -FilePath $exe -WorkingDirectory $Game }
     return 0
 }
 # IW4x-32: the slot ladder (32 -> 48 -> 64 -> 96 -> 128). Hosting asks for a rung instead of always

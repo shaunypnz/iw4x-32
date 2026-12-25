@@ -275,6 +275,13 @@ workspace "iw4x"
     --
     cdialect "C17"
 
+    -- IW4x-32: every draw and state call of the game runs through this library, so it is built for
+    -- speed; the workspace's Release is built for size.
+    --
+    filter "configurations:Release"
+      optimize "Speed"
+    filter {}
+
     -- Step 2 is live for the drawing code: src/backend/*.c is the ported renderer (vk_sys.h and
     -- vk_port.c gave it the Windows answers - SRWLOCK for pthread, vulkan-1.dll for dlopen, the
     -- game console for printf) and vkrender_device.c's Direct3DCreate9 hands out the backend's
@@ -327,6 +334,11 @@ workspace "iw4x"
       "iw4x32/vkrender/src/post/fsr1_vk.c",
       "iw4x32/vkrender/src/post/fsr1_vk.h",
       "iw4x32/vkrender/src/post/fsr1_spv.h",
+
+      -- IW4x-32: SMAA (before the HUD) and the HDR output (at present), recorded by backend/vk_target.c.
+      "iw4x32/vkrender/src/post/scenefx_vk.c",
+      "iw4x32/vkrender/src/post/scenefx_vk.h",
+      "iw4x32/vkrender/src/post/scenefx_spv.h",
 
       -- IW4x-32: src/post is the private overlay's - a task worktree gets its files as links, and
       -- a fresh checkout of this branch (the tree the integration merges and builds in) has none

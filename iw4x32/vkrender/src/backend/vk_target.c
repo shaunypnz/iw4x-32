@@ -31,6 +31,7 @@
 #include "vk_sys.h" // IW4x-32 step 2: the lock on both lines (vk_port.h here, POSIX there)
 #include "../vk_present_framegen.h" // IW4x-32: the UI-boundary capture and the generator's latches
 #include "../post/fsr1_vk.h" // IW4x-32: the enlarging copy onto the window
+#include "../post/scenefx_vk.h" // IW4x-32: SMAA and the HDR output
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -262,6 +263,7 @@ struct vk_target
   u32 constUsed;     // draws recorded in this submission
   u32 constCopies[2]; // copies of each stage's block taken
   float constLast[2][VK_SPIRV_CONSTS * 4u]; // the last copy, to tell a draw that changed nothing
+  u32 constLastBytes[2];                    // how much of the block that copy holds
   u32 setsUsed;
   u32 setBucket[VK_TARGET_DRAW_SLOTS * 2u]; // hash -> set index + 1, probed linearly
   struct set_ent setKey[VK_TARGET_DRAW_SLOTS];
@@ -402,6 +404,29 @@ static struct
   int broken;    // the device refused it once: the linear copy from there on
   unsigned int frames;
 } g_fsr1;
+
+// IW4x-32: SMAA before the HUD, HDR on the copy onto the window.
+static struct
+{
+  struct iw4x32_scenefx fx;
+  volatile int smaa, hdr;       // the settings
+  volatile float paper, peak;   // nits
+  volatile int space;           // the window's: 0 SDR, 1 HDR10, 2 scRGB
+  volatile int broken;          // the device refused the passes: the picture stays as it was drawn
+  u32 sceneFrame;               // cost.frames + 1 when fx.scene was filled; 0 never
+  int sceneRead;                // fx.scene is SHADER_READ_ONLY_OPTIMAL (else it has no contents)
+  VkImageView hdrPicture;       // what the HDR set points at
+  unsigned int smaaFrames, hdrFrames;
+} g_sfx;
+
+// The images go; the pipelines stay. The queue is idle here.
+static void scenefx_drop(void)
+{
+  iw4x32_scenefx_drop(&g_sfx.fx);
+  g_sfx.sceneFrame = 0;
+  g_sfx.sceneRead = 0;
+  g_sfx.hdrPicture = VK_NULL_HANDLE;
+}
 
 // The output image goes; the pass itself (its pipelines) stays. The queue is idle here.
 static void fsr1_drop(struct vk_target* t)
@@ -1338,6 +1363,7 @@ static void free_target(struct vk_target* t)
     vk_res_queue_idle(t->res);
   }
   fsr1_drop(t);
+  scenefx_drop();
   fb_gone(t, VK_NULL_HANDLE); // the ones made with the attachments that go below
   if (t->fb)
   {
@@ -2587,7 +2613,7 @@ static int fsr1_open(struct vk_target* t, u32 w, u32 h)
   ii.arrayLayers = 1u;
   ii.samples = VK_SAMPLE_COUNT_1_BIT;
   ii.tiling = VK_IMAGE_TILING_OPTIMAL;
-  ii.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+  ii.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
   ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
   if (t->vkCreateImage(t->dev, &ii, NULL, &g_fsr1.out) != VK_SUCCESS)
   {
@@ -2664,6 +2690,196 @@ static VkImage fsr1_record(struct vk_target* t, u32 dstW, u32 dstH)
                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
   g_fsr1.frames++;
   return g_fsr1.out;
+}
+
+// ---- SMAA and HDR (IW4x-32) ----
+
+void vk_target_scene_settings(int smaa, int hdr, float paperNits, float peakNits)
+{
+  g_sfx.smaa = smaa;
+  g_sfx.paper = paperNits;
+  g_sfx.peak = peakNits;
+  g_sfx.hdr = hdr;
+}
+
+int vk_target_hdr_wanted(void)
+{
+  return g_sfx.hdr && !g_sfx.broken;
+}
+
+float vk_target_hdr_peak(void)
+{
+  return g_sfx.peak;
+}
+
+void vk_target_hdr_space(int space)
+{
+  g_sfx.space = space;
+}
+
+void vk_target_scene_counts(unsigned int* smaa, unsigned int* hdr, int* space)
+{
+  *smaa = g_sfx.smaaFrames;
+  *hdr = g_sfx.hdrFrames;
+  *space = g_sfx.space;
+}
+
+// The passes and their render-size images. 0: refused, once and for good.
+static int scenefx_open(struct vk_target* t)
+{
+  char err[200] = "";
+
+  if (g_sfx.fx.ready && g_sfx.fx.dev.device != t->dev)
+  {
+    memset(&g_sfx.fx, 0, sizeof(g_sfx.fx)); // built on a device that is gone, and its objects with it
+    scenefx_drop();
+  }
+  if (g_sfx.fx.scene.view)
+  {
+    return 1; // free_target drops them with the colour they were sized for
+  }
+  if (!g_sfx.fx.ready)
+  {
+    struct iw4x32_scenefx_device dev;
+
+    memset(&dev, 0, sizeof(dev));
+    dev.gipa = vk_res_instance_proc_addr(t->res);
+    dev.instance = vk_res_instance_handle(t->res);
+    dev.physical = vk_res_physical_handle(t->res);
+    dev.device = t->dev;
+    if (!iw4x32_scenefx_init(&g_sfx.fx, &dev, err, sizeof(err)))
+    {
+      refuse("SMAA/HDR: %s", err);
+      g_sfx.broken = 1;
+      return 0;
+    }
+  }
+  if (!iw4x32_scenefx_size(&g_sfx.fx, t->colorView, t->w, t->h, err, sizeof(err)))
+  {
+    refuse("SMAA/HDR: %s", err);
+    scenefx_drop();
+    g_sfx.broken = 1;
+    return 0;
+  }
+  return 1;
+}
+
+// A whole-image copy between two images of the same size, both in their transfer layouts.
+static void copy_whole(struct vk_target* t, VkImage src, VkImage dst)
+{
+  VkImageBlit b;
+
+  memset(&b, 0, sizeof(b));
+  b.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+  b.srcSubresource.layerCount = 1u;
+  b.srcOffsets[1].x = (int32_t)t->w;
+  b.srcOffsets[1].y = (int32_t)t->h;
+  b.srcOffsets[1].z = 1;
+  b.dstSubresource = b.srcSubresource;
+  b.dstOffsets[1] = b.srcOffsets[1];
+  t->vkCmdBlitImage(t->cmd, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    1u, &b, VK_FILTER_NEAREST); // red and blue change places by format, not by value
+}
+
+void vk_target_scene_done(void)
+{
+  struct vk_target* t = &g_t;
+  const int smaa = g_sfx.smaa, hdr = g_sfx.space != 0;
+  VkImage scene;
+
+  if ((!smaa && !hdr) || g_sfx.broken)
+  {
+    return;
+  }
+  pthread_mutex_lock(&g_lock);
+  // no command buffer: nothing was drawn. Already done: a second view of the same frame
+  if (!t->ready || !t->cmdOpen || !t->vkCmdBlitImage || g_sfx.sceneFrame == t->cost.frames + 1u || !scenefx_open(t))
+  {
+    pthread_mutex_unlock(&g_lock);
+    return;
+  }
+  scene = g_sfx.fx.scene.image;
+  break_pass(t); // the next draw opens it again and loads what is there
+  if (smaa)
+  {
+    barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    (void)iw4x32_scenefx_smaa(&g_sfx.fx, t->cmd);
+    barrier_image(t, scene, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    copy_whole(t, scene, t->colorImg);
+    barrier_image(t, scene, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    g_sfx.smaaFrames++;
+  }
+  else
+  {
+    barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    barrier_image(t, scene, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    copy_whole(t, t->colorImg, scene);
+    barrier_image(t, scene, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+  }
+  g_sfx.sceneFrame = t->cost.frames + 1u;
+  g_sfx.sceneRead = 1;
+  pthread_mutex_unlock(&g_lock);
+}
+
+// Records the HDR pass into t->cmd and answers its picture (TRANSFER_SRC), or VK_NULL_HANDLE when the window
+// is SDR or the pass was refused. `big` is FSR 1's picture (TRANSFER_SRC) or none; the drawn frame is a colour
+// attachment. Both go back to where they were.
+static VkImage hdr_record(struct vk_target* t, VkImage big, u32 dstW, u32 dstH)
+{
+  const VkImageView picture = big ? g_fsr1.view : t->colorView;
+  struct iw4x32_scenefx_hdr how;
+  char err[200] = "";
+
+  if (!g_sfx.space || g_sfx.broken || !scenefx_open(t))
+  {
+    return VK_NULL_HANDLE;
+  }
+  if (g_sfx.hdrPicture != picture || g_sfx.fx.hdr.w != dstW || g_sfx.fx.hdr.h != dstH)
+  {
+    (void)all_done(t);
+    vk_res_queue_idle(t->res);
+    if (!iw4x32_scenefx_hdr_size(&g_sfx.fx, picture, t->colorView, dstW, dstH, err, sizeof(err)))
+    {
+      refuse("HDR: %s", err);
+      g_sfx.broken = 1; // vkwin_frame.c goes back to an SDR window on this
+      return VK_NULL_HANDLE;
+    }
+    g_sfx.hdrPicture = picture;
+  }
+  how.pq = g_sfx.space == 1;
+  how.hasScene = g_sfx.sceneFrame && g_sfx.sceneFrame == t->cost.frames; // the submit counted this frame
+  how.paper = g_sfx.paper;
+  how.peak = g_sfx.peak;
+  if (!g_sfx.sceneRead)
+  {
+    barrier_image(t, g_sfx.fx.scene.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    g_sfx.sceneRead = 1;
+  }
+  if (big)
+  {
+    barrier_image(t, big, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  }
+  barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  (void)iw4x32_scenefx_hdr_record(&g_sfx.fx, t->cmd, &how);
+  barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+  barrier_image(t, g_sfx.fx.hdr.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL,
+                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  g_sfx.hdrFrames++;
+  return g_sfx.fx.hdr.image;
 }
 
 // The frame into the image named by src/vkwin_frame.c - the swap chain's, on the game's window.
@@ -2781,6 +2997,11 @@ int vk_target_blit_to(VkImage dst, u32 index, u32 dstW, u32 dstH, VkSemaphore* d
   frameCmd = t->cmd; // barrier_image records into t->cmd; no frame is open here
   t->cmd = bs->cmd;
   big = fsr1_record(t, dstW, dstH);
+  {
+    VkImage hdr = hdr_record(t, big, dstW, dstH);
+
+    big = hdr ? hdr : big; // window size and TRANSFER_SRC, the same as FSR 1's
+  }
   if (!big)
   {
     barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -2975,21 +3196,26 @@ static int write_set(struct vk_target* t, const struct vk_draw_bind* b, VkDescri
   // The constant blocks of THIS draw: a new copy when the engine changed them since the last draw.
   for (i = 0; i < 2u; i++)
   {
+    // Only the registers this draw's shader can read: the translator accepts no relative addressing, so
+    // that is known, and most shaders read a tenth of the block.
     const float* src = i ? b->psConsts : b->vsConsts;
+    const u32 bytes = (b->constCount[i] < VK_SPIRV_CONSTS ? b->constCount[i] : VK_SPIRV_CONSTS) * 16u;
 
-    if (!t->constCopies[i] || (src && memcmp(t->constLast[i], src, VK_TARGET_CONST_BYTES) != 0))
+    if (!t->constCopies[i] || bytes > t->constLastBytes[i] ||
+        (src && bytes && memcmp(t->constLast[i], src, bytes) != 0))
     {
       u32 to = (t->cur * VK_TARGET_DRAW_SLOTS + t->constCopies[i]) * VK_TARGET_CONST_BYTES;
 
       if (src)
       {
-        memcpy(t->constLast[i], src, VK_TARGET_CONST_BYTES);
+        memcpy(t->constLast[i], src, bytes);
       }
       else
       {
-        memset(t->constLast[i], 0, VK_TARGET_CONST_BYTES);
+        memset(t->constLast[i], 0, bytes);
       }
-      memcpy((char*)t->constMap[i] + to, t->constLast[i], VK_TARGET_CONST_BYTES); // coherent memory
+      memcpy((char*)t->constMap[i] + to, t->constLast[i], bytes); // coherent memory
+      t->constLastBytes[i] = bytes;
       t->constCopies[i]++;
     }
     off[i] = (t->cur * VK_TARGET_DRAW_SLOTS + t->constCopies[i] - 1u) * VK_TARGET_CONST_BYTES;

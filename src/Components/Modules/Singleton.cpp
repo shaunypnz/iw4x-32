@@ -1,6 +1,7 @@
 #include "Singleton.hpp"
 #include "ConnectProtocol.hpp"
 #include "Console.hpp"
+#include "IW4x32Vk.hpp"
 
 #include <version.hpp>
 
@@ -41,6 +42,9 @@ namespace Components
     Console::FreeNativeConsole();
 
     if (Dedicated::IsEnabled()) return;
+
+    // IW4x-32: "Apply now" started this game to change the renderer: the old one closes first
+    IW4x32Vk::WaitForPrevious();
 
     Mutex = CreateMutexA(nullptr, FALSE, "iw4x_mutex");
     FirstInstance = ((INVALID_HANDLE_VALUE != Mutex) && GetLastError() != ERROR_ALREADY_EXISTS);

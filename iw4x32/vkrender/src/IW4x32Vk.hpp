@@ -20,6 +20,13 @@ namespace Components
     // flag that means "ours, or the runtime's".
     static bool Vulkan();
 
+    // IW4x-32: r_backend is not what this start draws with (it was changed since) - only a new start
+    // of the game changes that. Restart() makes one: a new game with the same command line and these
+    // settings (r_backend among them), which waits for this one to be gone (WaitForPrevious), then this one quits.
+    static bool RestartNeeded();
+    static void Restart(const std::vector<std::pair<std::string, std::string>>& settings);
+    static void WaitForPrevious();
+
   private:
     // The registration and the import handover, run from Events::OnDvarInit (see the constructor).
     static void Init();

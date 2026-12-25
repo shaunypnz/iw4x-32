@@ -78,11 +78,15 @@ struct vk_frame
   int attempts;            /* bring-up attempts, so a refusal is repeated at most once a second */
   char why[160];           /* the last refusal, in the words the run says */
   VkSurfaceKHR surface;
+  void* hwnd;              /* IW4x-32: the window the surface was made on */
   VkSwapchainKHR swap;
   VkFormat format;
   VkExtent2D extent;
   VkPresentModeKHR presentMode;
   long vsync;              /* what the engine asked for when this swap chain was built */
+  int hdrAsked;            /* IW4x-32: r_hdr when it was built */
+  int hdrSpace;            /* IW4x-32: what it got: 0 SDR, 1 HDR10, 2 scRGB */
+  PFN_vkSetHdrMetadataEXT vkSetHdrMetadataEXT; /* IW4x-32: optional */
   u32 imageCount;
   VkImage images[VK_FRAME_IMAGES_MAX];
   u32 lastAcquireFailed;
@@ -270,7 +274,7 @@ void vkwin_frame_vsync(int wait)
 }
 
 /* The swap chain and its images are the only objects here; a rebuild drops them and keeps the surface
- * (the surface belongs to the window, which did not change). */
+ * (the surface belongs to the window; frame_follow_window drops it when the window is another one). */
 static void frame_teardown_swap(struct vk_frame* f)
 {
   if (f->swap && f->vkDestroySwapchainKHR)
@@ -284,10 +288,73 @@ static void frame_teardown_swap(struct vk_frame* f)
   f->ready = 0;
 }
 
+/* IW4x-32: a video restart (a server's mod, "Apply now") closes the game's window and opens another. The
+ * surface of the closed one answers SURFACE_LOST for ever: after five of those the frames went through
+ * GDI for the rest of the run, a read-back per frame (RX 9070 at 3072x1728, 2026-12-25: 20-29 fps). So
+ * another window starts from nothing: a new surface, and the Vulkan WSI asked again. */
+static void frame_follow_window(struct vk_frame* f, void* hwnd)
+{
+  struct vk_res* res = vk_res_existing();
+
+  if (!hwnd || !res || f->hwnd == hwnd)
+  {
+    return;
+  }
+  if (f->hwnd)
+  {
+    vk_port_now("vkframe the game's window is another one now (%p, was %p): a new surface", hwnd, f->hwnd);
+    frame_teardown_swap(f);
+    if (f->surface && f->vkDestroySurfaceKHR)
+    {
+      f->vkDestroySurfaceKHR(vk_res_instance_handle(res), f->surface, VK_NULL_HANDLE);
+    }
+    f->surface = VK_NULL_HANDLE;
+    f->wsiCleanFails = 0;
+    f->attempts = 0; /* ask now, not in a second */
+    if (!f->wsiRefuse)
+    {
+      f->noWsi = 0; /* a WSI that threw stays refused: only a clean "no" was about the old window */
+    }
+  }
+  f->hwnd = hwnd;
+}
+
 /* The format to present in. The target draws in vk_target_color_format() and a blit between different
  * formats is only allowed within the same 4-byte class, so the swap chain asks for the target's own
  * format when the window offers it - and when the window offers VK_FORMAT_UNDEFINED (which means
  * "anything"), B8G8R8A8_UNORM is named, which is what the target's A8R8G8B8 is in memory. */
+/* IW4x-32: HDR when r_hdr asks for it and the screen offers it: HDR10 first (what screens take natively),
+ * scRGB otherwise. Not with frame generation, whose frames are SDR. */
+static int hdr_asked(void)
+{
+  return vk_target_hdr_wanted() && !vk_framegen_enabled();
+}
+
+static int pick_hdr(const VkSurfaceFormatKHR* listed, u32 n, VkSurfaceFormatKHR* out)
+{
+  u32 i;
+
+  for (i = 0; i < n; i++)
+  {
+    if (listed[i].colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT &&
+        (listed[i].format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || listed[i].format == VK_FORMAT_A2R10G10B10_UNORM_PACK32))
+    {
+      *out = listed[i];
+      return 1;
+    }
+  }
+  for (i = 0; i < n; i++)
+  {
+    if (listed[i].colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT &&
+        listed[i].format == VK_FORMAT_R16G16B16A16_SFLOAT)
+    {
+      *out = listed[i];
+      return 2;
+    }
+  }
+  return 0;
+}
+
 static int pick_format(struct vk_frame* f, VkSurfaceFormatKHR* out)
 {
   /* IW4x-32: a Wayland desktop on RDNA4 (the owner's RX 9070, 2026-12-13) lists more formats than the
@@ -313,6 +380,26 @@ static int pick_format(struct vk_frame* f, VkSurfaceFormatKHR* out)
   if ((r != VK_SUCCESS && r != VK_INCOMPLETE) || !n)
   {
     return 0;
+  }
+  f->hdrSpace = hdr_asked() ? pick_hdr(listed, n, out) : 0;
+  vk_target_hdr_space(f->hdrSpace);
+  if (f->hdrSpace)
+  {
+    return 1;
+  }
+  {
+    /* IW4x-32: with VK_EXT_swapchain_colorspace the list also names wide-gamut and HDR spaces for the same
+     * formats. An SDR picture goes into sRGB only; a list without it is used as it is. */
+    u32 kept = 0;
+
+    for (i = 0; i < n; i++)
+    {
+      if (listed[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+      {
+        listed[kept++] = listed[i];
+      }
+    }
+    n = kept ? kept : n;
   }
   for (i = 0; i < n; i++)
   {
@@ -787,6 +874,7 @@ static int frame_build(struct vk_frame* f, void* hwnd)
     VK_FRAME_D(vkWaitForFences)
     VK_FRAME_D(vkResetFences)
 #undef VK_FRAME_D
+    f->vkSetHdrMetadataEXT = (PFN_vkSetHdrMetadataEXT)gdpa(device, "vkSetHdrMetadataEXT");
   }
   if (!f->vkCreateWin32SurfaceKHR || !f->vkGetPhysicalDeviceSurfaceCapabilitiesKHR ||
       !f->vkGetPhysicalDeviceSurfaceFormatsKHR || !f->vkCreateSwapchainKHR ||
@@ -875,6 +963,7 @@ static int frame_build(struct vk_frame* f, void* hwnd)
    * capped at the screen's rate whatever the game said): MAILBOX, which does not wait and does not
    * tear, then IMMEDIATE. The frame generator paces its two presents by FIFO's order, so it keeps it. */
   f->vsync = g_vsync;
+  f->hdrAsked = hdr_asked();
   mode = VK_PRESENT_MODE_FIFO_KHR;
   {
     VkPresentModeKHR listed[8];
@@ -1007,6 +1096,34 @@ static int frame_build(struct vk_frame* f, void* hwnd)
     wsi_count_refusal(f);
     return 0;
   }
+  if (f->hdrSpace && f->vkSetHdrMetadataEXT)
+  {
+    /* IW4x-32: what is in the picture: sRGB's primaries, up to the peak the player set */
+    VkHdrMetadataEXT md;
+
+    memset(&md, 0, sizeof(md));
+    md.sType = VK_STRUCTURE_TYPE_HDR_METADATA_EXT;
+    md.displayPrimaryRed.x = 0.64f;
+    md.displayPrimaryRed.y = 0.33f;
+    md.displayPrimaryGreen.x = 0.30f;
+    md.displayPrimaryGreen.y = 0.60f;
+    md.displayPrimaryBlue.x = 0.15f;
+    md.displayPrimaryBlue.y = 0.06f;
+    md.whitePoint.x = 0.3127f;
+    md.whitePoint.y = 0.3290f;
+    md.maxLuminance = vk_target_hdr_peak();
+    md.minLuminance = 0.001f;
+    md.maxContentLightLevel = md.maxLuminance;
+    md.maxFrameAverageLightLevel = md.maxLuminance * 0.5f;
+    f->vkSetHdrMetadataEXT(device, 1, &f->swap, &md);
+  }
+  if (f->hdrAsked || f->hdrSpace)
+  {
+    vk_port_now("vkframe hdr: %s", f->hdrSpace == 1   ? "on, HDR10"
+                                   : f->hdrSpace == 2 ? "on, scRGB"
+                                                      : "asked for, but this screen offers no HDR format - turn HDR on "
+                                                        "in the system's display settings. The picture stays SDR");
+  }
   f->ready = 1;
   f->wsiCleanFails = 0; /* the WSI took the window: whatever it refused before is water under it */
   f->why[0] = 0;
@@ -1097,7 +1214,7 @@ static int frame_show_locked(struct vk_frame* f)
   u32 index = 0;
   char why[128] = "";
 
-  if (f->ready && f->vsync != g_vsync)
+  if (f->ready && (f->vsync != g_vsync || f->hdrAsked != hdr_asked()))
   {
     frame_teardown_swap(f); /* as for a window that changed: built again just below */
   }
@@ -1311,6 +1428,14 @@ int vkwin_frame_present(void)
    * popup policy of vkwin_take_window_import, never a thing to mutate mid-run on this box. */
   frame_witness_window(&g_frame);
   usedWsi = 1;
+  __try
+  {
+    frame_follow_window(&g_frame, vk_d3d9_device_window());
+  }
+  __except (vk_present_guard(GetExceptionInformation()))
+  {
+    g_frame.surface = VK_NULL_HANDLE; /* the old window's objects are lost with it */
+  }
   if (!g_frame.noWsi && !g_frame.wsiRefuse)
   {
     __try
@@ -1421,7 +1546,8 @@ static void vkwin_frame_perf_line(u32 window)
   {
     static struct vk_target_cost was;
     static struct vk_d3d9_cost dwas;
-    static u64 showWas, readWas;
+    static u64 showWas, readWas, upWaitWas;
+    u64 upWait; /* IW4x-32: the first copy of a frame waits for the GPU too: said as that, not as copying */
     struct vk_target_cost c;
     struct vk_d3d9_cost d;
     struct vk_res_counts rc;
@@ -1432,10 +1558,12 @@ static void vkwin_frame_perf_line(u32 window)
     memset(&rc, 0, sizeof(rc));
     vk_res_counts(&rc);
     n = c.frames - was.frames ? c.frames - was.frames : 1u;
+    upWait = rc.upWaitUs - upWaitWas;
+    upWaitWas = rc.upWaitUs;
     printf("IW4X32_VK_COST;frames=%u;gpu_wait_us=%u;draw_us=%u;upload_us=%u;uploads=%u;upload_kb=%u;"
            "sets=%u;splits=%u;srgb_turns=%u;overwrites=%u;ring_full=%u;show_us=%u;show_read_us=%u\n",
-           c.frames - was.frames, (u32)((c.waitUs - was.waitUs) / n), (u32)((c.drawUs - was.drawUs) / n),
-           (u32)((d.uploadUs - dwas.uploadUs) / n), (d.uploads - dwas.uploads) / n,
+           c.frames - was.frames, (u32)((c.waitUs - was.waitUs + upWait) / n), (u32)((c.drawUs - was.drawUs) / n),
+           (u32)((d.uploadUs - dwas.uploadUs > upWait ? d.uploadUs - dwas.uploadUs - upWait : 0u) / n), (d.uploads - dwas.uploads) / n,
            (u32)((d.uploadBytes - dwas.uploadBytes) / n / 1024u), (c.setsMade - was.setsMade) / n,
            c.splits - was.splits, (c.srgbTurns - was.srgbTurns) / n, rc.upOverlaps, rc.upRingWraps, (u32)((g_showUs - showWas) / n),
            (u32)((g_showReadUs - readWas) / n));

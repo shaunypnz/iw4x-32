@@ -18,5 +18,8 @@ namespace Components
 
   private:
     static void CreateSunShadowMapStub(int index, short edge, short count, void* out);
+
+    // r_movingShadows: turns the sun of the frame about to be drawn.
+    static void DrawSceneStub(int client, int* scene, void* viewParms, void* lodParms);
   };
 }

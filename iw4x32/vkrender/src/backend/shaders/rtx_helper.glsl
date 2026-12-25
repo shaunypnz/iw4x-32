@@ -20,7 +20,7 @@ layout(set = 1, binding = 3, rgba16f) readonly uniform image2D rtBefore;
 layout(set = 1, binding = 4, rgba16f) writeonly uniform image2D rtNow;
 layout(set = 0, binding = 1) uniform RtPs { vec4 rtC[256]; };
 
-#define C_DX rtC[240]    // position = w * (ndc.x * DX + ndc.y * DY + D1) + D0, relative to the eye
+#define C_DX rtC[240]    // position = w * (ndc.x * DX + ndc.y * DY + D1) + D0, relative to the eye; .w: rt_rest
 #define C_DY rtC[241]    // .w: which effects, as r_rtEffects
 #define C_D1 rtC[242]    // .w: how far a sun ray goes
 #define C_D0 rtC[243]    // .w: the sun disc's radius over its distance
@@ -84,6 +84,7 @@ void rt_setup(const vec4 frag)
   rtPos = rtAt + rtNormal * (0.1 + rtDist * 0.001);
   rtNoise = fract(52.9829189 * fract(dot(frag.xy + C_AO.w * 5.588238, vec2(0.06711056, 0.00583715))));
   rtOld = rtNew = vec4(-1.0, -1.0, rtDist, 0.0);
+  rtPixel = ivec2(frag.xy);
 }
 
 // The light this place had in the last frame: from the four pixels around where it was, those that show
@@ -96,7 +97,6 @@ void rt_history(const vec4 frag)
   vec4 sum = vec4(0.0);
   vec2 known = vec2(0.0); // how much of the weight knew the sun, and the ambient
 
-  rtPixel = ivec2(frag.xy);
   if (C_PREVEYE.w < 0.5)
   {
     return;
@@ -168,14 +168,36 @@ void basis(const vec3 n, out vec3 a, out vec3 b)
   b = vec3(m, s + n.y * n.y * k, -n.y);
 }
 
+// A pixel whose light has settled over enough frames traces once every C_DX.w frames, its neighbours in the
+// frames between: most of the picture, most of the time (4K on an RX 9070: two thirds of a frame was rays).
+bool rt_rest()
+{
+  int every = int(C_DX.w);
+  int turn = (rtPixel.x & 1) + ((rtPixel.x ^ rtPixel.y) & 1) * 2; // every 2x2 pixels hold every turn
+
+  return every > 1 && rtOld.w > 7.5 && (turn + int(C_AO.w)) % every != 0;
+}
+
+// Can this draw lean on the frames before it at all? What has holes or blends (leaves, glass) cannot, and
+// it covers the screen many times over: it gets the plain number of rays, not a new place's double.
+bool rt_averages()
+{
+  return (int(C_DY.w) & 8) != 0;
+}
+
 // 1 = lit, 0 = in shadow, between them in the soft edge
 float rt_sun()
 {
   vec3 a, b;
-  int rays = max(int(C_SUN.w), 1) * (rtOld.w < 2.5 ? 2 : 1); // a new place has no past to lean on
+  int rays = max(int(C_SUN.w), 1) * (rtOld.w < 2.5 && rt_averages() ? 2 : 1); // a new place has no past to lean on
   float lit = 0.0;
   uint custom;
 
+  if (rtOld.x >= 0.0 && rt_rest())
+  {
+    rtNew.x = rtOld.x;
+    return rtNew.x;
+  }
   basis(C_SUN.xyz, a, b);
   for (int i = 0; i < rays; i++)
   {
@@ -192,10 +214,15 @@ float rt_sun()
 float rt_ao()
 {
   vec3 a, b;
-  int rays = max(int(C_AO.x), 1) * (rtOld.w < 2.5 ? 2 : 1);
+  int rays = max(int(C_AO.x), 1) * (rtOld.w < 2.5 && rt_averages() ? 2 : 1);
   float open = 0.0;
   uint custom;
 
+  if (rtOld.y >= 0.0 && rt_rest())
+  {
+    rtNew.y = rtOld.y;
+    return sqrt(mix(1.0, rtNew.y, C_AO.y));
+  }
   basis(rtNormal, a, b);
   for (int i = 0; i < rays; i++)
   {
@@ -213,14 +240,24 @@ float rt_ao()
 vec4 rt_reflect(const vec3 dir)
 {
   vec3 d = normalize(dir);
-  uint custom;
-  float t = traced(rtPos, d, 0.5 + rtDist * 0.002, 8192.0, 0u, custom);
+  float t = 0.0; // 0 = the sky, below = whatever moves
 
-  if (t < 0.0)
+  // One ray for every 2x2 pixels: the first of them traces, the others read its answer as a difference to
+  // their own 0. The cube is far blurrier than that; the direction it is read in stays each pixel's own.
+  if (((rtPixel.x | rtPixel.y) & 1) == 0)
+  {
+    uint custom;
+
+    t = traced(rtPos, d, 0.5 + rtDist * 0.002, 8192.0, 0u, custom);
+    t = t < 0.0 ? 0.0 : custom == DYNAMIC ? -t : t;
+  }
+  t -= (rtPixel.x & 1) != 0 ? dFdxFine(t) : 0.0;
+  t -= (rtPixel.y & 1) != 0 ? dFdyFine(t) : 0.0;
+  if (t == 0.0)
   {
     return vec4(dir, 1.0); // the sky: the cube has it, infinitely far away
   }
-  if (custom == DYNAMIC)
+  if (t < 0.0)
   {
     return vec4(dir, mix(1.0, 0.5, C_AO.z)); // a player or a vehicle, in front of what the cube shows
   }

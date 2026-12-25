@@ -29,6 +29,11 @@ struct iw4x32_fsr1_con
 };
 extern "C" void vk_target_set_fsr1_policy(int (*policy)(iw4x32_fsr1_con*, unsigned int, unsigned int, unsigned int, unsigned int));
 
+// Its SMAA and HDR output (the same header).
+extern "C" void vk_target_scene_settings(int smaa, int hdr, float paperNits, float peakNits);
+extern "C" void vk_target_scene_done(void);
+extern "C" void vk_target_scene_counts(unsigned int* smaa, unsigned int* hdr, int* space);
+
 namespace Components
 {
   namespace
@@ -63,8 +68,74 @@ namespace Components
       return 1;
     }
 
+    // The viewport of a 3D view, which the engine shrinks by r_scaleViewport and centres. It did that to its
+    // shadow maps too: they were drawn at r_renderScale of their size and read at the full one, so with FSR 1
+    // on every sun shadow lay in the wrong place and slid as the view moved (mp_rust, r_renderScale 0.67).
+    // This is the engine's function (0x140069020) with that one difference: a shadow map is square, or two
+    // squares on top of each other, and keeps its size. The game's own view is always wider than high.
+    constexpr uintptr_t R_GET_VIEWPORT = 0x140069020;
+    constexpr uintptr_t FRAME_VIEWPORT_SCALE = 0x148F0D6E0; // float, r_scaleViewport as this frame draws with it
+    constexpr size_t SOURCE_WHOLE_TARGET = 0x172C;          // 1 = the whole render target, whose size follows it
+    constexpr size_t SOURCE_TARGET_SIZE = 0x1730;
+    constexpr size_t SOURCE_VIEWPORT = 0x1718;              // x, y, width, height
+
+    void R_GetViewport_Hk(void* source, int* out)
+    {
+      const auto* s = static_cast<const char*>(source);
+      if (*reinterpret_cast<const int*>(s + SOURCE_WHOLE_TARGET) == 1)
+      {
+        out[0] = out[1] = 0;
+        std::memcpy(out + 2, s + SOURCE_TARGET_SIZE, 2 * sizeof(int));
+      }
+      else
+      {
+        std::memcpy(out, s + SOURCE_VIEWPORT, 4 * sizeof(int));
+      }
+
+      const float scale = *reinterpret_cast<const float*>(FRAME_VIEWPORT_SCALE);
+      const int w = out[2], h = out[3];
+      if (*reinterpret_cast<const int*>(s + SOURCE_VIEW_MODE) == VIEW_MODE_2D || scale == 1.0f || h >= w) return;
+
+      out[0] += static_cast<int>((1.0f - scale) * static_cast<float>(w) * 0.5f);
+      out[1] += static_cast<int>(static_cast<float>(h) * (1.0f - scale) * 0.5f);
+      out[2] = std::max(static_cast<int>(static_cast<float>(w) * scale), 1);
+      out[3] = std::max(static_cast<int>(static_cast<float>(h) * scale), 1);
+    }
+
     using R_Set2D_t = void(void* source);
     R_Set2D_t* R_Set2D_Original = nullptr;
+
+    // Back from 2D to a 3D view (0x140067410). The engine does not ask for the view's viewport again there,
+    // which only shows when it is a smaller one: the depth pass draws a full-screen 2D quad first and then the
+    // world, so with FSR 1 on the depth was drawn at full size and the scene at r_renderScale. The sky and the
+    // hills failed the depth test behind the enlarged outlines, and the last frame showed through there.
+    // Hooked behind its first test ("is it 3D already?"), before it has touched the stack or any register.
+    constexpr uintptr_t R_SET_3D = 0x14006741D;
+    constexpr size_t R_SET_3D_PROLOGUE = 14; // mov rax, [rcx+0x16B0] (7) + lea rdx, [rcx+0x13C0] (7)
+    constexpr size_t SOURCE_VIEWPORT_CHANGED = 0x1738; // char, the next draw sets the viewport
+    // Machine code, not a C++ function: the engine's callers go on using rcx (the source) after the call, which
+    // no compiler promises to keep. rax is free here, the instruction after this one loads it.
+    void HookSet3D()
+    {
+      auto* const code = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+      if (!code) return;
+
+      std::uint8_t stub[] = {
+        0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,        //  0: mov rax, FRAME_VIEWPORT_SCALE
+        0x81, 0x38, 0x00, 0x00, 0x80, 0x3F,        // 10: cmp dword [rax], 1.0f
+        0x74, 0x07,                                // 16: je 25
+        0xC6, 0x81, 0x38, 0x17, 0x00, 0x00, 0x01,  // 18: mov byte [rcx+SOURCE_VIEWPORT_CHANGED], 1
+        0xFF, 0x25, 0, 0, 0, 0,                    // 25: jmp [the 8 bytes that follow]
+        0, 0, 0, 0, 0, 0, 0, 0,                    // 31: the rest of the engine's function
+      };
+      static_assert(SOURCE_VIEWPORT_CHANGED == 0x1738);
+      std::memcpy(stub + 2, &FRAME_VIEWPORT_SCALE, sizeof(FRAME_VIEWPORT_SCALE));
+      std::memcpy(code, stub, sizeof(stub));
+
+      const void* const rest = Utils::Hook::Detour(R_SET_3D, R_SET_3D_PROLOGUE, static_cast<void*>(code));
+      std::memcpy(code + 31, &rest, sizeof(rest)); // the render thread does not run yet
+      FlushInstructionCache(GetCurrentProcess(), code, sizeof(stub));
+    }
 
     // What the render thread hands the main thread for the marker line. Counted where the pass ran.
     std::atomic<int> passes{0};
@@ -72,6 +143,8 @@ namespace Components
     std::atomic<int> sceneW{0}, sceneH{0}, outW{0}, outH{0};
     std::atomic<int> refused{0}; // a transition we saw but could not upscale (the log says why, once)
     std::atomic<int> backendFrame{0};
+    bool sceneDrawn = false; // render thread only: this frame has a 3D view on our Vulkan renderer
+    Dvar::Var AntiAliasing, Hdr, HdrPaperWhite, HdrPeak;
     D3DVIEWPORT9 pendingVp{}; // render thread only
     bool pending = false;
 
@@ -353,12 +426,35 @@ namespace Components
     // switch - after the post effects (which already follow the scaled rect) and before any 2D.
     constexpr uintptr_t HUD_BEGINS = 0x14004F971;
 
+    std::atomic<unsigned int> hudSwitches{0}, scenesDone{0}; // for the IW4X32_SCENEFX line
+
     void R_Set2D_Hk(void* source)
     {
       const int viewMode = *reinterpret_cast<int*>(static_cast<char*>(source) + SOURCE_VIEW_MODE);
       const auto mode = Upscale::SceneMode();
       const float scale = Upscale::SceneScale();
       IDirect3DDevice9* device = *Game::dx_ptr;
+
+      if (OnVulkan())
+      {
+        // SMAA and HDR need the finished 3D picture without the HUD: the same last switch, for a frame
+        // that drew a 3D view (menus draw none). Told by its caller first: that switch comes with a fresh
+        // state whose view mode is not 2D yet (lab run 2026-12-25: SMAA never ran on the mode alone).
+        if (reinterpret_cast<uintptr_t>(_ReturnAddress()) == HUD_BEGINS)
+        {
+          ++hudSwitches;
+          if (sceneDrawn)
+          {
+            sceneDrawn = false;
+            ++scenesDone;
+            vk_target_scene_done();
+          }
+        }
+        else if (viewMode != VIEW_MODE_2D)
+        {
+          sceneDrawn = true;
+        }
+      }
 
       if (device && scale < 1.0f && mode != Upscale::MODE_OFF && !OnVulkan())
       {
@@ -441,6 +537,25 @@ namespace Components
     {
       Utils::Hook::Call<void(Game::GfxWindowParms*)>(R_SET_WND_PARMS)(parms);
 
+      // "Full Screen" on our Vulkan renderer: a borderless window over the whole monitor, the r_mode
+      // picture scaled onto it. There is no exclusive mode switch there, so the stock window stayed
+      // r_mode small in the corner of a bigger desktop (a 4K screen at 1920x1080, 2026-12-25).
+      const int modeW = parms->displayWidth, modeH = parms->displayHeight;
+      const bool full = parms->displayMode == 0 && IW4x32Vk::Vulkan() && modeW > 0 && modeH > 0;
+      if (full)
+      {
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        if (GetMonitorInfoA(MonitorFromPoint({parms->x, parms->y}, MONITOR_DEFAULTTOPRIMARY), &monitor))
+        {
+          parms->x = monitor.rcMonitor.left;
+          parms->y = monitor.rcMonitor.top;
+          parms->sceneWidth = parms->displayWidth = monitor.rcMonitor.right - monitor.rcMonitor.left;
+          parms->sceneHeight = parms->displayHeight = monitor.rcMonitor.bottom - monitor.rcMonitor.top;
+        }
+        parms->displayMode = 1;
+      }
+
       if (parms->displayMode == 1 && WindowSizeDvar.get<Game::dvar_t*>())
       {
         int w = 0, h = 0;
@@ -457,7 +572,8 @@ namespace Components
       if (!Upscale::RenderScale.get<Game::dvar_t*>()) return;
       float scale = Upscale::SceneScale();
       const bool smaller = scale < 1.0f - 1e-3f && IW4x32Vk::Vulkan() && Enlarges(Upscale::SceneMode());
-      if (scale <= 1.0f + 1e-3f && !smaller) return;
+      if (scale < 1.0f && !smaller) scale = 1.0f;
+      if (!full && scale <= 1.0f + 1e-3f && !smaller) return;
       if (parms->displayMode == 0)
       {
         ssaaRefusal = "exclusive fullscreen (r_displayMode 0) has no backbuffer bigger than its mode - use 1 or 2";
@@ -466,9 +582,10 @@ namespace Components
 
       const int dispW = parms->displayWidth, dispH = parms->displayHeight;
       if (dispW <= 0 || dispH <= 0) return;
-      scale = std::min({scale, static_cast<float>(SSAA_MAX_SIDE) / dispW, static_cast<float>(SSAA_MAX_SIDE) / dispH});
-      const int bigW = static_cast<int>(dispW * scale + 0.5f), bigH = static_cast<int>(dispH * scale + 0.5f);
-      if (smaller ? (bigW < 320 || bigH < 200) : (bigW <= dispW || bigH <= dispH)) return;
+      const int baseW = full ? modeW : dispW, baseH = full ? modeH : dispH;
+      scale = std::min({scale, static_cast<float>(SSAA_MAX_SIDE) / baseW, static_cast<float>(SSAA_MAX_SIDE) / baseH});
+      const int bigW = static_cast<int>(baseW * scale + 0.5f), bigH = static_cast<int>(baseH * scale + 0.5f);
+      if (full ? (bigW < 320 || bigH < 200 || (bigW == dispW && bigH == dispH)) : smaller ? (bigW < 320 || bigH < 200) : (bigW <= dispW || bigH <= dispH)) return;
 
       ssaa.outW = dispW;
       ssaa.outH = dispH;
@@ -627,7 +744,7 @@ namespace Components
 
       const auto mode = Upscale::SceneMode();
       const float scale = Upscale::SceneScale();
-      if (ssaa.on)
+      if (ssaa.on && ssaa.scale != 1.0f)
       {
         const char* what = ssaa.scale > 1.0f ? "SSAA" : mode == Upscale::MODE_FSR1 ? "FSR 1" : "Bilinear";
         std::snprintf(label, sizeof(label), "%s  |  %s %d%%", backend, what, static_cast<int>(ssaa.scale * 100.0f + 0.5f));
@@ -649,11 +766,24 @@ namespace Components
     if (Dedicated::IsEnabled()) return;
 
     R_Set2D_Original = Utils::Hook::Detour(R_SET_2D, R_SET_2D_PROLOGUE, &R_Set2D_Hk);
+    // `cmp dword [rcx+0x172C], 1` is its first instruction: anything else there is not the function above.
+    if (std::memcmp(reinterpret_cast<const void*>(R_GET_VIEWPORT), "\x83\xB9\x2C\x17\x00\x00\x01", 7) == 0)
+      Utils::Hook(R_GET_VIEWPORT, R_GetViewport_Hk, HOOK_JUMP).install()->quick();
+    if (std::memcmp(reinterpret_cast<const void*>(R_SET_3D), "\x48\x8B\x81\xB0\x16\x00\x00\x48\x8D\x91\xC0\x13\x00\x00", 14) == 0)
+      HookSet3D();
     Utils::Hook(R_SET_WND_PARMS_CALL, R_SetWndParms_Hk, HOOK_CALL).install()->quick();
     Events::OnDvarInit([]
     {
       WindowSizeDvar = Dvar::Register<const char*>("r_windowSize", "", Game::DVAR_ARCHIVE,
                                                    "Borderless window size, WxH (empty: the whole monitor) - for scaled desktops (r_displayMode 1, vid_restart)");
+      AntiAliasing = Dvar::Register<int>("r_aa", 0, 0, 1, Game::DVAR_ARCHIVE,
+                                         "Edge smoothing on the Vulkan renderer: 0 off, 1 SMAA (the HUD stays sharp)");
+      Hdr = Dvar::Register<int>("r_hdr", 0, 0, 1, Game::DVAR_ARCHIVE,
+                                "HDR output on the Vulkan renderer, when the screen and the system have it on");
+      HdrPaperWhite = Dvar::Register<int>("r_hdrPaperWhite", 200, 80, 500, Game::DVAR_ARCHIVE,
+                                          "HDR: brightness of the HUD and of plain white, in nits");
+      HdrPeak = Dvar::Register<int>("r_hdrPeak", 1000, 200, 4000, Game::DVAR_ARCHIVE,
+                                    "HDR: the brightest your screen goes, in nits");
     });
     Utils::Hook(SWAP_PRESENT, UpscalePass_PresentStub, HOOK_JUMP).install()->quick();
     vk_target_set_fsr1_policy(Fsr1Policy);
@@ -663,6 +793,7 @@ namespace Components
     {
       SsaaDownsample(device);
       ++backendFrame;
+      sceneDrawn = false;
       pending = false; // a scaled view left unfinished does not carry into the next frame
     });
 
@@ -680,6 +811,22 @@ namespace Components
       if (*sv != want) *sv = want;
       lastMode = mode;
     }, Scheduler::Pipeline::MAIN);
+
+    // SMAA and HDR follow their settings at once; once every 10 s with either on, the line that says they ran.
+    Scheduler::Loop([]
+    {
+      if (!HdrPeak.get<Game::dvar_t*>()) return;
+      const int aa = AntiAliasing.get<int>(), hdr = Hdr.get<int>();
+      vk_target_scene_settings(aa, hdr, static_cast<float>(HdrPaperWhite.get<int>()), static_cast<float>(HdrPeak.get<int>()));
+
+      static int beat = 0;
+      if (!OnVulkan() || (!aa && !hdr) || ++beat % 20) return;
+      unsigned int smaaFrames = 0, hdrFrames = 0;
+      int space = 0;
+      vk_target_scene_counts(&smaaFrames, &hdrFrames, &space);
+      Logger::Print("IW4X32_SCENEFX;smaa={};hdr={};output={};switches={};scenes={}\n", smaaFrames, hdrFrames,
+                    space == 1 ? "hdr10" : space == 2 ? "scrgb" : "sdr", hudSwitches.load(), scenesDone.load());
+    }, Scheduler::Pipeline::MAIN, 500ms);
 
     // The main menu (not in a match) says which renderer is drawing it, bottom left above the version.
     Scheduler::Loop([]

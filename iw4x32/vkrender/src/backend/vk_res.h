@@ -199,6 +199,7 @@ struct vk_res_counts
   u32 arenaBytes; // the staging buffer's size right now
   u32 upFlushes;   // IW4x-32 (task 1075): upload-batch submissions (all the epoch's copies in one)
   u32 upOverlaps;  // copies that overwrote bytes the same batch had already written
+  u64 upWaitUs;    // IW4x-32: waiting for the GPU to finish an older batch - GPU time, not copying
   u32 upRingWraps; // ring wraps that had to wait for the batch still reading the bytes ahead
   u32 objectBytes; // the bytes of every live object (the mip chains included)
   u32 memStalls;  // times the device said "out of memory" and this layer stopped making objects

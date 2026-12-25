@@ -102,6 +102,44 @@ EOF
     sign
 }
 
+# menu_keys <kit> <out> <keys> [args]: the start menu in a real terminal (a pty), those keys pressed one by one
+menu_keys() {
+    local k=$1 out=$2 keys=$3; shift 3
+    if [ "$IMPL" = py ]; then set -- python3 "$k/files/iw4x32.py" "$@"; else set -- "$PWSH" -NoProfile -File "$k/files/iw4x32.ps1" "$@"; fi
+    MENU_KEYS=$keys TERM=xterm IW4X32_GAME="$GAME" IW4X32_NO_MENU=0 IW4X32_NO_START=1 python3 - "$out" "$@" <<'EOF'
+import os, pty, re, select, sys, time
+out, cmd, keys = sys.argv[1], sys.argv[2:], list(os.environ["MENU_KEYS"])
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(cmd[0], cmd)
+buf, seen, end = b"", 0, time.time() + 60
+while time.time() < end:
+    if select.select([fd], [], [], 0.2)[0]:
+        try:
+            d = os.read(fd, 65536)
+        except OSError:
+            break
+        if not d:
+            break
+        buf += d
+        if b"\x1b[6n" in d:
+            os.write(fd, b"\x1b[1;1R")             # pwsh asks the terminal where its cursor is
+    asked = len(re.findall(rb"Press 1-7", buf))
+    if keys and asked > seen:
+        seen = asked
+        time.sleep(0.5)
+        os.write(fd, keys.pop(0).encode())
+    if b"Press Enter to close" in buf:
+        os.write(fd, b"\r")
+try:
+    os.kill(pid, 9)
+except OSError:
+    pass
+t = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b[=>]", b"", buf).replace(b"\r", b"")
+open(out, "wb").write(t)
+EOF
+}
+
 # ---- the kit as a player extracts it --------------------------------------------------------------------------------
 KIT0=$T/kit0
 cp -a "$KIT_SRC" "$KIT0"
@@ -179,6 +217,28 @@ for IMPL in "${IMPLS[@]}"; do
     [ ! -f "$GAME/launcher-args.txt" ] && ok "second start: the official launcher is not run" || bad "second start ran the launcher"
     hasnt "$R/2.out" "downloading" "second start downloads nothing"
     has "$R/2.out" "command:" "second start starts the game"
+
+    # 2b. the renderer: --renderer for one start; the start menu's [7] (pressed here in a real terminal) writes the
+    # game's own config, changes nothing else in it, and wins over a shortcut's own +set
+    run "$K" "$R/2b.out" --play --renderer vulkan-rt +connect 1.2.3.4
+    has "$R/2b.out" "+set r_backend vulkan +set r_rtEffects 7 +connect 1.2.3.4" "renderer: --renderer vulkan-rt reaches the game, first"
+    run "$K" "$R/2c.out" --play +set r_backend vulkan
+    has "$R/2c.out" "+set r_backend vulkan" "renderer: a shortcut's own +set is passed on"
+    mkdir -p "$GAME/players"
+    printf 'seta name "Caf\351"\r\nseta r_backend "d3d9"\r\nseta r_rtEffects "3"\r\nseta r_mode "1920x1080"' > "$GAME/players/iw4x_config.cfg"
+    menu_keys "$K" "$R/2d.out" 71 +set r_backend d3d9 +set cg_blood 1
+    has "$R/2d.out" "[7] Renderer: Direct3D 9" "renderer: the menu shows what the game's config says"
+    has "$R/2d.out" "[7] Renderer: Vulkan " "renderer: 7 goes to Vulkan"
+    has "$R/2d.out" "+set r_backend vulkan +set r_rtEffects 0 +set cg_blood 1" "renderer: the choice wins over the shortcut's, the rest stays"
+    printf 'seta name "Caf\351"\r\nseta r_backend "vulkan"\r\nseta r_rtEffects "0"\r\nseta r_mode "1920x1080"' > "$R/2d.want"
+    same "$GAME/players/iw4x_config.cfg" "$R/2d.want" "renderer: only its two lines of the game's config changed"
+    menu_keys "$K" "$R/2e.out" 71
+    has "$R/2e.out" "[7] Renderer: Vulkan + ray tracing" "renderer: the next 7 adds ray tracing"
+    menu_keys "$K" "$R/2f.out" 71
+    grep -q 'r_backend "d3d9"' "$GAME/players/iw4x_config.cfg" && ok "renderer: and back to Direct3D 9" || bad "renderer: not back to Direct3D 9"
+    menu_keys "$K" "$R/2g.out" 1
+    grep "command:" "$R/2g.out" | grep -q r_backend && bad "renderer: passed though nobody changed it" || ok "renderer: not touched when nobody presses 7"
+    rm -rf "$GAME/players"
 
     # 3. the IW4x launcher's file check put the official dll back
     printf '%s' "$OFF" > "$GAME/iw4x.dll"

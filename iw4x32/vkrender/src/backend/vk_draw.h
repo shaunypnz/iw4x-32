@@ -97,6 +97,7 @@ struct vk_draw_bind
   u32 ss[VK_DRAW_MAX_SAMPLERS][14];         // their sampler states (the VkSampler key)
   const float* vsConsts; // VK_SPIRV_CONSTS vec4s, or NULL when nothing was ever set
   const float* psConsts;
+  u32 constCount[2];    // IW4x-32: how many of those vec4s this draw's two shaders can read
   u32 constsEpoch;      // counts every SetVertexShaderConstantF / SetPixelShaderConstantF: the
                        // target layer re-uploads the two uniform blocks when this moved
   u32 stencilRef;

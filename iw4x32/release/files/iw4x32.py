@@ -13,6 +13,7 @@ this file. IW4x-32.sh runs it. Windows: iw4x32.ps1 next to it does the same step
   --no-update  skip the update check     --dry  only print what would be started
   --self-test  check this launcher's own logic (setup, the x64 gates, updates); starts no game
   --direct     Steam install: only the game's own Proton, never the official launcher as the fallback
+  --renderer d3d9|vulkan|vulkan-rt      what draws this start (the start menu's [7] keeps it)
   --slots N    host this many players (up to what files/iw4x.dll is built for)
   anything else goes to the game, e.g.  +connect 1.2.3.4:28960
 
@@ -116,6 +117,7 @@ class Opts:
     game_args = []
     warned = False
     detached = False
+    renderer = None                      # picked for this start: an index into RENDERERS
     slots = None                         # this start only: --slots (files/slots.txt is the standing choice)
 
 
@@ -143,6 +145,9 @@ def parse(argv):
                 O.setup_path = argv[i]
         elif a == "--no-update":
             O.no_update = True
+        elif a == "--renderer" and i + 1 < len(argv) and argv[i + 1] in [r[0] for r in RENDERERS]:
+            i += 1
+            O.renderer = [r[0] for r in RENDERERS].index(argv[i])
         elif a == "--slots" and i + 1 < len(argv) and argv[i + 1].isdigit():
             i += 1
             O.slots = int(argv[i])       # IW4x-32: host this many players (ask_slots keeps it on the ladder)
@@ -851,6 +856,11 @@ def shortcut_entries():
             ("iw4x32-vanilla.desktop", "IW4x (vanilla)", "The official IW4x", " --vanilla")]
 
 
+def exec_quote(p):
+    """a path for a menu entry's Exec= line: its own quoting rules, not the shell's (double quotes only)"""
+    return '"' + re.sub(r'(["`$])', r"\\\\\1", p.replace("\\", "\\" * 4)).replace("%", "%%") + '"'
+
+
 def make_shortcuts():
     if os.environ.get("IW4X32_NO_SHORTCUTS") == "1":
         return
@@ -862,7 +872,7 @@ def make_shortcuts():
             keep.add(f)
             with open(os.path.join(apps_dir(), f), "w") as out:
                 out.write(f"[Desktop Entry]\nType=Application\nVersion=1.0\nName={name}\nComment={comment}\n"
-                          f"Exec=sh {shlex.quote(sh)}{arg}\nPath={GAME}\nTerminal=true\nCategories=Game;\n")
+                          f"Exec=sh {exec_quote(sh)}{arg}\nPath={GAME}\nTerminal=true\nCategories=Game;\n")
         for f in DESKTOP:                                       # older kits' entries (the 32-bit native ones too)
             if f not in keep and os.path.exists(os.path.join(apps_dir(), f)):
                 os.remove(os.path.join(apps_dir(), f))
@@ -1002,6 +1012,67 @@ def save_slots(n):
             pass
 
 
+# IW4x-32: the renderer. The game's own config is the one place it is kept, so the start menu and the game's
+# Options > IW4X-32 GRAPHICS page always show the same thing.
+RENDERERS = [("d3d9", "Direct3D 9", {"r_backend": "d3d9"}),
+             ("vulkan", "Vulkan", {"r_backend": "vulkan", "r_rtEffects": "0"}),
+             ("vulkan-rt", "Vulkan + ray tracing", {"r_backend": "vulkan", "r_rtEffects": "7"})]
+
+
+def game_setting(name, text):
+    m = re.findall(rf'^\s*seta?\s+{name}\s+"?([^"\r\n]*)"?', text, re.M | re.I)
+    return m[-1].strip() if m else ""
+
+
+def read_renderer():
+    """index into RENDERERS of what the game starts with"""
+    if O.renderer is not None:
+        return O.renderer
+    try:
+        t = open(G("players/iw4x_config.cfg"), encoding="latin-1", newline="").read()
+    except OSError:
+        t = ""
+    a = O.game_args                                      # a shortcut's own +set wins over the config, in the game too
+    t += "".join(f"\nseta {a[i + 1]} {a[i + 2]}" for i in range(len(a) - 2) if a[i].lower() in ("+set", "+seta"))
+    if game_setting("r_backend", t).lower() != "vulkan":
+        return 0
+    return 2 if game_setting("r_rtEffects", t) not in ("", "0") else 1
+
+
+def save_renderer(i):
+    """into the game's config; without one yet (never started) it goes with this start and the game saves it"""
+    O.renderer = i
+    cfg = G("players/iw4x_config.cfg")
+    if O.dry:
+        return
+    try:
+        t = open(cfg, encoding="latin-1", newline="").read()
+        for name, value in RENDERERS[i][2].items():
+            t, n = re.subn(rf'^([ \t]*seta?[ \t]+{name}[ \t]+)[^\r\n]*', rf'\g<1>"{value}"', t, flags=re.M | re.I)
+            if not n:
+                t += ("" if not t or t.endswith("\n") else "\r\n") + f'seta {name} "{value}"\r\n'
+        tmp = cfg + ".iw4x32"
+        with open(tmp, "w", encoding="latin-1", newline="") as f:
+            f.write(t)
+        os.replace(tmp, cfg)
+    except OSError:
+        pass
+
+
+def start_args():
+    """the game's arguments: a renderer picked for this start first, and a shortcut's own +set of it gone"""
+    if O.renderer is None:
+        return O.game_args
+    a, rest, i = O.game_args, [], 0
+    while i < len(a):
+        if a[i].lower() in ("+set", "+seta") and i + 2 < len(a) and a[i + 1].lower() in ("r_backend", "r_rteffects"):
+            i += 3
+            continue
+        rest.append(a[i])
+        i += 1
+    return [x for name, value in RENDERERS[O.renderer][2].items() for x in ("+set", name, value)] + rest
+
+
 def ask_slots(default):
     """how many players this server holds. --slots is the answer without a menu; a terminal is asked once and
     any answer off the ladder (or no answer) keeps the default - asking must never stop a server starting."""
@@ -1063,17 +1134,25 @@ def select_mode():
               f"  [4] Host a normal IW4x server (port {O.port})",
               "  [5] Uninstall IW4x-32",
               "  [6] Game crashed / stuck?  closes what is left of it, so Steam can start it again"]
+    rend = read_renderer()
     print(f"\n  IW4x-32 {installed_version()} (x64) - Modern Warfare 2 with up to {PLAYERS} players\n  game: {GAME}")
     print(f"  {version_status()}\n")
     for l in lines_:
         print(l)
     d = MODES.index(read_mode())
-    print(f"  Press 1-{len(lines_)} - or wait: [{d + 1}] starts in 5 s ", end="", flush=True)
-    try:
-        c = read_key(5, "\r\n123456")
-    except Exception:                                   # no real terminal: a line, then
-        c = sys.stdin.readline().strip()[:1].lower() if select.select([sys.stdin], [], [], 5)[0] else ""
-    print(c if c.isdigit() else "")
+    wait = 5
+    while True:
+        print(f"  [7] Renderer: {RENDERERS[rend][1]}   (7 changes it)")
+        print(f"  Press 1-7 - or wait: [{d + 1}] starts in {wait} s ", end="", flush=True)
+        try:
+            c = read_key(wait, "\r\n1234567")
+        except Exception:                               # no real terminal: a line, then
+            c = sys.stdin.readline().strip()[:1].lower() if select.select([sys.stdin], [], [], wait)[0] else ""
+        print(c if c.isdigit() else "")
+        if c != "7":
+            break
+        rend, wait = (rend + 1) % len(RENDERERS), 15     # time to look, and to press 7 again
+        save_renderer(rend)
     mode = MODES[int(c) - 1] if c.isdigit() and 1 <= int(c) <= len(lines_) else MODES[d]
     if mode in MODES[:4]:
         try:
@@ -1224,6 +1303,7 @@ def start_game():
     official launcher when Steam has not made those yet, or with Wine outside a Steam library. Never through Steam's
     Play / -applaunch: that starts Steam's iw4mp.exe, plain MW2. Without steam_appid.txt / SteamAppId Steam takes over
     and does the same."""
+    args = start_args()
     if not os.path.isfile(G(X64_EXE)):
         say(f"ERROR: no {X64_EXE} in {GAME} - run ./IW4x-32.sh --setup")
         return 1
@@ -1234,7 +1314,7 @@ def start_game():
             say("ERROR: wine is not installed (Debian/Ubuntu: sudo apt install wine)")
             return 1
         say("starting IW4x-32 with Wine" + (f" (prefix {os.environ['WINEPREFIX']})" if os.environ.get("WINEPREFIX") else ""))
-        return run(["wine", X64_EXE] + O.game_args, cwd=GAME, env=dict(os.environ, SteamAppId="10190", SteamGameId="10190"))
+        return run(["wine", X64_EXE] + args, cwd=GAME, env=dict(os.environ, SteamAppId="10190", SteamGameId="10190"))
     appid, compat = steam_app()
     info = open(f"{compat}/config_info", errors="replace").read().splitlines() if compat and os.path.isfile(f"{compat}/config_info") else []
     proton = next((re.sub(r"/(files|dist)/share/fonts/?$", "", l) for l in info if re.search(r"/share/fonts/?$", l)), "")
@@ -1247,14 +1327,14 @@ def start_game():
         # --skip-remote: no file check, so IW4x-32's iw4x.dll stays in; the launcher finds a Proton and makes the prefix
         say("starting IW4x-32 with the official IW4x launcher (this game's own Proton is not set up yet)")
         O.detached = True
-        extra = [x for a in O.game_args for x in ("--game-args", a)]
+        extra = [x for a in args for x in ("--game-args", a)]
         return run([launcher, "--skip-remote", "--no-self-update", "--no-shortcuts", "--no-connect-protocol",
                     "--game-exe", X64_EXE] + extra, cwd=GAME)
     steam = steam_dirs()[0] if steam_dirs() else proton.split("/steamapps/common/")[0]
     say(f"starting IW4x-32 with {info[0] if info else 'Proton'} in the game's own prefix")
     env = dict(os.environ, STEAM_COMPAT_DATA_PATH=compat, STEAM_COMPAT_CLIENT_INSTALL_PATH=steam,
                SteamAppId=appid, SteamGameId=appid)
-    return run([f"{proton}/proton", "run", G(X64_EXE)] + O.game_args, cwd=GAME, env=env)
+    return run([f"{proton}/proton", "run", G(X64_EXE)] + args, cwd=GAME, env=env)
 
 
 def start_server(slots, cfg, label):

@@ -847,13 +847,16 @@ static void build_key(struct key* k, const struct vk_shader_prog* vs, const stru
 static u64 key_hash(const struct key* k)
 {
   const u8* b = (const u8*)k;
-  u64 h = 0xCBF29CE484222325ull;
+  u64 h = 0xCBF29CE484222325ull, v;
   size_t i;
 
-  for (i = 0; i < sizeof(*k); i++)
+  // IW4x-32: eight bytes a step, not one: this runs for every draw.
+  _Static_assert(sizeof(*k) % 8u == 0u, "the state key is whole 8-byte words");
+  for (i = 0; i < sizeof(*k); i += 8u)
   {
-    h ^= b[i];
-    h *= 0x100000001B3ull;
+    memcpy(&v, b + i, 8u);
+    h = (h ^ v) * 0x9E3779B97F4A7C15ull;
+    h ^= h >> 32;
   }
   return h;
 }
@@ -1309,6 +1312,12 @@ int vk_draw_resolve(u32 primitiveType, u32 primitiveCount, int indexed, u32 upSt
   out->vsConsts = g_st.consts[0][0];
   out->psConsts = g_st.consts[1][0];
   out->constsEpoch = g_st.constsEpoch;
+  out->constCount[0] = vk_shader_of(g_st.vsObj)->info.constCount;
+  out->constCount[1] = VK_SPIRV_CONSTS; // a traced draw has the light's own values at the end of the block
+  if (!e->key.rt)
+  {
+    out->constCount[1] = (g_st.psObj ? vk_shader_of(g_st.psObj) : vk_shader_null_ps())->info.constCount;
+  }
   out->stencilRef = g_st.rs[RS_STENCILREF];
   out->shadowMask = e->key.shadowMask;
   out->scissorTest = g_st.rs[RS_SCISSORTESTENABLE] != 0;

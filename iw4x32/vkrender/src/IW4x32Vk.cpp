@@ -26,6 +26,9 @@ namespace Components
   const char* const IW4x32Vk::BACKENDS[3] = {"d3d9", "vulkan", nullptr};
 
   static Dvar::Var RBackend;
+  // IW4x-32: what this start draws with, fixed at the renderer's first question: the page can change
+  // r_backend at any time, and a vid_restart must not swap renderers under a running game.
+  static int RBackendRunning = -1;
   static bool RBackendUp = false;   // IW4x-32: set once r_backend is registered (Events::OnDvarInit)
   // IW4x-32: r_shadowQuality - 0 stock (the game's own map and filter), 1/2 a bigger sun map (2048/
   // 4096) with PCF, 3 the PCSS blocker search and penumbra on top of the 4096 map.
@@ -60,7 +63,15 @@ namespace Components
     // here at load time would read the default of a dvar the player already overrode.
     int IW4x32VkWanted()
     {
-      return IW4x32Vk::Vulkan() ? 1 : 0;
+      const bool vulkan = IW4x32Vk::Vulkan();
+
+      if (RBackendUp && RBackendRunning < 0)
+      {
+        RBackendRunning = vulkan ? 1 : 0;
+        Logger::Print("r_backend: this start draws with {}\n", vulkan ? "vulkan" : "d3d9");
+      }
+
+      return vulkan ? 1 : 0;
     }
 
     // IW4x-32: the renderer's question at its sun-shadow path - the dvar's level, asked at the call
@@ -105,6 +116,9 @@ namespace Components
     if (!RBackendUp)
       return false;
 
+    if (RBackendRunning >= 0)
+      return RBackendRunning == 1;
+
     const char* dvar = RBackend.get<const char*>();
     const char* asked = RBackendCmdLine ? RBackendCmdLine : dvar;
 
@@ -118,6 +132,94 @@ namespace Components
     }
 
     return strcmp(asked, BACKENDS[1]) == 0;
+  }
+
+  bool IW4x32Vk::RestartNeeded()
+  {
+    return RBackendRunning >= 0 && (strcmp(RBackend.get<const char*>(), BACKENDS[1]) == 0) != (RBackendRunning == 1);
+  }
+
+  void IW4x32Vk::Restart(const std::vector<std::pair<std::string, std::string>>& settings)
+  {
+    char exe[MAX_PATH]{};
+    const auto length = GetModuleFileNameA(nullptr, exe, sizeof(exe));
+
+    if (length == 0 || length >= sizeof(exe))
+    {
+      Logger::Print("r_backend: cannot find the game's own exe ({}) - close the game and start it again\n", GetLastError());
+      return;
+    }
+
+    // The same command line with the settings' new values in front and their old ones gone (a shortcut's
+    // own +set would win over the player's choice). In front: a +set's value runs to the next `+`, so
+    // the end of the line, behind a connect URL, is no place for them.
+    std::string line = GetCommandLineA();
+    std::size_t end = 0;
+
+    for (bool quoted = false; end < line.size() && (quoted || (line[end] != ' ' && line[end] != '\t')); end++)
+      if (line[end] == '"')
+        quoted = !quoted;
+
+    std::string rest = line.substr(end);
+    line = std::format("\"{}\"", exe);
+
+    for (const auto& [name, value] : settings)
+    {
+      const std::regex old("\\s\\+?seta?\\s+\"?" + name + "\"?\\s+(\"[^\"]*\"|[^\\s\"]+)(?=\\s|$)", std::regex::icase);
+      rest = std::regex_replace(rest, old, "");
+      line += std::format(" +set {} {}", name, value);
+    }
+
+    line += rest;
+
+    // The new game asks for the mutex and the window only after this process is gone.
+    SetEnvironmentVariableA("IW4X32_WAIT_PID", std::to_string(GetCurrentProcessId()).c_str());
+
+    STARTUPINFOA startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    const auto start = [&](DWORD flags)
+    {
+      auto buffer = line;
+      return CreateProcessA(exe, buffer.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &startup, &process) != FALSE;
+    };
+
+    const bool started = start(CREATE_BREAKAWAY_FROM_JOB) || start(0);
+    const auto error = GetLastError();
+    SetEnvironmentVariableA("IW4X32_WAIT_PID", nullptr);
+
+    if (!started)
+    {
+      Logger::Print("r_backend: the game could not start itself again ({}) - close it and start it by hand\n", error);
+      return;
+    }
+
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    Logger::Print("r_backend: restarting the game with the {} renderer\n", RBackend.get<const char*>());
+    Game::Com_Quit_f();
+  }
+
+  void IW4x32Vk::WaitForPrevious()
+  {
+    char text[32]{};
+
+    if (GetEnvironmentVariableA("IW4X32_WAIT_PID", text, sizeof(text)) == 0)
+      return;
+
+    SetEnvironmentVariableA("IW4X32_WAIT_PID", nullptr);
+
+    if (const auto process = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, FALSE, strtoul(text, nullptr, 10)))
+    {
+      // It quits by itself; one that hangs on the way out would leave the player with no game at all.
+      if (WaitForSingleObject(process, 20000) == WAIT_TIMEOUT)
+      {
+        TerminateProcess(process, 0);
+        WaitForSingleObject(process, 3000);
+      }
+
+      CloseHandle(process);
+    }
   }
 
   void** IW4x32Vk::ImportSlot(HMODULE module_handle, const char* module, const char* function)

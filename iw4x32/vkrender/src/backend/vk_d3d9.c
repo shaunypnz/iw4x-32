@@ -270,7 +270,9 @@ static struct vk_d3d9_obj* g_d3d9;   // the object Direct3DCreate9 returns (0x06
 static struct vk_d3d9_obj* g_device; // CreateDevice's answer (0x066DEF88's object), NULL until it answers
 // One lock's worth of memory is ceiling-bounded: a bigger request is refused out loud rather than
 // answering with a buffer that will not hold the frame.
-#define VKD9_LOCK_MAX (32u * 1024u * 1024u)
+// IW4x-32: it was 32 MB: a 3072x1728 screen at 150 % render scale asks 46 for one surface, was refused, and
+// the game crashed at its start on the NULL. This holds 8K at 200 %.
+#define VKD9_LOCK_MAX (576u * 1024u * 1024u)
 static u32 g_locks;    // locks answered from the objects' memory
 static u32 g_lockPeak; // the biggest one
 // What all of those mirrors add up to right now: the engine's own texture memory is what it asks us
@@ -302,18 +304,34 @@ static u32 g_deviceWidth, g_deviceHeight; // the extent CreateDevice / Reset was
 static void* g_deviceWindow;           // the HWND the engine handed its device (guest handle)
 
 // The row of an (interface, slot) pair, or -1 when the file lists no method for it.
+// IW4x-32: every call of the game asks this, so the answers are kept: the search went through half the
+// file's 325 rows each time. 0 = not asked yet; two threads that ask at once store the same answer.
+#define VK_D3D9_IFACES 32u
+#define VK_D3D9_IFACE_SLOTS 256u
 static int vk_d3d9_row(u32 iface, u32 slot)
 {
+  static short known[VK_D3D9_IFACES][VK_D3D9_IFACE_SLOTS]; // row + 2, so 1 = the file lists none
+  const int keep = iface < VK_D3D9_IFACES && slot < VK_D3D9_IFACE_SLOTS;
+  int row = -1;
   u32 i;
 
+  if (keep && known[iface][slot])
+  {
+    return known[iface][slot] - 2;
+  }
   for (i = 0; i < VK_D3D9_ROW_COUNT; i++)
   {
     if (vk_d3d9_slot_rows[i].iface == iface && vk_d3d9_slot_rows[i].slot == slot)
     {
-      return (int)i;
+      row = (int)i;
+      break;
     }
   }
-  return -1;
+  if (keep)
+  {
+    known[iface][slot] = (short)(row + 2);
+  }
+  return row;
 }
 
 // Which object the engine called this on. Every object this file hands out lives in one of the
@@ -1594,7 +1612,14 @@ static void vk_d3d9_draw_record(u32 type, u32 primCount, int indexed, u32 upStri
 
   if (!vk_draw_resolve(type, primCount, indexed, upStride, &b))
   {
-    vk_draw_report(); // the pipeline layer names why this state has no pipeline
+    // The pipeline layer named why when it refused the state. Saying the totals again for every draw of it
+    // wrote and flushed a log line several times a frame.
+    static u32 said;
+
+    if (said++ % 10000u == 0u)
+    {
+      vk_draw_report();
+    }
     return;
   }
   b.firstVertex = firstVertex;
@@ -3216,11 +3241,10 @@ static UINT WINAPI vk_d3d9_GetAdapterCount(void* self)
 }
 
 // The mode list the engine walks (GetAdapterModeCount / EnumAdapterModes), for the format it asks
-// about. Sorted, like D3D9's - the video menu shows this list. It is the bounded-window set this
-// CHECK runs in; the desktop's own size (which the loader knows from the window the game made) is
-// merged in so the mode the window really has is always in the list. 5.1b replaces this with the
-// monitor's Vulkan display modes; nothing today claims more than these.
-static const struct vk_display_mode g_vkModes[] = {
+// about. Sorted, like D3D9's - the video menu shows this list. These are the sizes every screen gets;
+// vk_d3d9_modes adds what the player's own screen offers (2560x1440, 3840x2160, ultrawide): until
+// v2.61 the menu stopped at 1920x1080 here whatever the screen was.
+static const struct vk_display_mode g_vkBaseModes[] = {
   { 640, 480, 60, VK_D3DFMT_X8R8G8B8 },   { 800, 600, 60, VK_D3DFMT_X8R8G8B8 },
   { 1024, 768, 60, VK_D3DFMT_X8R8G8B8 },  { 1152, 864, 60, VK_D3DFMT_X8R8G8B8 },
   { 1280, 720, 60, VK_D3DFMT_X8R8G8B8 },  { 1280, 800, 60, VK_D3DFMT_X8R8G8B8 },
@@ -3229,20 +3253,80 @@ static const struct vk_display_mode g_vkModes[] = {
   { 1680, 1050, 60, VK_D3DFMT_X8R8G8B8 }, { 1920, 1080, 60, VK_D3DFMT_X8R8G8B8 },
 };
 
+#define VK_MODES_MAX 64
+static struct vk_display_mode g_vkModes[VK_MODES_MAX];
+static u32 g_vkModeCount;
+
+// One size into the sorted list, once. A full list keeps what it has.
+static void vk_d3d9_add_mode(u32 w, u32 h)
+{
+  u32 at = 0;
+
+  while (at < g_vkModeCount && (g_vkModes[at].width < w || (g_vkModes[at].width == w && g_vkModes[at].height < h)))
+  {
+    at++;
+  }
+  if (g_vkModeCount >= VK_MODES_MAX || (at < g_vkModeCount && g_vkModes[at].width == w && g_vkModes[at].height == h))
+  {
+    return;
+  }
+  memmove(&g_vkModes[at + 1], &g_vkModes[at], (g_vkModeCount - at) * sizeof(g_vkModes[0]));
+  g_vkModes[at].width = w;
+  g_vkModes[at].height = h;
+  g_vkModes[at].refresh = 60;
+  g_vkModes[at].format = VK_D3DFMT_X8R8G8B8;
+  g_vkModeCount++;
+}
+
+// The list is read once: the engine asks for the count and then for each entry, and a list that grew
+// in between would run past what it counted. The screen's current size goes in first, so it is there
+// even when a screen offers more sizes than the list holds.
+static u32 vk_d3d9_modes(void)
+{
+  DEVMODEW m;
+  DWORD i;
+
+  if (g_vkModeCount)
+  {
+    return g_vkModeCount;
+  }
+  for (i = 0; i < sizeof(g_vkBaseModes) / sizeof(g_vkBaseModes[0]); i++)
+  {
+    vk_d3d9_add_mode(g_vkBaseModes[i].width, g_vkBaseModes[i].height);
+  }
+  memset(&m, 0, sizeof(m));
+  m.dmSize = sizeof(m);
+  if (EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &m) && m.dmPelsWidth >= 640 && m.dmPelsHeight >= 480)
+  {
+    vk_d3d9_add_mode(m.dmPelsWidth, m.dmPelsHeight);
+  }
+  for (i = 0; EnumDisplaySettingsW(NULL, i, &m); i++)
+  {
+    // Upright screens' sizes and the old 4:3 TV ones below 1024 wide are no use to this game.
+    if (m.dmPelsWidth >= 1024 && m.dmPelsHeight >= 600 && m.dmPelsWidth > m.dmPelsHeight)
+    {
+      vk_d3d9_add_mode(m.dmPelsWidth, m.dmPelsHeight);
+    }
+  }
+  printf("vkdev modes %u, largest %ux%u\n", g_vkModeCount, g_vkModes[g_vkModeCount - 1].width,
+         g_vkModes[g_vkModeCount - 1].height);
+  return g_vkModeCount;
+}
+
 static UINT WINAPI vk_d3d9_GetAdapterModeCount(void* self, u32 adapter, u32 format)
 {
   (void)self;
   (void)adapter;
   (void)format;
   vk_d3d9_count((unsigned int)vk_d3d9_row(0, 6), 1);
-  return (u32)(sizeof(g_vkModes) / sizeof(g_vkModes[0]));
+  return vk_d3d9_modes();
 }
 
 static HRESULT WINAPI vk_d3d9_EnumAdapterModes(void* self, u32 adapter, u32 format, u32 mode,
                                                void* pMode)
 {
   struct vk_display_mode* out = (struct vk_display_mode*)pMode;
-  u32 n = (u32)(sizeof(g_vkModes) / sizeof(g_vkModes[0]));
+  u32 n = vk_d3d9_modes();
 
   (void)self;
   (void)adapter;

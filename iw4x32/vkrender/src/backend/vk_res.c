@@ -11,6 +11,7 @@
 
 #include "vk_res.h"
 #include "vk_rtx.h"
+#include "vk_target.h" // IW4x-32: vk_target_now_us
 
 #include "vk_sys.h" // IW4x-32 step 2: dlopen/pthread on both lines (vk_port.h here, POSIX there)
 #include <stdarg.h>
@@ -881,7 +882,7 @@ static int vk_res_open(struct vk_res* res, char* why, size_t whySize)
     if (listInst)
     {
       VkExtensionProperties instExt[64];
-      uint32_t extCount = 0, extTake = 64u, haveSurface = 0, haveWin32 = 0;
+      uint32_t extCount = 0, extTake = 64u, haveSurface = 0, haveWin32 = 0, haveSpaces = 0;
 
       if (listInst(NULL, &extCount, NULL) == VK_SUCCESS && extCount)
       {
@@ -905,14 +906,18 @@ static int vk_res_open(struct vk_res* res, char* why, size_t whySize)
             {
               haveWin32 = 1;
             }
+            else if (!strcmp(instExt[e].extensionName, "VK_EXT_swapchain_colorspace"))
+            {
+              haveSpaces = 1; // IW4x-32: without it no driver lists an HDR format for a window
+            }
           }
         }
       }
       if (haveSurface && haveWin32)
       {
-        static const char* instWant[2] = {"VK_KHR_surface", "VK_KHR_win32_surface"};
+        static const char* instWant[3] = {"VK_KHR_surface", "VK_KHR_win32_surface", "VK_EXT_swapchain_colorspace"};
 
-        ici.enabledExtensionCount = 2u;
+        ici.enabledExtensionCount = haveSpaces ? 3u : 2u;
         ici.ppEnabledExtensionNames = instWant;
         res->surfaceExt = 1;
       }
@@ -1103,6 +1108,15 @@ static int vk_res_open(struct vk_res* res, char* why, size_t whySize)
               dci.enabledExtensionCount = devWants;
               dci.ppEnabledExtensionNames = devWant;
               res->swapchain = 1;
+              break;
+            }
+          }
+          for (e = 0; res->swapchain && e < extSeen; e++)
+          {
+            if (!strcmp(devExt[e].extensionName, "VK_EXT_hdr_metadata")) // IW4x-32: tells the screen our peak
+            {
+              devWant[devWants++] = "VK_EXT_hdr_metadata";
+              dci.enabledExtensionCount = devWants;
               break;
             }
           }
@@ -1582,10 +1596,16 @@ static int up_settle(struct vk_res* res, struct vk_up* up, char* why, size_t why
     snprintf(why, whySize, "the upload batch has no fence to wait on");
     return 0;
   }
-  if (res->vkWaitForFences(res->device, 1, &up->fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
   {
-    snprintf(why, whySize, "the upload batch's fence did not signal");
-    return 0;
+    const u64 from = vk_target_now_us();
+    const VkResult r = res->vkWaitForFences(res->device, 1, &up->fence, VK_TRUE, UINT64_MAX);
+
+    res->counts.upWaitUs += vk_target_now_us() - from;
+    if (r != VK_SUCCESS)
+    {
+      snprintf(why, whySize, "the upload batch's fence did not signal");
+      return 0;
+    }
   }
   res->vkResetFences(res->device, 1, &up->fence);
   up->pending = 0;

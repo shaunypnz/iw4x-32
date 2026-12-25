@@ -10,6 +10,18 @@ You need Call of Duty: Modern Warfare 2 (2009) from Steam.
 
 That file downloads everything else and makes a shortcut. If you'd rather have a zip, take `IW4x-32-@VERSION@.zip`.
 
+### New in v3.0
+- **SMAA** smooths jagged edges and keeps the HUD sharp. Needs Vulkan.
+- **HDR** for HDR screens, with brightness settings. Needs Vulkan, and HDR turned on in Windows or your desktop.
+- **Moving shadows.** The sun drifts slowly back and forth and the shadows around you move with it. Off by default.
+- **Pick the renderer in the start menu**, or in the game: "Apply now" restarts the game with the one you chose.
+- **Every size your screen has**, 4K included, is in the resolution list with Vulkan.
+- **Vulkan is faster.** On our test PC, an RX 570 at 1280x720, it went from 93 to 156 fps. Ray tracing costs less too.
+- Fixed: with FSR on in Direct3D 9, shadows were in the wrong place and slid around as you moved, and parts of the sky and
+  far hills showed an old picture.
+- Fixed: with Vulkan, the game got slow after joining a server with a mod or changing video settings.
+- Fixed: a crash at start with a render scale of 150% on big screens.
+
 ### If v2.57, v2.58, v2.59 or v2.60 didn't start for you
 That was our mistake. Those versions checked the wrong game file and stopped with "unknown hash" on a normal Steam copy. This
 is fixed. If IW4x-32 was already set up, just start it again and it updates itself. That first start may open plain Modern
@@ -26,6 +38,7 @@ it with `--no-update` so it doesn't update itself.
 - Our own Vulkan renderer. It's optional: go to Options > IW4X-32 GRAPHICS > Renderer, pick Vulkan and restart the game.
 - Ray traced shadows, ambient light and reflections, if you use Vulkan and your graphics card supports it. Off by default,
   and it does cost frame rate.
+- SMAA smooths jagged edges and leaves the HUD sharp. HDR for HDR screens. Both need Vulkan and are off by default.
 - FSR 1 upscaling for more frames, or a higher render scale for a sharper picture.
 - New blood, wounds and dismemberment, with a switch to turn them off.
 
@@ -47,12 +60,8 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 <summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v2.61-r5562
+### What's new in v3.0-r5562
 A kit / launcher update on the same official **IW4x r5562**, live-tested on a 32-slot server (31 bots + a real client).
-- IW4x-32 starts on normal Steam copies again. v2.57 to v2.60 checked the wrong game file and stopped with "unknown hash"
-- If IW4x isn't installed yet, or is too old, the launcher now gets it for you before the first start
-- The launcher updates itself first, so a launcher problem can't block its own fix
-- Vulkan: the sun's glare is drawn
 <!-- /whats-new -->
 
 </details>

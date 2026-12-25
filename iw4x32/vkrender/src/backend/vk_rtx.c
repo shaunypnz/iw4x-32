@@ -1694,7 +1694,7 @@ void vk_rtx_constants(const struct vk_draw_bind* b, const VkViewport* vp)
       g.sun[k] = s[k] / l;
     }
   }
-  c[3] = 0.0f;
+  c[3] = 1.0f; // every pixel traces, unless it has settled (below)
   c[7] = (float)b->rt;
   c[11] = 16384.0f; // how far a sun ray goes
   c[15] = 0.012f;   // the sun's disc: a little wider than the real one, soft at ten steps
@@ -1733,6 +1733,7 @@ void vk_rtx_constants(const struct vk_draw_bind* b, const VkViewport* vp)
   if (b->rt & VK_RTX_HISTORY)
   {
     c[35] = (float)(g.frame % 64u);
+    c[3] = 4.0f;
     for (i = 0; i < 3u; i++)
     {
       memcpy(&c[36 + i * 4u], g.before.clip[i], sizeof(g.before.clip[i]));

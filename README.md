@@ -5,7 +5,7 @@ Modern Warfare 2 (2009) multiplayer with up to <!--iw4x32:slots-->32<!--/iw4x32:
 It's a modified version of [IW4x](https://github.com/iw4x/iw4x-client) for the 64-bit Steam game. The maps, guns and killstreaks are the ones you know, and
 you can still join normal IW4x servers with it.
 
-Current version: <!--iw4x32:version-->v2.61-r5562<!--/iw4x32:version-->, built on IW4x <!--iw4x32:iw4x-->r5562<!--/iw4x32:iw4x-->. [Release notes](https://github.com/shaunypnz/iw4x-32/releases/latest)
+Current version: <!--iw4x32:version-->v3.0-r5562<!--/iw4x32:version-->, built on IW4x <!--iw4x32:iw4x-->r5562<!--/iw4x32:iw4x-->. [Release notes](https://github.com/shaunypnz/iw4x-32/releases/latest)
 
 ## Install
 
@@ -25,9 +25,11 @@ press anything it starts IW4x-32 after 5 seconds.
 
 Look under Options > IW4X-32 GRAPHICS. The game starts with Direct3D 9, like it always has. From that menu you can:
 
-- switch to our Vulkan renderer (restart the game afterwards)
+- switch to our Vulkan renderer ("Apply now" restarts the game for you; the start menu has the choice too)
 - turn on ray traced shadows, ambient light and reflections, if you use Vulkan and your graphics card supports it
 - use FSR 1 for more frames, or raise the render scale for a sharper picture
+- turn on SMAA for smooth edges, and HDR if your screen has it (both with Vulkan)
+- turn on moving shadows, where the sun drifts slowly and the shadows move with it
 - change or turn off blood and gore
 
 Vulkan and ray tracing are new. If something looks wrong, switch back to Direct3D 9 and
@@ -45,7 +47,6 @@ v2.56 (32-bit) was the last version that allowed up to 128 players. The 64-bit v
 ## What we're working on
 
 - a native Linux version, without Proton or Wine
-- HDR and SMAA in the Vulkan renderer
 - map voting, squads and better match stats
 - more than 32 players on 64-bit
 
