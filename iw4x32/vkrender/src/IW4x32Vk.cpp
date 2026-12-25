@@ -110,6 +110,7 @@ namespace Components
     }
   } // namespace
 
+  // Checks if the Vulkan backend is active by comparing runtime settings against expected values.
   bool IW4x32Vk::Vulkan()
   {
     // IW4x-32: nullptr until the engine's dvars are up (see the constructor) - that is a d3d9 answer.
@@ -134,11 +135,14 @@ namespace Components
     return strcmp(asked, BACKENDS[1]) == 0;
   }
 
+  // Checks if a restart is necessary by comparing the current backend string with a specific backend index's
+  // expected value.
   bool IW4x32Vk::RestartNeeded()
   {
     return RBackendRunning >= 0 && (strcmp(RBackend.get<const char*>(), BACKENDS[1]) == 0) != (RBackendRunning == 1);
   }
 
+  // Restarts the game by modifying and re-executing the command line with new settings.
   void IW4x32Vk::Restart(const std::vector<std::pair<std::string, std::string>>& settings)
   {
     char exe[MAX_PATH]{};
@@ -200,6 +204,7 @@ namespace Components
     Game::Com_Quit_f();
   }
 
+  // Waits for a specified process to exit, terminating it if it hangs after a timeout.
   void IW4x32Vk::WaitForPrevious()
   {
     char text[32]{};
@@ -222,6 +227,7 @@ namespace Components
     }
   }
 
+  // Searches loaded modules for a specific function pointer within the module's import table.
   void** IW4x32Vk::ImportSlot(HMODULE module_handle, const char* module, const char* function)
   {
     const auto* image = reinterpret_cast<const IMAGE_DOS_HEADER*>(module_handle);
@@ -270,6 +276,7 @@ namespace Components
     return nullptr;
   }
 
+  // Waits for the engine's dvar system to initialize before proceeding.
   IW4x32Vk::IW4x32Vk()
   {
     if (Dedicated::IsEnabled())
@@ -284,6 +291,7 @@ namespace Components
     Events::OnDvarInit(Init);
   }
 
+  // Initializes renderer variables and sets up a loop to check connection state and call rendering functions.
   void IW4x32Vk::Init()
   {
     RBackend = Dvar::Register<const char*>(

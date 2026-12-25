@@ -35,6 +35,7 @@ static unsigned int g_used;
 static int g_selected = -1; // the backend this process is running (or tried to run)
 static int g_fallback = -1; // what to fall back to when the selected one fails to init
 
+// Returns a string name corresponding to a given backend state enumeration value.
 static const char* state_name(unsigned int state)
 {
   switch (state)
@@ -47,16 +48,20 @@ static const char* state_name(unsigned int state)
   }
 }
 
+// Retrieves a pointer to a backend slot at a given index, returning NULL if the index is out of bounds.
 static struct backend_slot* slot(int index)
 {
   return (index >= 0 && index < (int)g_used) ? &g_slots[index] : NULL;
 }
 
+// Returns a pointer to the currently selected backend slot.
 static struct backend_slot* selected(void)
 {
   return slot(g_selected);
 }
 
+// Registers a backend, returning an error if the backend is invalid, already exists, or if the maximum number of
+// backends is reached.
 int iw4x32_backend_register(const struct iw4x32_backend* backend)
 {
   if (!backend || !backend->name || !*backend->name || !backend->label || !*backend->label)
@@ -77,6 +82,7 @@ int iw4x32_backend_register(const struct iw4x32_backend* backend)
   return (int)(g_used - 1);
 }
 
+// Searches an array of registered backends by name and returns a pointer to the matching backend structure.
 const struct iw4x32_backend* iw4x32_backend_find(const char* name)
 {
   if (!name)
@@ -105,6 +111,7 @@ static const struct iw4x32_backend g_builtins[] =
     1u << IW4X32_CALL_VK_PRESENT },
 };
 
+// Registers every built-in backend and stops with an error if one is refused.
 int iw4x32_backend_register_builtins(void)
 {
   for (unsigned int i = 0; i < sizeof(g_builtins) / sizeof(g_builtins[0]); i++)
@@ -113,17 +120,20 @@ int iw4x32_backend_register_builtins(void)
   return (int)g_used;
 }
 
+// Retrieves the name of the fallback backend slot, returning an empty string if the slot is not set.
 const char* iw4x32_backend_fallback(void)
 {
   struct backend_slot* s = slot(g_fallback);
   return s ? s->backend.name : "";
 }
 
+// Returns the current count of used backends.
 int iw4x32_backend_count(void)
 {
   return (int)g_used;
 }
 
+// Determines a backend by checking if the provided evidence matches any defined rule.
 unsigned int iw4x32_backend_rule(unsigned int evidence)
 {
   for (unsigned int r = 0; r < IW4X32_RS_RULE_COUNT; r++)
@@ -135,6 +145,7 @@ unsigned int iw4x32_backend_rule(unsigned int evidence)
   return IW4X32_RS_BACKEND_UNKNOWN; // no row matched: say nothing rather than guess
 }
 
+// Populates output parameters with rule data from a specified index if the index is valid.
 int iw4x32_backend_rule_at(unsigned int index, char* what, size_t whatSize, unsigned int* all,
                            unsigned int* notBits, unsigned int* backendId)
 {
@@ -152,21 +163,25 @@ int iw4x32_backend_rule_at(unsigned int index, char* what, size_t whatSize, unsi
   return 1;
 }
 
+// Returns the total number of rule types defined for the backend.
 unsigned int iw4x32_backend_rule_count(void)
 {
   return IW4X32_RS_RULE_COUNT;
 }
 
+// Returns the total count of render labels defined for the backend.
 unsigned int iw4x32_backend_label_count(void)
 {
   return IW4X32_RS_LABEL_COUNT;
 }
 
+// Returns the label string for a given backend ID, defaulting to an unknown label if the ID is out of range.
 const char* iw4x32_backend_label(unsigned int backendId)
 {
   return backendId < IW4X32_RS_LABEL_COUNT ? iw4x32_rs_labels[backendId] : iw4x32_rs_labels[IW4X32_RS_BACKEND_UNKNOWN];
 }
 
+// Selects a backend slot, prioritizing a specified name and falling back to another if the first is unavailable.
 int iw4x32_backend_select(const char* name, const char* fallbackName)
 {
   const struct iw4x32_backend* want = iw4x32_backend_find(name);
@@ -196,6 +211,7 @@ int iw4x32_backend_select(const char* name, const char* fallbackName)
   return 0;
 }
 
+// Returns the name of the currently selected backend slot.
 const char* iw4x32_backend_selected(void)
 {
   struct backend_slot* s = selected();
@@ -214,6 +230,8 @@ static void reset_run(struct backend_slot* s)
   s->vkDevice[0] = '\0'; // the device name is re-read from the device that answers now
 }
 
+// Checks if the current backend state matches the expected state, returning an error if the lifecycle step is out
+// of order.
 static int begin_run(struct iw4x32_backend_report* out, unsigned int from)
 {
   struct backend_slot* s = selected();
@@ -229,11 +247,13 @@ static int begin_run(struct iw4x32_backend_report* out, unsigned int from)
   return 0;
 }
 
+// Initializes the backend report structure by calling begin_run with a pending status.
 int iw4x32_backend_init_begin(struct iw4x32_backend_report* out)
 {
   return begin_run(out, IW4X32_BACKEND_PENDING);
 }
 
+// Resets the backend state to retired because the device may have been removed and needs reinitialization.
 int iw4x32_backend_recreate_begin(struct iw4x32_backend_report* out)
 {
   // vid_restart: the old device is gone before the new one is made. The backend being recreated
@@ -248,6 +268,7 @@ int iw4x32_backend_recreate_begin(struct iw4x32_backend_report* out)
   return begin_run(out, IW4X32_BACKEND_RETIRED);
 }
 
+// Updates the backend state based on initialization success and reports the current drawing evidence.
 int iw4x32_backend_init_done(int ok, struct iw4x32_backend_report* out)
 {
   struct backend_slot* s = selected();
@@ -274,6 +295,7 @@ int iw4x32_backend_init_done(int ok, struct iw4x32_backend_report* out)
   return 0;
 }
 
+// Sets a specific bit in the evidence field of the currently selected backend slot.
 void iw4x32_backend_evidence(unsigned int bit)
 {
   struct backend_slot* s = selected();
@@ -281,6 +303,8 @@ void iw4x32_backend_evidence(unsigned int bit)
     s->evidence |= bit;
 }
 
+// Increments a counter for a specific call index if a backend slot is selected and the call index is within the
+// defined count.
 void iw4x32_backend_call(unsigned int call)
 {
   struct backend_slot* s = selected();
@@ -301,6 +325,7 @@ static void copy_short(char* dst, size_t size, const char* src)
   snprintf(dst, size, "%s", base ? base + 1 : src);
 }
 
+// Records that the given DXVK file was loaded, counts the load and marks it as evidence for the selected backend.
 void iw4x32_backend_note_dxvk(const char* file)
 {
   struct backend_slot* s = selected();
@@ -311,6 +336,7 @@ void iw4x32_backend_note_dxvk(const char* file)
   iw4x32_backend_evidence(IW4X32_RS_EV_LOADER_DXVK_NATIVE);
 }
 
+// Copies a provided string to the vkDevice field of the currently selected backend slot.
 void iw4x32_backend_note_vk_device(const char* name)
 {
   struct backend_slot* s = selected();
@@ -318,6 +344,7 @@ void iw4x32_backend_note_vk_device(const char* name)
     copy_short(s->vkDevice, sizeof(s->vkDevice), name);
 }
 
+// Aggregates evidence and call counts from all backends and determines the final backend ID and claim status.
 void iw4x32_backend_report(struct iw4x32_backend_report* out)
 {
   if (!out)
@@ -367,6 +394,7 @@ void iw4x32_backend_report(struct iw4x32_backend_report* out)
   snprintf(out->label, sizeof(out->label), "%s", iw4x32_backend_label(out->backendId));
 }
 
+// Formats and returns a string detailing the backend's name, state, and various call counts.
 size_t iw4x32_backend_line(char* dst, size_t size)
 {
   struct iw4x32_backend_report r;

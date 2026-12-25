@@ -57,6 +57,8 @@ namespace Components
 
     std::vector<Retargeted> g_Retargeted;
 
+    // Terminates the program and displays an error message if the game image does not match the build's engine
+    // tables.
     [[noreturn]] void Refuse(const std::string& what)
     {
       // A half-patched image corrupts memory without a word; stop before the game runs instead.
@@ -74,6 +76,8 @@ namespace Components
       ExitProcess(1);
     }
 
+    // Writes data to a specified memory address, changes memory protection, copies the bytes, restores protection,
+    // and flushes the cache.
     void Write(std::uint64_t va, const void* bytes, std::size_t size)
     {
       auto* place = reinterpret_cast<void*>(va);
@@ -84,11 +88,13 @@ namespace Components
       FlushInstructionCache(GetCurrentProcess(), place, size);
     }
 
+    // Compares a memory location with a provided byte array to check for an exact match.
     bool Holds(std::uint64_t va, const std::uint8_t* bytes, std::size_t size)
     {
       return std::memcmp(reinterpret_cast<const void*>(va), bytes, size) == 0;
     }
 
+    // Reads a 32-bit integer displacement value from the provided operand structure.
     std::int32_t ReadDisp(const Operand& op)
     {
       std::int32_t disp;
@@ -136,6 +142,7 @@ namespace Components
       return nullptr;
     }
 
+    // Validates and updates various game memory locations to point to newly allocated and copied data structures.
     void Apply()
     {
       // 1. Every site holds the stock bytes, or nothing is written.
@@ -258,6 +265,7 @@ namespace Components
     constexpr auto SESSION_USERS = 0x238;
     constexpr auto SESSION_USER_SIZE = 0x38;
 
+    // Retrieves a user ID for a given slot, returning zero if the slot index is out of bounds.
     std::uint64_t Session_GetXuidForSlot_Hk(std::uint8_t* session, int slot)
     {
       if (static_cast<unsigned>(slot) >= static_cast<unsigned>(STOCK_PLAYERS))
@@ -269,6 +277,7 @@ namespace Components
       return user[SESSION_USERS] ? *reinterpret_cast<std::uint64_t*>(user + SESSION_USERS + 8) : 0;
     }
 
+    // Retrieves the active status byte for a given player slot, returning zero if the slot index is out of bounds.
     std::uint8_t Session_SlotActive_Hk(std::uint8_t* session, int slot)
     {
       if (static_cast<unsigned>(slot) >= static_cast<unsigned>(STOCK_PLAYERS))
@@ -279,6 +288,7 @@ namespace Components
       return session[slot * SESSION_USER_SIZE + SESSION_USERS];
     }
 
+    // Checks if the session slot at the given index has a specific state value of 2.
     bool Session_SlotStateIs2_Hk(std::uint8_t* session, int slot)
     {
       if (static_cast<unsigned>(slot) >= static_cast<unsigned>(STOCK_PLAYERS))
@@ -316,27 +326,32 @@ namespace Components
       return static_cast<unsigned>(slot) < static_cast<unsigned>(STOCK_PLAYERS);
     }
 
+    // Answers for a slot past the party's 18 rows with 1, as the game does when there is no member.
     int Party_MemberValue_Hk(void* party, int slot)
     {
       // the callers fall back to 1 when they have no member
       return SlotHasPartyRow(slot) ? reinterpret_cast<int(*)(void*, int)>(0x14010A3E0)(party, slot) : 1;
     }
 
+    // Calls the game's own function only for a slot that has a party row.
     void Party_MemberScore_Hk(void* party, int slot, int a, int b)
     {
       if (SlotHasPartyRow(slot)) reinterpret_cast<void(*)(void*, int, int, int)>(0x140111C20)(party, slot, a, b);
     }
 
+    // Asks the game for a member's address only when the slot has a party row, otherwise false.
     bool Party_MemberAddress_Hk(void* party, int slot, void* out)
     {
       return SlotHasPartyRow(slot) && reinterpret_cast<bool(*)(void*, int, void*)>(0x140109DC0)(party, slot, out);
     }
 
+    // Calls the game's own function only for a slot that has a party row.
     void Party_MemberSet_Hk(void* party, int slot, int value)
     {
       if (SlotHasPartyRow(slot)) reinterpret_cast<void(*)(void*, int, int)>(0x140112B00)(party, slot, value);
     }
 
+    // Removes a party member only when the slot has a party row.
     void Party_RemoveMember_Hk(void* party, int slot, bool a, void* b)
     {
       if (SlotHasPartyRow(slot)) reinterpret_cast<void(*)(void*, int, bool, void*)>(0x140110F70)(party, slot, a, b);
@@ -359,6 +374,7 @@ namespace Components
 
     void PrintCallerFrames(const char* what, unsigned code);
 
+    // Retrieves and caches the base address of the loaded module.
     std::uint64_t DllBase()
     {
       static std::uint64_t base = 0;
@@ -372,6 +388,7 @@ namespace Components
       return base;
     }
 
+    // Calculates the size of the loaded DLL by reading the image size from the PE header.
     std::uint64_t DllSize()
     {
       const auto base = DllBase();
@@ -380,6 +397,7 @@ namespace Components
       return reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew)->OptionalHeader.SizeOfImage;
     }
 
+    // Prints the first 32 stack values if they fall within specific memory ranges.
     void PrintStackCode(const std::uint64_t* sp)
     {
       Out("iw4x32:   stack code:");
@@ -504,6 +522,7 @@ namespace Components
     volatile LONG g_Frames = 0;
     HANDLE g_MainThread = nullptr;
 
+    // Periodically checks client connection status and reports thread context when the game appears stalled.
     DWORD WINAPI Watchdog(LPVOID)
     {
       LONG last = -1;
@@ -549,6 +568,7 @@ namespace Components
       ExitProcess(3);
     }
 
+    // Reports an array range check failure, prints the call stack, and terminates the process.
     void ReportRangeFailure_Hk()
     {
       Out("iw4x32: array range check failure (a fastfail)\n");
@@ -556,6 +576,7 @@ namespace Components
       ExitProcess(3);
     }
 
+    // Prints a message and captures the current call stack upon an abort event.
     void OnAbort(int)
     {
       Out("iw4x32: abort() in the DLL\n");
@@ -563,6 +584,7 @@ namespace Components
       PrintStackCode(&marker);
     }
 
+    // Terminates the process after printing a message and the current stack code.
     void OnTerminate()
     {
       Out("iw4x32: std::terminate (an uncaught C++ exception)\n");
@@ -591,6 +613,7 @@ namespace Components
     using NtTerminateProcess_t = LONG(NTAPI*)(HANDLE, LONG);
     using RtlExitUserProcess_t = void(NTAPI*)(ULONG);
 
+    // Intercepts process termination calls to print caller frames if the target process is the current process.
     BOOL WINAPI TerminateProcess_Hk(HANDLE process, UINT code)
     {
       if (process == GetCurrentProcess() || GetProcessId(process) == GetCurrentProcessId())
@@ -601,6 +624,7 @@ namespace Components
       return nt(process, static_cast<LONG>(code)) >= 0;
     }
 
+    // Calls the system's exit process function after printing the caller frames.
     void WINAPI ExitProcess_Hk(UINT code)
     {
       PrintCallerFrames("ExitProcess", code);
@@ -612,6 +636,8 @@ namespace Components
     using G_InitGame_t = void(*)(int, int, int, int, int, int);
     const auto G_InitGame = reinterpret_cast<G_InitGame_t>(0x14019CF70);
 
+    // Initializes game settings, prints module information, sets server variables, and calls the base game
+    // initialization.
     void G_InitGame_Hk(int levelTime, int randomSeed, int restart, int registerDvars, int savepersist, int arg6)
     {
       const auto slots = *Game::svs_clientCount;
@@ -665,11 +691,14 @@ namespace Components
     }
   }
 
+  // Returns the boolean value of the g_Wide member variable.
   bool IW4x32X64::IsWide()
   {
     return g_Wide;
   }
 
+  // Returns the player client numbers, using a stored array if the game has been modified, otherwise using the
+  // game's default array.
   const int* IW4x32X64::UiPlayerClientNums() // IW4x-32
   {
     if (!g_Applied)
@@ -679,6 +708,7 @@ namespace Components
     return reinterpret_cast<const int*>(g_Region[REGION_UI_PLAYER_CLIENT_NUMS]);
   }
 
+  // Updates the module's internal state and writes layout bytes if the desired layout differs from the current one.
   void IW4x32X64::SetLayout(const bool wide)
   {
     if (!g_Applied || wide == g_Wide)
@@ -704,6 +734,7 @@ namespace Components
     g_Wide = wide;
   }
 
+  // Remembers that another module now points this instruction at a new address, so VerifyAfterLoad accepts it.
   void IW4x32X64::RetargetedOperand(const std::uint64_t va, const std::uint64_t to)
   {
     for (auto& r : g_Retargeted)
@@ -718,6 +749,7 @@ namespace Components
     g_Retargeted.push_back({va, to});
   }
 
+  // Verifies that operands and patches were not rewritten after the tables were loaded.
   void IW4x32X64::VerifyAfterLoad()
   {
     if (!g_Applied)
@@ -776,6 +808,7 @@ namespace Components
     }
   }
 
+  // Sets up hooks, registers handlers, and initializes logging and background threads for game modification.
   IW4x32X64::IW4x32X64()
   {
     Apply();

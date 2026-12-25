@@ -15,7 +15,9 @@ namespace Components
   const char* const IW4x32GraphicsMenu::MENU_FILE = "ui_mp/iw4x32_graphics.menu";
   const char* const IW4x32GraphicsMenu::MENU_NAME = "iw4x32_graphics";
   const char* const IW4x32GraphicsMenu::SETTINGS_ROW =
-      "IW4X32-GFX r_backend r_shadowQuality r_movingShadows r_upscaler r_renderScale r_sharpness r_framegen cg_goreLevel cg_blood r_rtEffects r_aa r_hdr r_hdrPaperWhite r_hdrPeak";
+      // in page order - check_graphics_menu.py's row gate wants the row equal to the order the
+      // controls appear on the page
+      "IW4X32-GFX r_backend r_aa r_shadowQuality r_movingShadows r_rtEffects r_upscaler r_renderScale r_sharpness r_framegen r_hdr r_hdrPaperWhite r_hdrPeak cg_goreLevel cg_blood";
 
   namespace
   {
@@ -154,6 +156,8 @@ namespace Components
 }
 )IW4X32MENU";
 
+    // Converts a file path to a normalized string by converting it to lowercase and replacing backslashes with
+    // forward slashes.
     std::string Normalized(const std::string& file)
     {
       std::string n = Utils::String::ToLower(file);
@@ -199,17 +203,20 @@ namespace Components
       return out;
     }
 
+    // Retrieves a pointer to a game variable given its name.
     const Game::dvar_t* Find(const char* name)
     {
       return Game::Dvar_FindVar(name);
     }
   }
 
+  // Returns the static string constant used as the page text for the graphics menu.
   const char* IW4x32GraphicsMenu::PageText()
   {
     return PAGE;
   }
 
+  // Filters a menu file name, returning a specific value if the file matches certain known names.
   std::optional<std::string> IW4x32GraphicsMenu::FilterMenuFile(const std::string& file, std::optional<std::string> text)
   {
     if (Dedicated::IsEnabled())
@@ -233,6 +240,7 @@ namespace Components
     return text;
   }
 
+  // Constructs a string summarizing the module's settings by appending key-value pairs for each defined setting.
   std::string IW4x32GraphicsMenu::Summary()
   {
     std::string line = "IW4X32_GFX";
@@ -246,6 +254,7 @@ namespace Components
     return line;
   }
 
+  // Archives settings variables and prints status messages periodically for testing and logging purposes.
   void IW4x32GraphicsMenu::Frame()
   {
     // Archive what the page sets, once each dvar exists (the renderer's are registered at dvar init,
@@ -290,6 +299,7 @@ namespace Components
     }
   }
 
+  // Adds a menu filter and registers functions to apply graphics settings, restarting the game if necessary.
   IW4x32GraphicsMenu::IW4x32GraphicsMenu()
   {
     if (Dedicated::IsEnabled())

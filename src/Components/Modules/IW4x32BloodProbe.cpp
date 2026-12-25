@@ -57,6 +57,7 @@ namespace Components
 
     volatile bool g_TableDumped = false;
 
+    // Checks if a target location is reachable from a site address based on a specific memory pattern.
     bool SiteLooksStock(std::uintptr_t site, std::uintptr_t target)
     {
       const auto* p = reinterpret_cast<const std::uint8_t*>(site);
@@ -66,17 +67,20 @@ namespace Components
       return site + 5 + rel == target;
     }
 
+    // Checks if a given pointer address falls within a defined readable memory range.
     bool Readable(const void* p)
     {
       return reinterpret_cast<std::uintptr_t>(p) >= READABLE_MIN &&
              reinterpret_cast<std::uintptr_t>(p) < 0x7FFFFFFFFFFF;
     }
 
+    // Returns the name of the effect definition if the provided definition is readable.
     const char* DefName(const void* def)
     {
       return Readable(def) ? static_cast<const Game::FxEffectDef*>(def)->name : nullptr;
     }
 
+    // Returns the effect definition's name if it is readable, otherwise it returns a hyphen string.
     const char* SafeName(const Game::FxEffectDef* def)
     {
       return Readable(def) && Readable(def->name) ? def->name : "-";
@@ -92,6 +96,7 @@ namespace Components
       return fill && fill->current.enabled;
     }
 
+    // Retrieves a cached flesh effect definition from the impact table, returning null if none is found.
     const Game::FxEffectDef* FleshFallback()
     {
       static const void* cachedTable = nullptr;
@@ -118,6 +123,7 @@ namespace Components
       return cachedDef;
     }
 
+    // Performs lookups, increments global counters, and updates bucket statistics based on combat parameters.
     void LookupStub(void* a1, int a2, int weapon, int surface, unsigned flags, void** fx, void** fx2)
     {
       reinterpret_cast<Lookup_t>(LOOKUP)(a1, a2, weapon, surface, flags, fx, fx2);
@@ -166,6 +172,7 @@ namespace Components
       g_FleshNext = false;
     }
 
+    // Plays a gore effect on a specified client, incrementing a counter if the effect definition is provided.
     void PlayGoreStub(int localClientNum, const Game::FxEffectDef* fx, unsigned a3, const float* pos,
                       const float* dir, int a6, bool a7)
     {
@@ -174,6 +181,7 @@ namespace Components
       reinterpret_cast<Play_t>(PLAY)(localClientNum, fx, a3, pos, dir, a6, a7);
     }
 
+    // Plays a puff effect, increments a counter if the effect is valid, and calls a bleed function.
     void PlayPuffStub(int localClientNum, const Game::FxEffectDef* fx, unsigned a3, const float* pos,
                       const float* dir, int a6, bool a7)
     {
@@ -216,6 +224,8 @@ namespace Components
                     DefName(*reinterpret_cast<void* const*>(GORE_FX)));
     }
 
+    // Logs various blood effect statistics if the hit count has changed, and also logs specific no-effect weapon
+    // data if any no-effect hits occurred.
     void Report()
     {
       const long hits = g_Hits;
@@ -251,6 +261,8 @@ namespace Components
     }
   }
 
+  // Initializes the blood probe by checking for necessary lookups, registering a console variable, and hooking
+  // specific game functions.
   IW4x32BloodProbe::IW4x32BloodProbe()
   {
     if (Dedicated::IsEnabled())

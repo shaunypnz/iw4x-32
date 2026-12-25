@@ -36,6 +36,7 @@ static int plan_stage_position(int id)
   return -1;
 }
 
+// Retrieves a graphics option structure by checking the provided index against a defined count.
 const struct iw4x32_gfx_option* iw4x32_gfx_option_at(unsigned int index)
 {
   if (index >= IW4X32_GFX_OPTION_COUNT)
@@ -45,11 +46,13 @@ const struct iw4x32_gfx_option* iw4x32_gfx_option_at(unsigned int index)
   return &iw4x32_gfx_option_table[iw4x32_gfx_order[index]];
 }
 
+// Returns the total number of graphics options available in the system.
 unsigned int iw4x32_gfx_option_count(void)
 {
   return IW4X32_GFX_OPTION_COUNT;
 }
 
+// Returns an integer ID for a given graphics option name or key, returning -1 if not found.
 int iw4x32_gfx_option_id(const char* name)
 {
   unsigned int i;
@@ -68,6 +71,7 @@ int iw4x32_gfx_option_id(const char* name)
   return -1;
 }
 
+// Finds and returns a graphics quality row matching the given level, updating an output index if provided.
 const struct iw4x32_gfx_quality_row* iw4x32_gfx_quality_row(int level, unsigned int* index)
 {
   unsigned int i = 0;
@@ -90,6 +94,7 @@ const struct iw4x32_gfx_quality_row* iw4x32_gfx_quality_row(int level, unsigned 
   return NULL;
 }
 
+// Counts the number of valid graphics quality rows available for a given level.
 unsigned int iw4x32_gfx_quality_count(int level)
 {
   unsigned int n = 0, i = 0;
@@ -101,6 +106,7 @@ unsigned int iw4x32_gfx_quality_count(int level)
   return n;
 }
 
+// Returns a string label for a given graphics quality level by looking up the corresponding row.
 const char* iw4x32_gfx_quality_label(int level)
 {
   unsigned int i = 0;
@@ -109,6 +115,7 @@ const char* iw4x32_gfx_quality_label(int level)
   return row ? row->label : "";
 }
 
+// Initializes all graphics settings options to their predefined default values.
 void iw4x32_gfx_defaults(struct iw4x32_gfx_settings* out)
 {
   unsigned int i;
@@ -120,6 +127,8 @@ void iw4x32_gfx_defaults(struct iw4x32_gfx_settings* out)
   }
 }
 
+// Sets a graphics setting value after validating the option name and ensuring the value is within its defined
+// range.
 int iw4x32_gfx_set(struct iw4x32_gfx_settings* s, const char* name, int value, char* err, size_t errSize)
 {
   int id = iw4x32_gfx_option_id(name);
@@ -154,6 +163,7 @@ int iw4x32_gfx_set(struct iw4x32_gfx_settings* s, const char* name, int value, c
   return 1;
 }
 
+// Parses a string pair to extract a name and an integer value for setting graphics settings.
 int iw4x32_gfx_set_text(struct iw4x32_gfx_settings* s, const char* pair, char* err, size_t errSize)
 {
   char buf[128];
@@ -199,6 +209,7 @@ int iw4x32_gfx_set_text(struct iw4x32_gfx_settings* s, const char* pair, char* e
   return iw4x32_gfx_set(s, buf, value, err, errSize);
 }
 
+// Retrieves a specific graphics setting value from a structure using a provided name.
 int iw4x32_gfx_value(const struct iw4x32_gfx_settings* s, const char* name)
 {
   int id;
@@ -210,6 +221,8 @@ int iw4x32_gfx_value(const struct iw4x32_gfx_settings* s, const char* name)
   return s->value[id];
 }
 
+// Populates a graphics plan structure based on provided settings, determining which post-processing effects are
+// active and built.
 void iw4x32_gfx_plan_make(const struct iw4x32_gfx_settings* s, struct iw4x32_gfx_plan* out)
 {
   unsigned int i;
@@ -256,6 +269,7 @@ void iw4x32_gfx_plan_make(const struct iw4x32_gfx_settings* s, struct iw4x32_gfx
   }
 }
 
+// Formats a string detailing graphics post-processing options based on provided settings and a plan.
 size_t iw4x32_gfx_line(const struct iw4x32_gfx_settings* s, const struct iw4x32_gfx_plan* plan, char* dst,
                        size_t size)
 {
@@ -290,6 +304,7 @@ size_t iw4x32_gfx_line(const struct iw4x32_gfx_settings* s, const struct iw4x32_
   return (size_t)n;
 }
 
+// Formats a string listing graphics quality settings for a given level.
 size_t iw4x32_gfx_quality_line(int level, char* dst, size_t size)
 {
   unsigned int i = 0;

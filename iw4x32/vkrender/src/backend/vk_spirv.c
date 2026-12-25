@@ -191,6 +191,7 @@ static const struct
   { 0x60, "breakp" },     { 0xFFFD, "phase" },     { 0xFFFE, "comment" },  { 0xFFFF, "end" },
 };
 
+// Returns the name of a D3D9 shader instruction.
 const char* vk_spirv_op_name(u32 opcode)
 {
   u32 i;
@@ -205,6 +206,7 @@ const char* vk_spirv_op_name(u32 opcode)
   return "an unknown opcode";
 }
 
+// Gives the shader location for a D3D9 vertex usage and index, or -1 if there is none.
 int vk_spirv_location(u32 usage, u32 index)
 {
   switch (usage)
@@ -297,6 +299,7 @@ struct tr
   struct vk_spirv_info* info;
 };
 
+// Records the first D3D9 instruction that cannot be translated and why.
 static void bad(struct tr* t, u32 op, const char* fmt, const char* a)
 {
   if (t->bad)
@@ -308,6 +311,7 @@ static void bad(struct tr* t, u32 op, const char* fmt, const char* a)
   snprintf(t->why, sizeof(t->why), fmt, a);
 }
 
+// Adds a value to a write buffer, resizing the buffer if it becomes full.
 static void put(struct tr* t, struct wbuf* b, u32 v)
 {
   if (b->n == b->cap)
@@ -326,6 +330,7 @@ static void put(struct tr* t, struct wbuf* b, u32 v)
   b->w[b->n++] = v;
 }
 
+// Writes an operation code followed by an array of operands to the buffer.
 static void ins(struct tr* t, struct wbuf* b, u32 op, const u32* a, u32 n)
 {
   u32 i;
@@ -349,6 +354,7 @@ static void ins(struct tr* t, struct wbuf* b, u32 op, const u32* a, u32 n)
  * it, which is why the 32-bit line never saw this. A word-free instruction spells INS0 here. */
 #define INS0(t, b, op) ins((t), (b), (op), NULL, 0)
 
+// Increments and returns the next available ID for a structure pointer.
 static u32 id(struct tr* t)
 {
   return t->next++;
@@ -402,11 +408,13 @@ static u32 type_of(struct tr* t, u32 op, const u32* a, u32 n)
 
 #define TYPE(t, op, ...) type_of((t), (op), (const u32[]){ __VA_ARGS__ }, sizeof((const u32[]){ __VA_ARGS__ }) / 4u)
 
+// Constructs a pointer type using the provided structure, scope, and type arguments.
 static u32 ptr_type(struct tr* t, u32 sc, u32 type)
 {
   return TYPE(t, SpvOpTypePointer, sc, type);
 }
 
+// Declares the SPIR-V types that the translated shader uses.
 static void make_types(struct tr* t)
 {
   t->tVoid = type_of(t, SpvOpTypeVoid, NULL, 0);
@@ -421,6 +429,7 @@ static void make_types(struct tr* t)
   t->pFnV4 = ptr_type(t, SC_FUNCTION, t->tV4);
 }
 
+// Finds or registers a constant ID based on a provided type and bit count for use in SPIR-V.
 static u32 konst(struct tr* t, u32 type, u32 bits)
 {
   u32 i, c;
@@ -444,6 +453,7 @@ static u32 konst(struct tr* t, u32 type, u32 bits)
   return c;
 }
 
+// Converts a float to an unsigned 32-bit integer by copying its raw byte representation.
 static u32 fbits(float f)
 {
   u32 b;
@@ -452,16 +462,19 @@ static u32 fbits(float f)
   return b;
 }
 
+// Returns the constant for a float.
 static u32 kf(struct tr* t, float f)
 {
   return konst(t, t->tF, fbits(f));
 }
 
+// Returns the constant for a whole number.
 static u32 ki(struct tr* t, int v)
 {
   return konst(t, t->tI, (u32)v);
 }
 
+// Makes a constant vector from four constants.
 static u32 kv4(struct tr* t, u32 x, u32 y, u32 z, u32 w)
 {
   u32 c = id(t);
@@ -470,6 +483,7 @@ static u32 kv4(struct tr* t, u32 x, u32 y, u32 z, u32 w)
   return c;
 }
 
+// Returns a vector of four zeros, calculating and storing it if it hasn't been computed before.
 static u32 v4_zero(struct tr* t)
 {
   if (!t->zero4)
@@ -481,6 +495,7 @@ static u32 v4_zero(struct tr* t)
   return t->zero4;
 }
 
+// Calculates and returns a packed vector representing the value one, ensuring it is computed only once.
 static u32 v4_one(struct tr* t)
 {
   if (!t->one4)
@@ -492,11 +507,14 @@ static u32 v4_one(struct tr* t)
   return t->one4;
 }
 
+// Inserts a SPIR-V decoration operation into the structure's decoration field.
 static void decorate(struct tr* t, u32 target, u32 dec, u32 value)
 {
   INS(t, &t->deco, SpvOpDecorate, target, dec, value);
 }
 
+// Records a SPIR-V variable and conditionally adds it to the interface array if it is an input, output, or if ray
+// tracing is enabled.
 static u32 global_var(struct tr* t, u32 ptr, u32 sc)
 {
   u32 v = id(t);
@@ -509,6 +527,7 @@ static u32 global_var(struct tr* t, u32 ptr, u32 sc)
   return v;
 }
 
+// Registers a function variable within the structure using the provided ID.
 static u32 fn_var(struct tr* t)
 {
   u32 v = id(t);
@@ -526,6 +545,7 @@ static u32 op1(struct tr* t, u32 op, u32 type, u32 a)
   return r;
 }
 
+// Records an instruction into the structure's body using provided operation and type codes.
 static u32 op2(struct tr* t, u32 op, u32 type, u32 a, u32 b)
 {
   u32 r = id(t);
@@ -558,16 +578,19 @@ static u32 ext3(struct tr* t, u32 type, u32 fn, u32 a, u32 b, u32 c)
   return r;
 }
 
+// Calls op1 to record a SPIR-V load operation into the structure.
 static u32 load(struct tr* t, u32 type, u32 var)
 {
   return op1(t, SpvOpLoad, type, var);
 }
 
+// Records a SPIR-V store operation into the provided structure.
 static void store(struct tr* t, u32 var, u32 val)
 {
   INS(t, &t->body, SpvOpStore, var, val);
 }
 
+// Executes a vector shuffle operation on the SPIR-V intermediate representation.
 static u32 shuffle4(struct tr* t, u32 v, u32 x, u32 y, u32 z, u32 w)
 {
   u32 r = id(t);
@@ -576,6 +599,7 @@ static u32 shuffle4(struct tr* t, u32 v, u32 x, u32 y, u32 z, u32 w)
   return r;
 }
 
+// Records a SPIR-V composite extract operation into the structure's body.
 static u32 extract(struct tr* t, u32 v, u32 i)
 {
   u32 r = id(t);
@@ -584,6 +608,7 @@ static u32 extract(struct tr* t, u32 v, u32 i)
   return r;
 }
 
+// Constructs a vector by setting all components to the value of the first component.
 static u32 splat(struct tr* t, u32 s)
 {
   u32 r = id(t);
@@ -592,6 +617,7 @@ static u32 splat(struct tr* t, u32 s)
   return r;
 }
 
+// Constructs a vector4 structure within the SPIR-V intermediate representation.
 static u32 vec4_of(struct tr* t, u32 x, u32 y, u32 z, u32 w)
 {
   u32 r = id(t);
@@ -600,6 +626,7 @@ static u32 vec4_of(struct tr* t, u32 x, u32 y, u32 z, u32 w)
   return r;
 }
 
+// Takes the first two or three components of a four-part vector.
 static u32 narrow(struct tr* t, u32 v, u32 n) // vec4 -> vec2 / vec3 (x y [z])
 {
   u32 r = id(t);
@@ -615,6 +642,7 @@ static u32 narrow(struct tr* t, u32 v, u32 n) // vec4 -> vec2 / vec3 (x y [z])
   return r;
 }
 
+// Inserts a label operation into the SPIR-V instruction stream at the given location.
 static u32 label(struct tr* t, u32 l)
 {
   INS(t, &t->body, SpvOpLabel, l);
@@ -659,6 +687,7 @@ static u32 ubo_var(struct tr* t)
   return t->ubo;
 }
 
+// Returns the variable that stands for a D3D9 temporary register and makes it on first use.
 static u32 temp_var(struct tr* t, u32 n)
 {
   if (n >= 32u)
@@ -767,6 +796,7 @@ static u32 reg_value(struct tr* t, u32 type, u32 num)
   return 0;
 }
 
+// Applies a specified swizzle pattern to a vector component value.
 static u32 apply_swizzle(struct tr* t, u32 v, u32 swz)
 {
   if (swz == SWZ_IDENTITY)
@@ -823,6 +853,8 @@ static u32 src(struct tr* t, u32 w)
   }
 }
 
+// Extracts the first component of a swizzled source value, which is needed to retrieve the component 0 of the
+// source.
 static u32 src_scalar(struct tr* t, u32 w) // component 0 of the swizzled source
 {
   u32 v = src(t, w);
@@ -895,6 +927,7 @@ static u32 dst_var(struct tr* t, u32 w)
   return 0;
 }
 
+// Writes a value to a destination variable, handling shifts and applying a shuffle instruction if necessary.
 static void write_dst(struct tr* t, u32 w, u32 value)
 {
   u32 var, mask;
@@ -936,6 +969,7 @@ static void write_dst(struct tr* t, u32 w, u32 value)
 // ---- declarations (a pre-pass: dcl and def can be anywhere before their use) ----
 // One image type per dimension: SPIR-V forbids two identical non-aggregate types.
 #define SHADOW_DIM 5u // IW4x-32: a 2D depth image, read with a compare
+// Determines and sets the appropriate sampled image type for a given dimension based on existing type information.
 static u32 sampled_type(struct tr* t, u32 dim)
 {
   u32 img, si, ptr;
@@ -953,6 +987,7 @@ static u32 sampled_type(struct tr* t, u32 dim)
   return si;
 }
 
+// Handles a D3D9 dcl instruction: makes the input, output or sampler it declares.
 static void declare(struct tr* t, const u32* a, u32 n)
 {
   u32 usageTok, reg, type, num, usage, index;
@@ -1181,6 +1216,7 @@ static u32 dot_n(struct tr* t, u32 a, u32 b, u32 n)
   return op2(t, SpvOpDot, t->tF, narrow(t, a, n), narrow(t, b, n));
 }
 
+// Writes a compare and picks one of two values by its result.
 static u32 cmp_select(struct tr* t, u32 cmpOp, u32 a, u32 b, u32 ifTrue, u32 ifFalse)
 {
   u32 c = op2(t, cmpOp, t->tB4, a, b), r = id(t);
@@ -1189,6 +1225,7 @@ static u32 cmp_select(struct tr* t, u32 cmpOp, u32 a, u32 b, u32 ifTrue, u32 ifF
   return r;
 }
 
+// Translates a D3D9 texture read.
 static void sample(struct tr* t, u32 op, u32 ctrl, const u32* a, u32 n)
 {
   u32 sreg, snum, dim, coord, si, r, comps, c, seen = 0;
@@ -1320,6 +1357,7 @@ static u32 src_row(struct tr* t, u32 w, u32 k)
   return src(t, (w & ~0x7FFu) | ((REG_NUM(w) + k) & 0x7FFu));
 }
 
+// Translates one D3D9 shader instruction to SPIR-V.
 static void instruction(struct tr* t, u32 op, u32 ctrl, const u32* a, u32 n, int lastBeforeEnd)
 {
   u32 s0, s1, s2, r;
@@ -1800,6 +1838,7 @@ static int operand_words(u32 token, u32 sm, u32* n)
   return 1;
 }
 
+// Frees the memory allocated for the buffer's content and resets the buffer's size and capacity.
 static void wfree(struct wbuf* b)
 {
   free(b->w);
@@ -1858,12 +1897,14 @@ void vk_spirv_roles(const u32* code, u32 words, struct vk_spirv_roles* out)
   }
 }
 
+// Translates a D3D9 shader to SPIR-V without shadow samplers or ray tracing.
 int vk_spirv_translate(u32 stage, const u32* code, u32 words, u32** spvOut, u32* spvWords,
                        struct vk_spirv_info* info, char* why, size_t whySize)
 {
   return vk_spirv_translate_shadow(stage, code, words, 0u, NULL, spvOut, spvWords, info, why, whySize);
 }
 
+// Translates a D3D9 shader to SPIR-V, with the given samplers read as shadow maps and optional ray tracing.
 int vk_spirv_translate_shadow(u32 stage, const u32* code, u32 words, u32 shadowMask,
                               const struct vk_spirv_rt* rt, u32** spvOut, u32* spvWords,
                               struct vk_spirv_info* info, char* why, size_t whySize)

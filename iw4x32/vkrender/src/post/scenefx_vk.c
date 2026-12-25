@@ -15,6 +15,7 @@ struct fx_push
   float b[4];
 };
 
+// Formats and writes a formatted error message to a provided buffer if the buffer and size are non-null.
 static int fx_err(char* err, size_t errSize, const char* fmt, ...)
 {
   if (err && errSize)
@@ -71,6 +72,7 @@ static int fx_resolve(struct iw4x32_scenefx* fx, char* err, size_t errSize)
   return 1;
 }
 
+// Checks if a given format supports storage image, sampled image, and blit source features for the physical device.
 static int fx_format(struct iw4x32_scenefx* fx, VkFormat format, const char* what, char* err, size_t errSize)
 {
   const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
@@ -83,6 +85,8 @@ static int fx_format(struct iw4x32_scenefx* fx, VkFormat format, const char* wha
          fx_err(err, errSize, "the device cannot write %s images from a shader", what);
 }
 
+// Creates and returns a compute pipeline using provided shader code, which is needed to execute the post-processing
+// effect.
 static int fx_pipeline(struct iw4x32_scenefx* fx, const unsigned int* words, size_t count, VkPipeline* out, char* err,
                        size_t errSize)
 {
@@ -116,6 +120,8 @@ static int fx_pipeline(struct iw4x32_scenefx* fx, const unsigned int* words, siz
   return 1;
 }
 
+// Initializes the scene effects structure by creating necessary Vulkan resources like samplers, descriptor sets,
+// and pipelines.
 int iw4x32_scenefx_init(struct iw4x32_scenefx* fx, const struct iw4x32_scenefx_device* dev, char* err, size_t errSize)
 {
   VkSamplerCreateInfo si;
@@ -216,6 +222,7 @@ int iw4x32_scenefx_init(struct iw4x32_scenefx* fx, const struct iw4x32_scenefx_d
   return 1;
 }
 
+// Destroys and cleans up the view, image, and memory associated with a scene effect image structure.
 static void fx_image_drop(struct iw4x32_scenefx* fx, struct iw4x32_scenefx_image* im)
 {
   if (im->view)
@@ -233,6 +240,8 @@ static void fx_image_drop(struct iw4x32_scenefx* fx, struct iw4x32_scenefx_image
   memset(im, 0, sizeof(*im));
 }
 
+// Creates and initializes a 2D image resource, which is needed if the image view is null or dimensions have
+// changed.
 static int fx_image_make(struct iw4x32_scenefx* fx, struct iw4x32_scenefx_image* im, VkFormat format, unsigned int w,
                          unsigned int h, char* err, size_t errSize)
 {
@@ -334,6 +343,8 @@ static void fx_bind(struct iw4x32_scenefx* fx, int pass, VkImageView in0, VkImag
   fx->fn.UpdateDescriptorSets(fx->dev.device, 4, w, 0, NULL);
 }
 
+// Creates and binds necessary image views for scene effects, returning failure if any required resource creation
+// fails.
 int iw4x32_scenefx_size(struct iw4x32_scenefx* fx, VkImageView color, unsigned int w, unsigned int h, char* err,
                         size_t errSize)
 {
@@ -353,6 +364,7 @@ int iw4x32_scenefx_size(struct iw4x32_scenefx* fx, VkImageView color, unsigned i
   return 1;
 }
 
+// Checks for necessary inputs and creates a depth-and-stencil-attached HDR image view if all prerequisites are met.
 int iw4x32_scenefx_hdr_size(struct iw4x32_scenefx* fx, VkImageView picture, VkImageView frame, unsigned int w,
                             unsigned int h, char* err, size_t errSize)
 {
@@ -368,6 +380,8 @@ int iw4x32_scenefx_hdr_size(struct iw4x32_scenefx* fx, VkImageView picture, VkIm
   return 1;
 }
 
+// Inserts a pipeline barrier to synchronize image layout transitions and memory access between compute and transfer
+// stages.
 static void fx_barrier(struct iw4x32_scenefx* fx, VkCommandBuffer cmd, VkImage image, VkImageLayout from,
                        VkImageLayout to, VkAccessFlags src, VkAccessFlags dst)
 {
@@ -390,6 +404,8 @@ static void fx_barrier(struct iw4x32_scenefx* fx, VkCommandBuffer cmd, VkImage i
                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
 }
 
+// Executes a compute shader pass, binding necessary resources and dispatching work groups to process the output
+// image.
 static void fx_run(struct iw4x32_scenefx* fx, VkCommandBuffer cmd, int pass, const struct iw4x32_scenefx_image* out,
                    const struct fx_push* push)
 {
@@ -400,6 +416,7 @@ static void fx_run(struct iw4x32_scenefx* fx, VkCommandBuffer cmd, int pass, con
   fx->fn.CmdDispatch(cmd, (out->w + 7u) / 8u, (out->h + 7u) / 8u, 1);
 }
 
+// Executes three scene effects, writing and reading intermediate image data between them.
 int iw4x32_scenefx_smaa(struct iw4x32_scenefx* fx, VkCommandBuffer cmd)
 {
   struct fx_push push;
@@ -421,6 +438,7 @@ int iw4x32_scenefx_smaa(struct iw4x32_scenefx* fx, VkCommandBuffer cmd)
   return 1;
 }
 
+// Prepares and executes a scene effect rendering pass using provided header data.
 int iw4x32_scenefx_hdr_record(struct iw4x32_scenefx* fx, VkCommandBuffer cmd, const struct iw4x32_scenefx_hdr* how)
 {
   struct fx_push push;
@@ -440,6 +458,7 @@ int iw4x32_scenefx_hdr_record(struct iw4x32_scenefx* fx, VkCommandBuffer cmd, co
   return 1;
 }
 
+// Releases image resources associated with the scene effects structure.
 void iw4x32_scenefx_drop(struct iw4x32_scenefx* fx)
 {
   if (!fx->dev.device || !fx->fn.DestroyImage)
@@ -452,6 +471,7 @@ void iw4x32_scenefx_drop(struct iw4x32_scenefx* fx)
   fx_image_drop(fx, &fx->hdr);
 }
 
+// Cleans up and releases all Vulkan resources associated with the scene effects structure.
 void iw4x32_scenefx_close(struct iw4x32_scenefx* fx)
 {
   VkDevice device = fx->dev.device;

@@ -9,6 +9,7 @@ fn csv(map: &str) -> String {
 }
 
 #[test]
+/// Asserts that the size of specific structs matches predefined constant sizes.
 fn abi_sizes_match_the_header() {
     assert_eq!(std::mem::size_of::<BotEnemy>(), BOT_ENEMY_SIZE);
     assert_eq!(std::mem::size_of::<BotView>(), BOT_VIEW_SIZE);
@@ -16,6 +17,8 @@ fn abi_sizes_match_the_header() {
 }
 
 #[test]
+/// Tests that the graph parsing correctly loads the expected number of waypoints and has no bad lines or links for
+/// each map.
 fn real_csvs_load_whole() {
     for m in MAPS {
         let text = csv(m);
@@ -29,6 +32,7 @@ fn real_csvs_load_whole() {
 }
 
 #[test]
+/// Tests that parsing various malformed CSV strings with Graph::parse never causes a panic.
 fn garbled_csvs_never_panic() {
     let cases = ["", "abc", "0", "99999", "3\n1 2 3,1,stand\n", "2\nnan 1 2,1,stand\n4 5 6,0,stand\n",
                  "2\n1 2 3,7 1 x,stand\n4 5 6,0,crouch,,,\n", "1\n1 2 3,,stand", "2\n\u{0}\u{1},,,\n,,,\n"];
@@ -41,6 +45,8 @@ fn garbled_csvs_never_panic() {
 }
 
 #[test]
+/// Tests that a route exists between two nodes on a map by checking the path's start and end points and verifying
+/// all intermediate links.
 fn routes_cross_the_map_along_links() {
     for m in MAPS {
         let g = Graph::parse(&csv(m)).unwrap();
@@ -57,6 +63,7 @@ fn routes_cross_the_map_along_links() {
     }
 }
 
+/// Updates the bot's view angles, position, and server time based on a command and elapsed time.
 fn step(v: &mut BotView, c: &BotCmd, ms: i32) {
     // a crude player: turn to the commanded yaw, walk 190 u/s forward, ~150 u/s sideways
     v.view_angles = c.angles;
@@ -70,6 +77,7 @@ fn step(v: &mut BotView, c: &BotCmd, ms: i32) {
 }
 
 #[test]
+/// Tests a bot's ability to walk a significant distance across a graph.
 fn a_bot_walks_far_along_the_graph() {
     let g = Graph::parse(&csv("mp_terminal")).unwrap();
     let start = g.wps.iter().position(|w| w.links.len() > 1).unwrap();
@@ -95,6 +103,7 @@ fn a_bot_walks_far_along_the_graph() {
 extern "C" fn clear(_: *const f32, _: *const f32, _: i32) -> i32 { 1 }
 extern "C" fn wall(_: *const f32, _: *const f32, _: i32) -> i32 { 0 }
 
+/// Initializes and returns a Brain and BotView with predefined starting values for testing purposes.
 fn duel(trace: crate::brain::TraceFn) -> (Brain, BotView) {
     let mut br = Brain::new();
     br.trace = Some(trace);
@@ -108,6 +117,7 @@ fn duel(trace: crate::brain::TraceFn) -> (Brain, BotView) {
 }
 
 #[test]
+/// Tests that the bot does not fire immediately and that the aim error decreases or remains small after firing.
 fn aim_error_shrinks_and_fire_waits_for_reaction() {
     let (mut br, mut v) = duel(clear);
     let head = v.enemies[0].head;
@@ -129,6 +139,7 @@ fn aim_error_shrinks_and_fire_waits_for_reaction() {
 }
 
 #[test]
+/// Tests that a bot does not shoot through walls and attempts to reload when its weapon is empty.
 fn no_shot_through_walls_and_reload_when_empty() {
     let (mut br, mut v) = duel(wall);
     for f in 0..40 { br.set_frame(f, 1); v.server_time += 50; assert_eq!(br.think(&v).buttons & BUTTON_ATTACK, 0); }
@@ -140,6 +151,7 @@ fn no_shot_through_walls_and_reload_when_empty() {
 }
 
 #[test]
+/// Tests that the number of heavy frames assigned to each bot is spread evenly across all bots.
 fn heavy_thinks_are_spread_evenly() {
     for bots in 1..=128u32 {
         let mut br = Brain::new();
@@ -154,6 +166,7 @@ fn heavy_thinks_are_spread_evenly() {
 }
 
 #[test]
+/// Tests that the think method returns a default command when the bot is dead or receives invalid input.
 fn dead_bots_and_bad_input_do_nothing() {
     let mut br = Brain::new();
     let mut v = BotView { health: 0, client: 1, ..Default::default() };
@@ -167,6 +180,7 @@ fn dead_bots_and_bad_input_do_nothing() {
 }
 
 #[test]
+/// Tests the bot's thinking and map loading functions with various inputs to ensure correct behavior.
 fn ffi_edges() {
     assert_eq!(crate::iw4x32_bots_think(std::ptr::null(), std::ptr::null_mut()), 0);
     let missing = std::ffi::CString::new("/nonexistent/x_wp.csv").unwrap();
@@ -182,6 +196,7 @@ fn ffi_edges() {
 // ------------------------------------------------------------------ the embedded waypoint blob
 
 #[test]
+/// Asserts that every embedded member inflates and parses correctly, ensuring failures happen early.
 fn every_embedded_member_inflates_and_parses() {
     // one bad member (a truncated stream, a header that lies) must fail HERE, not on the server at map load.
     // the two favela CSVs arrive broken from upstream (count 381, 321 lines) - reported, not shipped silently wrong
@@ -220,6 +235,8 @@ fn every_embedded_member_inflates_and_parses() {
 }
 
 #[test]
+/// Verifies that the embedded graph matches the graph parsed from the CSV data, ensuring correct structure and
+/// lookup behavior.
 fn embedded_lookup_matches_the_shipped_csv() {
     let g = crate::embedded::graph_for("mp_rust").expect("mp_rust is embedded");
     let file = Graph::parse(&csv("mp_rust")).unwrap();
@@ -237,6 +254,7 @@ fn embedded_lookup_matches_the_shipped_csv() {
 }
 
 #[test]
+/// Tests the embedded map loading function with valid, null, and non-existent map names.
 fn ffi_embedded_load_drives_a_bot() {
     let mp = std::ffi::CString::new("mp_rust").unwrap();
     assert!(crate::iw4x32_bots_load_map_embedded(mp.as_ptr()) > 100);

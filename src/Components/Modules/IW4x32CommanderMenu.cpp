@@ -111,6 +111,7 @@ namespace Components
         "MENU_CHOICE_BUTTON_VIS(11, button_11, \"IW4X-32 COMMANDER\", open iw4x32_commander;, "
         "\"Host, manage and join IW4x-32 servers.\", 1)";
 
+    // Converts a file path to a lowercase string and replaces backslashes with forward slashes for normalization.
     std::string Normalized(const std::string& file)
     {
       std::string n = Utils::String::ToLower(file);
@@ -240,6 +241,7 @@ namespace Components
       return "IW4X32_COMMANDER;menu=loaded;items=" + items;
     }
 
+    // Executes commands like host, stop, restart, address, or manage for the IW4x-32 server.
     void Commander(const Command::Params* params)
     {
       std::string what;
@@ -304,11 +306,14 @@ namespace Components
     }
   }
 
+  // Returns the static string constant used as the page text for the commander menu.
   const char* IW4x32CommanderMenu::PageText()
   {
     return PAGE;
   }
 
+  // Filters a menu file name, returning a specific string if the file matches certain criteria or if a text option
+  // is provided.
   std::optional<std::string> IW4x32CommanderMenu::FilterMenuFile(const std::string& file, std::optional<std::string> text)
   {
     if (Dedicated::IsEnabled())
@@ -332,6 +337,7 @@ namespace Components
     return text;
   }
 
+  // Prints the menu's registered line now and then, so the log's tail always holds it.
   void IW4x32CommanderMenu::Frame()
   {
     // The page line on registration and after that every 5 s - the same cure
@@ -360,6 +366,8 @@ namespace Components
     }
   }
 
+  // Sets up the menu filter, adds the menu, registers a UI initialization event, adds a command, and schedules a
+  // recurring loop.
   IW4x32CommanderMenu::IW4x32CommanderMenu()
   {
     if (Dedicated::IsEnabled())

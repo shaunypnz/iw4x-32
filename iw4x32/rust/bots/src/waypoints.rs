@@ -11,6 +11,7 @@ use std::cmp::Ordering;
 pub enum Kind { Stand, Crouch, Prone, Climb, Claymore, Grenade, Javelin, Other }
 
 impl Kind {
+    /// Converts a string slice into a specific waypoint kind by matching its trimmed content.
     fn parse(s: &str) -> Kind {
         match s.trim() {
             "stand" | "" => Kind::Stand,

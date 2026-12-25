@@ -74,6 +74,7 @@ static unsigned int iw4x32_buffer_width, iw4x32_buffer_height;
  * refusing it costs one log line instead of binding a stride that overflows at width * bpp. */
 #define IW4X32_SCENE_MAX_DIM 16384u
 
+// Returns four because every input is assumed to be four bytes per texel.
 int iw4x32_upscale_buffer_bpp(int kind)
 {
   /* Every input is four bytes a texel: RGBA8, R32F, the half-float pair, R32F. One number per kind
@@ -87,6 +88,7 @@ int iw4x32_upscale_buffer_bpp(int kind)
   return 4;
 }
 
+// Sets the pixel data and dimensions for an upscale buffer, checking for various invalid input conditions.
 int iw4x32_upscale_bind(int kind, const void* pixels, unsigned int width, unsigned int height,
                         unsigned int pitch_bytes, const char** why)
 {
@@ -179,6 +181,7 @@ int iw4x32_upscale_bind(int kind, const void* pixels, unsigned int width, unsign
   return 1;
 }
 
+// Populates the output structure with the current buffer's pixel availability, width, and height.
 void iw4x32_upscale_inputs_bound(struct iw4x32_upscale_bound* out)
 {
   int kind;
@@ -197,6 +200,8 @@ void iw4x32_upscale_inputs_bound(struct iw4x32_upscale_bound* out)
   out->height = iw4x32_buffer_height;
 }
 
+// Checks if all requested upscale buffers have allocated pixel data, returning true only if all required buffers
+// are present or none are needed.
 int iw4x32_upscale_inputs_ok(unsigned int needs)
 {
   int kind;
@@ -234,6 +239,7 @@ void iw4x32_upscale_scene_pass(int have_colour, int have_depth, int have_motion,
  * define becomes 1 and fsr2 / fsr3 start answering OURS with no other file touched. */
 #define IW4X32_FSR2_IN_BUILD 0
 
+// Returns a build flag indicating that FSR2 reconstruction is included in the build.
 int iw4x32_upscale_fsr2_reconstruction(void)
 {
   return IW4X32_FSR2_IN_BUILD;
@@ -245,6 +251,7 @@ int iw4x32_upscale_fsr2_reconstruction(void)
  * fact that only a run can produce. */
 static int iw4x32_pass_state[IW4X32_UPSCALE_MODE_COUNT];
 
+// Sets the pass state for an upscale mode based on the provided mode and source pass.
 void iw4x32_upscale_register_pass(int mode, int pass_source)
 {
   if (mode < 0 || mode >= IW4X32_UPSCALE_MODE_COUNT)
@@ -256,6 +263,7 @@ void iw4x32_upscale_register_pass(int mode, int pass_source)
                                                                         : IW4X32_UPSCALE_PASS_NONE;
 }
 
+// Returns a pass state based on the provided upscale mode, handling specific modes differently.
 int iw4x32_upscale_pass_source(int mode)
 {
   if (mode < 0 || mode >= IW4X32_UPSCALE_MODE_COUNT)
@@ -326,6 +334,7 @@ static const struct iw4x32_upscale_row iw4x32_upscale_rows[IW4X32_UPSCALE_MODE_C
  * is the only place Streamline's own DLL names are spelled; XeSS's are here. */
 static const char* const iw4x32_xess_dlls[2] = {"libxess.dll", "igxess.dll"};
 
+// Checks if a specific upscale mode utilizes temporal information, returning zero for invalid modes.
 int iw4x32_upscale_is_temporal(int mode)
 {
   if (mode < 0 || mode >= IW4X32_UPSCALE_MODE_COUNT)
@@ -336,6 +345,7 @@ int iw4x32_upscale_is_temporal(int mode)
   return iw4x32_upscale_rows[mode].temporal;
 }
 
+// Returns the string name corresponding to a given upscale mode integer, defaulting to "off" for invalid modes.
 const char* iw4x32_upscale_mode_name(int mode)
 {
   if (mode < 0 || mode >= IW4X32_UPSCALE_MODE_COUNT)
@@ -346,6 +356,7 @@ const char* iw4x32_upscale_mode_name(int mode)
   return iw4x32_upscale_mode_names[mode];
 }
 
+// Sets the motion vector convention based on the specified upscale mode for compatibility.
 struct iw4x32_mvec_convention iw4x32_upscale_mvec_convention(int mode)
 {
   struct iw4x32_mvec_convention c;
@@ -380,6 +391,7 @@ struct iw4x32_mvec_convention iw4x32_upscale_mvec_convention(int mode)
   return c;
 }
 
+// Returns the specific format identifier for the MVector format.
 int iw4x32_mvec_format(void)
 {
   return IW4X32_MVEC_FORMAT_R16G16_FLOAT_UV;
@@ -448,6 +460,7 @@ unsigned int iw4x32_f32_to_f16(float value)
   return half;
 }
 
+// Converts a 16-bit half-precision floating-point number to a 32-bit float representation.
 float iw4x32_f16_to_f32(unsigned short half)
 {
   unsigned int sign = (unsigned int)(half & 0x8000u) << 16;
@@ -488,6 +501,7 @@ float iw4x32_f16_to_f32(unsigned short half)
   return value;
 }
 
+// Clamps input coordinates and packs them into a single unsigned integer for representation.
 unsigned int iw4x32_mvec_pack(float x, float y)
 {
   /* Clamp, then convert. Half reaches 65504, which is far more screen than a frame - the point of
@@ -502,6 +516,7 @@ unsigned int iw4x32_mvec_pack(float x, float y)
   return (iw4x32_f32_to_f16(x) << 16) | iw4x32_f32_to_f16(y);
 }
 
+// Unpacks a 32-bit integer into two 32-bit floats by treating the upper and lower 16 bits as half-precision floats.
 void iw4x32_mvec_unpack(unsigned int packed, float out[2])
 {
   out[0] = iw4x32_f16_to_f32((unsigned short)((packed >> 16) & 0xFFFFu));
@@ -510,6 +525,7 @@ void iw4x32_mvec_unpack(unsigned int packed, float out[2])
 
 /* ------------------------------------------------------------------------------------ the math */
 
+// Clamps a float value between a specified lower and upper bound.
 float iw4x32_clamp(float value, float lo, float hi)
 {
   if (!(value > lo)) /* also takes NaN, which any plain `value < lo` lets through */
@@ -564,6 +580,7 @@ static int iw4x32_view_to_uv(const float view[16], const float proj[16], const f
   return iw4x32_clip_to_uv(clip, uv);
 }
 
+// Calculates the current and previous UV coordinates for a given world point using camera parameters.
 int iw4x32_upscale_point_uv(const struct iw4x32_upscale_camera* cam, const float world[3],
                             float cur[2], float prev[2])
 {
@@ -575,6 +592,8 @@ int iw4x32_upscale_point_uv(const struct iw4x32_upscale_camera* cam, const float
   return iw4x32_view_to_uv(cam->prev_view, cam->prev_proj, world, prev);
 }
 
+// Calculates a motion vector for a point by first getting its UV coordinates and then projecting those coordinates
+// into the output vector.
 int iw4x32_upscale_point_mvec(const struct iw4x32_upscale_camera* cam, const float world[3],
                               int mode, float out[2])
 {
@@ -589,6 +608,8 @@ int iw4x32_upscale_point_mvec(const struct iw4x32_upscale_camera* cam, const flo
   return 1;
 }
 
+// Calculates an output vector based on the difference between current and previous UV coordinates, scaled and
+// signed by a mode-dependent convention.
 void iw4x32_upscale_put_mvec(const float cur_uv[2], const float prev_uv[2], int mode, float out[2])
 {
   struct iw4x32_mvec_convention c = iw4x32_upscale_mvec_convention(mode);
@@ -601,6 +622,7 @@ void iw4x32_upscale_put_mvec(const float cur_uv[2], const float prev_uv[2], int 
   out[1] = dy * c.scale * (float)c.sign;
 }
 
+// Calculates motion vectors by transforming current and previous world positions into UV coordinates.
 int iw4x32_upscale_motion_mvec(const float world_now[3], const float world_prev[3],
                                const struct iw4x32_upscale_camera* cam, int mode, float out[2])
 {
@@ -639,6 +661,7 @@ void iw4x32_jitter_pixels_to_ndc(float render_width, float render_height, const 
   ndc[1] = pixels[1] * (2.0f / render_height);
 }
 
+// Modifies the projection matrix coefficients based on the provided NDC coordinates to correctly apply jitter.
 void iw4x32_jitter_apply(float proj[16], const float ndc[2])
 {
   /* The projection's own w row says whether w = -z: m[11] is the coefficient of z in w (column 2,
@@ -655,6 +678,7 @@ void iw4x32_jitter_apply(float proj[16], const float ndc[2])
   proj[9] += ndc[1] * wz;
 }
 
+// Calculates a low-discrepancy sequence value based on an index and a given base.
 static float iw4x32_halton(unsigned int index, int base)
 {
   float f = 1.0f, r = 0.0f;
@@ -673,6 +697,7 @@ static float iw4x32_halton(unsigned int index, int base)
   return r;
 }
 
+// Calculates jitter offsets for subsequent frames, ensuring the first frame has zero offset.
 void iw4x32_jitter_sequence(unsigned int frame_index, int samples, float jitter[2])
 {
   unsigned int n;
@@ -704,6 +729,7 @@ void iw4x32_jitter_sequence(unsigned int frame_index, int samples, float jitter[
   }
 }
 
+// Calculates the mip bias using the base-2 logarithm of the render dimension divided by the display dimension.
 float iw4x32_mip_bias(float render_dimension, float display_dimension)
 {
   if (!(render_dimension > 0.0f) || !(display_dimension > 0.0f))
@@ -714,6 +740,7 @@ float iw4x32_mip_bias(float render_dimension, float display_dimension)
   return log2f(render_dimension / display_dimension);
 }
 
+// Calculates a reactive mask value based on whether a scope is active or if particles are present.
 float iw4x32_reactive_mask_for(int tagged_particle, int tagged_scope, float own_alpha)
 {
   float mask;
@@ -745,6 +772,7 @@ float iw4x32_reactive_mask_for(int tagged_particle, int tagged_scope, float own_
   return mask;
 }
 
+// Tells if an overlay is still at least as opaque after upscaling as in the stock game.
 int iw4x32_reactive_opaque_ok(float stock_alpha, float upscaled_alpha)
 {
   float stock = iw4x32_clamp(stock_alpha, 0.0f, 1.0f);
@@ -781,6 +809,7 @@ static int iw4x32_dll_present(const char* const* names, int count)
   return 0;
 }
 #else
+// Always returns zero because the host test build lacks a Win32 loader.
 static int iw4x32_dll_present(const char* const* names, int count)
 {
   /* The host test build has no Win32 loader, so the answer is always "not present" - and that is
@@ -846,6 +875,7 @@ static const char* iw4x32_resolve_words(int resolve)
   }
 }
 
+// Determines the availability and configuration details for a specific upscaling mode.
 struct iw4x32_upscale_caps iw4x32_upscale_probe(int mode)
 {
   struct iw4x32_upscale_caps caps;
@@ -929,6 +959,7 @@ struct iw4x32_upscale_caps iw4x32_upscale_probe(int mode)
   return caps;
 }
 
+// Determines and formats a status message about the upscaling mode used by the application.
 void iw4x32_upscale_status(int asked_mode, char* out, int out_size)
 {
   struct iw4x32_upscale_caps caps = iw4x32_upscale_probe(asked_mode);
@@ -1045,12 +1076,14 @@ static int iw4x32_framegen_two_targets;
  * finds the upscaler's: one marker, one sentence, reachable from the status call. */
 #define IW4X32_FRAMEGEN_MARKER "IW4x32-framegen"
 
+// Sets two boolean flags based on the input integer arguments.
 void iw4x32_framegen_scene(int vulkan, int two_scene_targets_of_each)
 {
   iw4x32_framegen_vulkan = vulkan ? 1 : 0;
   iw4x32_framegen_two_targets = two_scene_targets_of_each ? 1 : 0;
 }
 
+// Returns the name of a frame generation method, providing a default name if the input index is out of bounds.
 const char* iw4x32_framegen_name(int which)
 {
   if (which < 0 || which >= IW4X32_FRAMEGEN_COUNT)
@@ -1061,6 +1094,7 @@ const char* iw4x32_framegen_name(int which)
   return iw4x32_framegen_names[which];
 }
 
+// Returns the index of a frame generation name string, or -1 if the name is null or not found.
 int iw4x32_framegen_index(const char* name)
 {
   int i;
@@ -1081,6 +1115,8 @@ int iw4x32_framegen_index(const char* name)
   return -1;
 }
 
+// Retrieves the per-render value for a specified frame generation index, returning a default if the index is out of
+// bounds.
 int iw4x32_framegen_per_render(int which)
 {
   if (which < 0 || which >= IW4X32_FRAMEGEN_COUNT)
@@ -1091,6 +1127,7 @@ int iw4x32_framegen_per_render(int which)
   return iw4x32_framegen_rows[which].per_render;
 }
 
+// Checks if frame generation can run by verifying input parameters like the renderer backend and target count.
 int iw4x32_framegen_can_run(int which, const char** why)
 {
   if (why)
@@ -1141,6 +1178,7 @@ int iw4x32_framegen_can_run(int which, const char** why)
   return 1;
 }
 
+// Formats a status string describing the frame generation setting based on the provided integer input.
 void iw4x32_framegen_status(int asked, char* out, int out_size)
 {
   const char* why = NULL;

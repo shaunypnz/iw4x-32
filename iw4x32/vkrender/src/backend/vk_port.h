@@ -89,11 +89,13 @@ const char* vk_port_dlerror(void);
 typedef SRWLOCK pthread_mutex_t;
 #define PTHREAD_MUTEX_INITIALIZER SRWLOCK_INIT
 
+// Acquires an exclusive write lock on the provided mutex to ensure exclusive access.
 static inline void vk_port_mutex_lock(pthread_mutex_t* m)
 {
   AcquireSRWLockExclusive(m);
 }
 
+// Releases an exclusive write lock held by the provided mutex pointer.
 static inline void vk_port_mutex_unlock(pthread_mutex_t* m)
 {
   ReleaseSRWLockExclusive(m);
@@ -112,6 +114,7 @@ typedef long vk_port_once_state;
 #define pthread_once_t vk_port_once_state
 #define PTHREAD_ONCE_INIT 0L
 
+// Ensures a routine runs exactly once across multiple threads by using atomic operations and polling.
 static inline void vk_port_once(vk_port_once_state* once, void (*routine)(void))
 {
   volatile long* state = (volatile long*)once;

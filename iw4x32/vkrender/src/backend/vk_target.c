@@ -308,6 +308,7 @@ u64 vk_target_now_us(void)
   return freq.QuadPart ? (u64)now.QuadPart * 1000000ull / (u64)freq.QuadPart : 0u;
 }
 
+// Keeps the first reason the target could not be used.
 static void set_why(struct vk_target* t, const char* fmt, ...)
 {
   va_list ap;
@@ -356,6 +357,7 @@ static u32 prim_size(u32 type)
   }
 }
 
+// Determines the appropriate image aspect flags based on the provided Vulkan format.
 static VkImageAspectFlags aspect_of_format(VkFormat f)
 {
   if (f == VK_FORMAT_D32_SFLOAT_S8_UINT || f == VK_FORMAT_D24_UNORM_S8_UINT ||
@@ -449,6 +451,7 @@ static void fsr1_drop(struct vk_target* t)
   g_fsr1.w = g_fsr1.h = 0;
 }
 
+// Inserts a pipeline barrier to transition an image between specified layouts when necessary.
 static void barrier_image(struct vk_target* t, VkImage img, VkImageAspectFlags aspects,
                           VkImageLayout from, VkImageLayout to)
 {
@@ -474,6 +477,7 @@ static void barrier_image(struct vk_target* t, VkImage img, VkImageAspectFlags a
                           VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &b);
 }
 
+// Flushes a specified memory range on the device memory associated with the target.
 static void flush_range(struct vk_target* t, VkDeviceMemory mem, u64 offset, u64 bytes)
 {
   VkMappedMemoryRange mr;
@@ -595,6 +599,7 @@ static int make_host_buffer(struct vk_target* t, VkBuffer* buf, VkDeviceMemory* 
 #define SS_MAXMIPLEVEL 9u
 #define SS_MAXANISOTROPY 10u
 #define SS_SRGBTEXTURE 11u
+// Generates a unique 64-bit hash key from an array of sampler state values.
 static u64 sampler_key(const u32* ss, int compare)
 {
   static const u32 take[10] = {SS_ADDRESSU, SS_ADDRESSV, SS_ADDRESSW, SS_BORDERCOLOR, SS_MAGFILTER,
@@ -611,16 +616,20 @@ static u64 sampler_key(const u32* ss, int compare)
   return h;
 }
 
+// Converts a D3D texture filter enumeration value to a Vulkan filter enum, mapping linear and anisotropic to linear
+// and others to nearest.
 static VkFilter d3d_filter(u32 v) // D3DTEXF_*: 0 NONE, 1 POINT, 2 LINEAR, 3 ANISOTROPIC
 {
   return v == 2u || v == 3u ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
 }
 
+// Converts a D3D mipmap mode value to the corresponding Vulkan sampler mipmap mode.
 static VkSamplerMipmapMode d3d_mip(u32 v)
 {
   return v == 2u || v == 3u ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
 }
 
+// Translates a D3D texture address mode integer to a Vulkan sampler address mode.
 static VkSamplerAddressMode d3d_address(u32 v)
 {
   switch (v)
@@ -636,6 +645,7 @@ static VkSamplerAddressMode d3d_address(u32 v)
   }
 }
 
+// Creates and stores a VkSampler if one matching the provided settings does not already exist.
 static VkSampler get_sampler(struct vk_target* t, const u32* ss, int compare)
 {
   u64 key = sampler_key(ss, compare);
@@ -747,6 +757,7 @@ static int resolve_commands(struct vk_target* t, struct vk_res* res)
   return 1;
 }
 
+// Creates a Vulkan fence object if one is not already provided.
 static int make_fence(struct vk_target* t, VkFence* fence)
 {
   VkFenceCreateInfo fi;
@@ -766,6 +777,7 @@ static int make_fence(struct vk_target* t, VkFence* fence)
   return 1;
 }
 
+// Waits for a specified Vulkan fence to be signaled, updates timing costs, and resets the fence.
 static int fence_done(struct vk_target* t, VkFence fence, int* pending)
 {
   VkResult r;
@@ -813,6 +825,7 @@ static void occ_collect(struct vk_target* t, struct frame_slot* f)
   f->occUsed = 0;
 }
 
+// Checks if a fence is done, and if a previous slot was pending, it collects occupied resources.
 static int slot_done(struct vk_target* t, struct frame_slot* f)
 {
   int was = f->pending;
@@ -856,6 +869,7 @@ static int all_done(struct vk_target* t)
   return ok;
 }
 
+// Resets the bound pipeline, sets, scene, index, and dynamic state handles to null.
 static void forget_bound(struct vk_target* t)
 {
   t->boundPipe = VK_NULL_HANDLE;
@@ -864,6 +878,7 @@ static void forget_bound(struct vk_target* t)
   t->boundDyn = 0;
 }
 
+// Calculates a view bucket index using a hash of the provided object pointer.
 static u32 view_bucket(const void* obj)
 {
   u64 h = (u64)(uintptr_t)obj * 0x9E3779B97F4A7C15ull;
@@ -888,6 +903,7 @@ static void fb_gone(struct vk_target* t, VkImageView view)
   }
 }
 
+// Removes and destroys attached view images from a target when the associated image changes.
 static void attach_views_gone(struct vk_target* t, VkImage image)
 {
   u32 i;
@@ -905,6 +921,7 @@ static void attach_views_gone(struct vk_target* t, VkImage image)
   }
 }
 
+// Cleans up resources associated with a given image by calling platform-specific and internal cleanup routines.
 static void view_gone(void* ctx, VkImage image)
 {
   struct vk_target* t = ctx;
@@ -956,6 +973,8 @@ static void retire(struct vk_target* t)
   vk_res_collect(t->res, done, view_gone, t);
 }
 
+// Prepares a command buffer for rendering by allocating, resetting, and beginning recording, which is needed to
+// ensure rendering commands are ready for execution.
 static int ensure_cmd(struct vk_target* t, char* why, size_t whySize)
 {
   struct frame_slot* f;
@@ -1354,6 +1373,7 @@ static int make_stand_ins(struct vk_target* t)
   return 1;
 }
 
+// Releases all Vulkan resources associated with a target structure to prevent leaks.
 static void free_target(struct vk_target* t)
 {
   // IW4x-32: the frames on the queue still draw into these images
@@ -1448,6 +1468,8 @@ static int alloc_sets(struct vk_target* t)
   return 1;
 }
 
+// Initializes and sets up all necessary resources for a rendering target, which is needed to allow rendering
+// operations to proceed.
 int vk_target_open(u32 width, u32 height, char* why, size_t whySize)
 {
   struct vk_target* t = &g_t;
@@ -1628,6 +1650,7 @@ int vk_target_open(u32 width, u32 height, char* why, size_t whySize)
   return 1;
 }
 
+// Initializes the viewport and scissor rectangle parameters for a given target structure.
 static void default_state(struct vk_target* t)
 {
   t->vp.x = 0.0f;
@@ -1668,6 +1691,8 @@ static int settle_attachments(struct vk_target* t)
   return 1;
 }
 
+// Returns the scissor rectangle, using the target's stored scissor if active, otherwise returning the full target
+// dimensions.
 static VkRect2D scissor_now(const struct vk_target* t)
 {
   VkRect2D all;
@@ -1682,6 +1707,7 @@ static VkRect2D scissor_now(const struct vk_target* t)
   return all;
 }
 
+// Sets the viewport and scissor rectangles for the current rendering command.
 static void push_viewport_scissor(struct vk_target* t)
 {
   const VkRect2D sc = scissor_now(t);
@@ -1690,6 +1716,8 @@ static void push_viewport_scissor(struct vk_target* t)
   t->vkCmdSetScissor(t->cmd, 0, 1, &sc);
 }
 
+// Updates the scissor test state on the target, pushing the viewport scissor if the state changes and the target is
+// in a render pass.
 static void scissor_test(struct vk_target* t, int on)
 {
   if (t->scOn != on)
@@ -1768,6 +1796,7 @@ static void attach_ready(struct vk_target* t, struct attach* a, int depth)
   vk_res_note_layout(t->res, a->slot, want);
 }
 
+// Creates or retrieves a VkImageView for a specified render target attachment view.
 static VkImageView attach_view(struct vk_target* t, const struct attach* a, VkImageView mainView, VkFormat format)
 {
   VkImage img = a->kind == VK_TARGET_MAIN ? t->colorImg : a->img;
@@ -1815,6 +1844,7 @@ static VkImageView attach_view(struct vk_target* t, const struct attach* a, VkIm
   return view;
 }
 
+// Creates or retrieves a VkFramebuffer for a given render pass and target configuration.
 static VkFramebuffer attach_fb(struct vk_target* t, VkRenderPass pass)
 {
   VkFramebufferCreateInfo fi;
@@ -1875,6 +1905,7 @@ static VkFramebuffer attach_fb(struct vk_target* t, VkRenderPass pass)
   return t->attFb[t->attFbs++].fb;
 }
 
+// Ends a render pass if the target is currently inside one, which is needed to correctly manage render pass state.
 static void break_pass(struct vk_target* t)
 {
   if (t->inPass)
@@ -1990,6 +2021,7 @@ int vk_target_buffer_write(struct vk_res_slot* slot, u32 offset, u32 len, const 
   return 1;
 }
 
+// Updates the target's attachment structure based on the provided depth and render target information.
 static void bind_locked(struct vk_target* t, int depth, int kind, struct vk_res_slot* slot, u32 level, u32 layer)
 {
   struct attach* a = depth ? &t->ds : &t->rt;
@@ -2030,6 +2062,7 @@ static void bind_locked(struct vk_target* t, int depth, int kind, struct vk_res_
   }
 }
 
+// Binds the render target and resets the viewport and scissor if the depth is zero.
 void vk_target_bind(int depth, int kind, struct vk_res_slot* slot, u32 level, u32 layer)
 {
   struct vk_target* t = &g_t;
@@ -2161,6 +2194,7 @@ int vk_target_stretch(struct vk_res_slot* src, u32 srcLevel, u32 srcLayer, const
   return 1;
 }
 
+// Begins a render pass, which is needed to set up the necessary rendering state for drawing operations.
 static int begin_pass(struct vk_target* t, char* why, size_t whySize)
 {
   VkRenderPassBeginInfo bi;
@@ -2268,6 +2302,7 @@ int vk_target_begin(char* why, size_t whySize)
   return ok;
 }
 
+// Clears colour, depth or stencil of the current target, whole or in the given rectangles.
 int vk_target_clear(u32 flags, u32 color, float z, u32 stencil, const int* rects, u32 rectCount,
                     char* why, size_t whySize)
 {
@@ -2421,6 +2456,8 @@ int vk_target_clear(u32 flags, u32 color, float z, u32 stencil, const int* rects
   return ok;
 }
 
+// Sets the viewport dimensions and depth range for the target, and conditionally performs render pass boundary
+// setup for frame generation.
 void vk_target_viewport(float x, float y, float w, float h, float zNear, float zFar)
 {
   struct vk_target* t = &g_t;
@@ -2458,6 +2495,7 @@ void vk_target_viewport(float x, float y, float w, float h, float zNear, float z
   pthread_mutex_unlock(&g_lock);
 }
 
+// Sets the scissor rectangle for the current render target, preventing drawing outside the specified bounds.
 void vk_target_scissor(long left, long top, long right, long bottom)
 {
   struct vk_target* t = &g_t;
@@ -2491,6 +2529,7 @@ void vk_target_scissor(long left, long top, long right, long bottom)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Ends the current render pass if one is open.
 int vk_target_end(char* why, size_t whySize)
 {
   struct vk_target* t = &g_t;
@@ -2508,6 +2547,7 @@ int vk_target_end(char* why, size_t whySize)
   return 1;
 }
 
+// Sends the recorded frame to the GPU and starts the next one with a clean depth.
 int vk_target_submit(char* why, size_t whySize)
 {
   struct vk_target* t = &g_t;
@@ -2553,21 +2593,25 @@ VkImage vk_target_color_image(void)
   return g_t.ready ? g_t.colorImg : VK_NULL_HANDLE;
 }
 
+// Returns the depth image handle if it is ready, otherwise it returns a null handle.
 VkImage vk_target_depth_image(void)
 {
   return g_t.ready ? g_t.depthImg : VK_NULL_HANDLE;
 }
 
+// Returns the depth format if the global state is ready, otherwise it returns zero.
 VkFormat vk_target_depth_format(void)
 {
   return g_t.ready ? g_t.depthFormat : (VkFormat)0;
 }
 
+// Sets the FSR1 policy for the rendering target.
 void vk_target_set_fsr1_policy(vk_target_fsr1_policy policy)
 {
   g_fsr1.policy = policy;
 }
 
+// Returns the stored number of frames for the FSR1 target.
 unsigned int vk_target_fsr1_frames(void)
 {
   return g_fsr1.frames;
@@ -2694,6 +2738,7 @@ static VkImage fsr1_record(struct vk_target* t, u32 dstW, u32 dstH)
 
 // ---- SMAA and HDR (IW4x-32) ----
 
+// Updates global scene settings for SMAA, paper nits, peak nits, and HDR values.
 void vk_target_scene_settings(int smaa, int hdr, float paperNits, float peakNits)
 {
   g_sfx.smaa = smaa;
@@ -2702,21 +2747,25 @@ void vk_target_scene_settings(int smaa, int hdr, float paperNits, float peakNits
   g_sfx.hdr = hdr;
 }
 
+// Checks if HDR is desired and if the system is not broken.
 int vk_target_hdr_wanted(void)
 {
   return g_sfx.hdr && !g_sfx.broken;
 }
 
+// Returns the peak value stored in the global structure.
 float vk_target_hdr_peak(void)
 {
   return g_sfx.peak;
 }
 
+// Sets the global state's space variable to the provided integer value.
 void vk_target_hdr_space(int space)
 {
   g_sfx.space = space;
 }
 
+// Copies the current SSAA, HDR, and space settings from the global state to the provided pointers.
 void vk_target_scene_counts(unsigned int* smaa, unsigned int* hdr, int* space)
 {
   *smaa = g_sfx.smaaFrames;
@@ -2781,6 +2830,8 @@ static void copy_whole(struct vk_target* t, VkImage src, VkImage dst)
                     1u, &b, VK_FILTER_NEAREST); // red and blue change places by format, not by value
 }
 
+// Performs image blitting and synchronization for scene effects when MSAA or HDR is active, otherwise it copies the
+// color image to the scene image.
 void vk_target_scene_done(void)
 {
   struct vk_target* t = &g_t;
@@ -3372,6 +3423,7 @@ static int stage_up_room(struct vk_target* t, u32 need, char* why, size_t whySiz
   return 1;
 }
 
+// Copies data for this frame into shared memory and returns its offset.
 static u32 stage_up_bytes(struct frame_slot* f, const void* src, u32 bytes)
 {
   u32 at = f->upUsed;
@@ -3381,6 +3433,7 @@ static u32 stage_up_bytes(struct frame_slot* f, const void* src, u32 bytes)
   return at;
 }
 
+// Stages vertex and index data for an UP draw, which is needed to prepare drawing resources.
 int vk_target_stage_up(const void* verts, u32 vertBytes, const void* indices, u32 indexCount,
                        u32 d3d9IndexFormat, struct vk_draw_bind* b, char* why, size_t whySize)
 {
@@ -3452,6 +3505,7 @@ static u64 depth_pass(const struct vk_target* t) // the depth surface and the pa
   return h | 1u;
 }
 
+// Records and executes a draw call by binding necessary resources and issuing the appropriate Vulkan draw command.
 int vk_target_draw(const struct vk_draw_bind* b, int indexed, u32 baseVertex, u32 startIndex,
                    u32 primCount, char* why, size_t whySize)
 {
@@ -3806,6 +3860,7 @@ u32 vk_target_occ_new(void)
   return i < VK_TARGET_OCC_IDS ? i + 1u : 0u;
 }
 
+// Resets the occupancy status for a given target ID, ensuring thread safety during the process.
 void vk_target_occ_free(u32 id)
 {
   if (!id || id > VK_TARGET_OCC_IDS)
@@ -3821,6 +3876,7 @@ void vk_target_occ_free(u32 id)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Manages the state of an occupied target ID, ensuring thread safety via a mutex.
 void vk_target_occ_issue(u32 id, int begin)
 {
   if (!id || id > VK_TARGET_OCC_IDS)
@@ -3843,6 +3899,7 @@ void vk_target_occ_issue(u32 id, int begin)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Retrieves the occupied pixel count for a given target ID, using a mutex to ensure thread safety.
 u32 vk_target_occ_pixels(u32 id)
 {
   u32 n;
@@ -3853,6 +3910,7 @@ u32 vk_target_occ_pixels(u32 id)
   return n;
 }
 
+// Prints a detailed report of the current state of the rendering target using global statistics.
 void vk_target_report(void)
 {
   struct vk_target* t = &g_t;
@@ -3880,6 +3938,7 @@ void vk_target_report(void)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Copies the global target cost value into the provided output structure.
 void vk_target_cost(struct vk_target_cost* out)
 {
   pthread_mutex_lock(&g_lock);
@@ -3887,6 +3946,7 @@ void vk_target_cost(struct vk_target_cost* out)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Copies the global target count to the provided output structure.
 void vk_target_counts(struct vk_target_counts* out)
 {
   pthread_mutex_lock(&g_lock);
@@ -3897,6 +3957,7 @@ void vk_target_counts(struct vk_target_counts* out)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Reads the value of a shared ready flag protected by a mutex.
 int vk_target_ready(void)
 {
   int r;
@@ -3907,11 +3968,13 @@ int vk_target_ready(void)
   return r;
 }
 
+// Returns the string stored in the global structure member why.
 const char* vk_target_why(void)
 {
   return g_t.why;
 }
 
+// Retrieves the current width of the target using a mutex to prevent race conditions.
 u32 vk_target_width(void)
 {
   u32 w;
@@ -3922,6 +3985,7 @@ u32 vk_target_width(void)
   return w;
 }
 
+// Retrieves the current target height using a mutex to protect shared data access.
 u32 vk_target_height(void)
 {
   u32 h;

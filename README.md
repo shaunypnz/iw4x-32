@@ -5,7 +5,7 @@ Modern Warfare 2 (2009) multiplayer with up to <!--iw4x32:slots-->32<!--/iw4x32:
 It's a modified version of [IW4x](https://github.com/iw4x/iw4x-client) for the 64-bit Steam game. The maps, guns and killstreaks are the ones you know, and
 you can still join normal IW4x servers with it.
 
-Current version: <!--iw4x32:version-->v3.0-r5562<!--/iw4x32:version-->, built on IW4x <!--iw4x32:iw4x-->r5562<!--/iw4x32:iw4x-->. [Release notes](https://github.com/shaunypnz/iw4x-32/releases/latest)
+Current version: <!--iw4x32:version-->v3.1-r5562<!--/iw4x32:version-->, built on IW4x <!--iw4x32:iw4x-->r5562<!--/iw4x32:iw4x-->. [Release notes](https://github.com/shaunypnz/iw4x-32/releases/latest)
 
 ## Install
 

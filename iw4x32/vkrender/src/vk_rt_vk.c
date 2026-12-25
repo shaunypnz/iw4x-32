@@ -57,6 +57,7 @@ static const char* rt_hook_why;
 static int rt_capable;
 static const char* rt_capable_why = "no Vulkan device - r_rtEffects answers the lighting path";
 
+// Checks for required Vulkan ray tracing extensions and modifies device creation info if they are missing.
 int IW4X32VkRtDeviceHook(void* instance, void* get_proc, void* physical, void* info_void,
                          const char** why)
 {
@@ -199,6 +200,7 @@ int IW4X32VkRtDeviceHook(void* instance, void* get_proc, void* physical, void* i
   return 1;
 }
 
+// Sets the ray tracing capability flag and logs whether ray queries are enabled or if a fallback path is used.
 int IW4X32VkRtDeviceOpened(int chained)
 {
   rt_capable = chained ? 1 : 0;
@@ -222,11 +224,13 @@ int IW4X32VkRtDeviceOpened(int chained)
   return rt_capable;
 }
 
+// Returns the boolean value indicating if ray tracing capabilities are available.
 int IW4X32VkRtCapable(void)
 {
   return rt_capable;
 }
 
+// Returns why ray tracing is or is not available.
 const char* IW4X32VkRtCapableWhy(void)
 {
   return rt_capable_why ? rt_capable_why : "ray queries enabled on the Vulkan device";

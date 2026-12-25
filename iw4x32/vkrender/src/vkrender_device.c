@@ -78,11 +78,13 @@ void* vk_d3d9_bits(float value)
   return (void*)(uintptr_t)bits;
 }
 
+// Retrieves a 32-bit unsigned integer value from an array of void pointers at a specified index.
 u32 vk_d3d9_arg_u32(void** argv, u32 index)
 {
   return (u32)(uintptr_t)argv[index];
 }
 
+// Retrieves a float value from an array of void pointers by reinterpreting the stored bits.
 float vk_d3d9_arg_float(void** argv, u32 index)
 {
   u32 bits = (u32)(uintptr_t)argv[index];
@@ -96,6 +98,7 @@ float vk_d3d9_arg_float(void** argv, u32 index)
 
 static void vk_note(const char* format, ...);
 
+// Allocates and initializes a new vk_object structure with a specified interface.
 static struct vk_object* vk_object_new(int iface)
 {
   struct vk_object* obj;
@@ -115,6 +118,7 @@ static struct vk_object* vk_object_new(int iface)
   return obj;
 }
 
+// Returns the string name for a given interface ID, providing "?" if the ID is out of range.
 static const char* vk_iface_name(u32 iface)
 {
   return iface < (u32)VK_D3D9_IFACE_COUNT ? vk_d3d9_iface_names[iface] : "?";
@@ -134,6 +138,7 @@ static int vk_iface_of(const char* name)
   return -1;
 }
 
+// Checks if a given interface ID pointer matches the provided bytes.
 static int vk_iid_is(const void* iid, const unsigned char* bytes)
 {
   return iid && memcmp(iid, bytes, 16) == 0;
@@ -181,6 +186,7 @@ static void vk_note_iid(const void* iid)
 /* the generated declarations name every parameter by type only, so an answer here names them the
  * same way and casts inside (see the note in vk_d3d9_vtables.inc). */
 
+// Checks if the object supports a requested interface and returns a pointer to it if it does.
 static HRESULT vk_d3d9_QueryInterface(void* self, const void* iid, void* out)
 {
   struct vk_object* obj = (struct vk_object*)self;
@@ -222,6 +228,7 @@ static HRESULT vk_d3d9_QueryInterface(void* self, const void* iid, void* out)
   return S_OK;
 }
 
+// Increments the reference count of the object pointed to by self.
 static u32 vk_d3d9_AddRef(void* self)
 {
   struct vk_object* obj = (struct vk_object*)self;
@@ -229,6 +236,7 @@ static u32 vk_d3d9_AddRef(void* self)
   return ++obj->refcount;
 }
 
+// Decrements the reference count and frees the object if the count reaches zero.
 static u32 vk_d3d9_Release(void* self)
 {
   struct vk_object* obj = (struct vk_object*)self;
@@ -266,6 +274,7 @@ static int vk_desktop_mode(DEVMODEW* mode)
   return EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, mode) && mode->dmPelsWidth != 0;
 }
 
+// Populates a display mode structure using width, height, refresh rate, and format from a desktop structure.
 static void vk_fill_display_mode(D3DDISPLAYMODE* m, const DEVMODEW* desktop)
 {
   memset(m, 0, sizeof(*m));
@@ -408,6 +417,7 @@ static void vk_caps_word(void* caps, u32 off, u32 value)
   *(u32*)((char*)caps + off) = value;
 }
 
+// Reads a 32-bit unsigned integer value from a specified offset within a provided capability structure.
 static u32 vk_caps_read(const void* caps, u32 off)
 {
   return *(const u32*)((const char*)caps + off);
@@ -583,6 +593,7 @@ static void* vk_answer_enum_adapter_modes(void* self, void** argv)
   return (void*)(uintptr_t)S_OK;
 }
 
+// Retrieves and applies the current desktop display mode using vk_desktop_mode and vk_fill_display_mode.
 static void* vk_answer_adapter_display_mode(void* self, void** argv)
 {
   DEVMODEW desktop;
@@ -659,6 +670,7 @@ static const struct vk_answer
 
 /* ------------------------------------------------------------------ the dispatcher */
 
+// Formats a string from variable arguments and calls vkrender_log with the resulting message.
 static void vk_note(const char* format, ...)
 {
   char line[448];
@@ -738,6 +750,7 @@ static void vk_exit_note(void)
          row >= 0 ? vk_d3d9_slot_rows[row].method : "");
 }
 
+// Handles specific exceptions to log crash details when certain error codes occur.
 static LONG CALLBACK vk_crash_note(EXCEPTION_POINTERS* info)
 {
   const EXCEPTION_RECORD* e = info->ExceptionRecord;
@@ -773,6 +786,7 @@ static LONG CALLBACK vk_crash_note(EXCEPTION_POINTERS* info)
   return EXCEPTION_CONTINUE_SEARCH;
 }
 
+// Returns a function pointer if the row implements "IDirect3D9," otherwise it returns an object or null.
 static void* vk_d3d9_hand_row_inner(u32 row, void* self, void** argv)
 {
   const struct vk_d3d9_slot_row* r = &vk_d3d9_slot_rows[row];
@@ -834,6 +848,7 @@ static int vk_row_guard(EXCEPTION_POINTERS* info)
   return EXCEPTION_EXECUTE_HANDLER;
 }
 
+// Calls an inner function and returns its result, or null if an exception occurs.
 static void* vk_d3d9_hand_row(u32 row, void* self, void** argv)
 {
   void* out;
@@ -849,6 +864,7 @@ static void* vk_d3d9_hand_row(u32 row, void* self, void** argv)
   return out;
 }
 
+// Records the current row number and prints a note indicating the step was not answered.
 static void* vk_d3d9_stub_call(u32 row, void* self, void** argv)
 {
   (void)self;
@@ -860,6 +876,7 @@ static void* vk_d3d9_stub_call(u32 row, void* self, void** argv)
   return NULL;
 }
 
+// Returns a null pointer and logs a message when a specific device interface and slot are not implemented.
 static void* vk_d3d9_missing(u32 iface, u32 slot, void* self)
 {
   (void)self;
@@ -886,6 +903,8 @@ void* vk_d3d9_create_absent(u32 sdk_version)
 #pragma comment(linker, "/alternatename:vk_d3d9_create=vk_d3d9_create_absent")
 #endif
 
+// Attempts to create a Direct3D 9 interface, returning NULL if either the Vulkan device or the D3D9 object creation
+// fails.
 void* vkrender_direct3d_create9(u32 sdk_version)
 {
   struct vkrender_vk* vk = vkrender_vk();

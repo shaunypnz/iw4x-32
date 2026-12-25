@@ -39,6 +39,7 @@ pub struct BotView {
 }
 
 impl Default for BotView {
+    /// Initializes a BotView structure with default values for all its fields.
     fn default() -> Self {
         BotView { client: 0, team: 0, health: 100, server_time: 0, origin: [0.0; 3], eye: [0.0; 3],
                   view_angles: [0.0; 3], clip: 30, stock: 90, enemy_count: 0, enemies: [BotEnemy::default(); MAX_ENEMIES] }

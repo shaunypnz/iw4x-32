@@ -34,6 +34,8 @@
 // drift apart. Cell order is the table's order; the check samples the same centres.
 static const float g_cellCenter[4][2] = { { -0.5f, 0.5f }, { 0.5f, 0.5f }, { -0.5f, -0.5f }, { 0.5f, -0.5f } };
 
+// Populates an array of rectangles, setting the first to cover the full screen and the rest to cover individual
+// cell areas.
 void vk_probe_rects(float rects[5][4])
 {
   rects[0][0] = -1.0f;
@@ -49,6 +51,7 @@ void vk_probe_rects(float rects[5][4])
   }
 }
 
+// Formats and writes a formatted error message into a provided character buffer.
 static void set_err(char* err, size_t size, const char* fmt, ...)
 {
   if (!err || !size)
@@ -90,6 +93,7 @@ static void* vk_sym(struct vk_backend* vk, const char* name)
     return 0;                                                                                                  \
   }
 
+// Populates an output array with vertex data for five rectangles using stored position and color information.
 static void fill_vertices(float* out, const struct vk_probe_frame* pattern)
 {
   float rects[5][4];
@@ -121,6 +125,7 @@ static void fill_vertices(float* out, const struct vk_probe_frame* pattern)
   }
 }
 
+// Finds and returns the index of a suitable memory type matching specified bit flags and properties.
 static int pick_memory(struct vk_backend* vk, unsigned int typeBits, unsigned int properties, uint32_t* outIndex)
 {
   for (uint32_t i = 0; i < vk->memory.memoryTypeCount; i++)
@@ -134,6 +139,8 @@ static int pick_memory(struct vk_backend* vk, unsigned int typeBits, unsigned in
   return 0;
 }
 
+// Creates a Vulkan buffer, retrieves its memory requirements, allocates compatible memory, and binds the memory to
+// the buffer.
 static int make_buffer(struct vk_backend* vk, VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer* bufferOut,
                        VkDeviceMemory* memoryOut, char* err, size_t errSize)
 {
@@ -176,6 +183,7 @@ static int make_buffer(struct vk_backend* vk, VkDeviceSize size, VkBufferUsageFl
 
 // ---- destroy: one place, so a partial init is cleaned exactly like a full one ----
 
+// Cleans up all Vulkan resources associated with the backend structure to prevent memory leaks.
 void vk_backend_close(struct vk_backend* vk)
 {
   if (!vk)
@@ -295,6 +303,7 @@ void vk_backend_close(struct vk_backend* vk)
 
 // ---- the pipeline ----
 
+// Creates a Vulkan shader module from provided code and reports an error if creation fails.
 static int make_shader_module(struct vk_backend* vk, const unsigned int* code, size_t words, VkShaderModule* out,
                               char* err, size_t errSize)
 {
@@ -309,6 +318,8 @@ static int make_shader_module(struct vk_backend* vk, const unsigned int* code, s
   return 1;
 }
 
+// Creates and configures all necessary Vulkan objects for rendering, including buffers, render passes, and the
+// graphics pipeline.
 static int make_pipeline(struct vk_backend* vk, const struct vk_probe_frame* pattern, char* err, size_t errSize)
 {
   VK_FN(PFN_vkCreateGraphicsPipelines, vkCreateGraphicsPipelines)
@@ -498,6 +509,7 @@ static int make_target_views(struct vk_backend* vk, char* err, size_t errSize)
   return 1;
 }
 
+// Returns a string name corresponding to a given Vulkan format enumeration value.
 static const char* vk_format_name(VkFormat format)
 {
   switch (format)
@@ -511,11 +523,13 @@ static const char* vk_format_name(VkFormat format)
   }
 }
 
+// Returns a string name for a given Vulkan color space, specifically identifying the sRGB nonlinear space.
 static const char* vk_color_space_name(VkColorSpaceKHR space)
 {
   return space == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR ? "SRGB_NONLINEAR" : "other";
 }
 
+// Returns a string describing the type of physical device provided by the Vulkan API.
 static const char* device_type_name(VkPhysicalDeviceType type)
 {
   switch (type)
@@ -528,6 +542,7 @@ static const char* device_type_name(VkPhysicalDeviceType type)
   }
 }
 
+// Returns a string name corresponding to a given Vulkan presentation mode value.
 static const char* present_mode_name(VkPresentModeKHR mode)
 {
   switch (mode)
@@ -540,12 +555,15 @@ static const char* present_mode_name(VkPresentModeKHR mode)
   }
 }
 
+// Extracts the filename from a given path string and writes it to the output buffer.
 static void basename_of(const char* path, char* out, size_t size)
 {
   const char* base = path ? strrchr(path, '/') : NULL;
   snprintf(out, size, "%s", base ? base + 1 : (path ? path : ""));
 }
 
+// Initializes the Vulkan backend by setting up necessary structures and querying the system for available graphics
+// hardware.
 int vk_backend_init(struct vk_backend* vk, SDL_Window* window, char* err, size_t errSize)
 {
   // IW4x-32: keepFrame is the CALLER's instruction, set before this call (the header says so); it is
@@ -943,6 +961,7 @@ static void rgba_of(const unsigned char* px, VkFormat format, unsigned int out[4
     out[i] = px[i];
 }
 
+// Calculates a luma value from pixel data based on the provided format.
 static unsigned int luma_of(const unsigned char* px, VkFormat format)
 {
   unsigned int r, g, b;
@@ -1055,6 +1074,8 @@ static int measure_staging(struct vk_backend* vk, char* err, size_t errSize)
 
 // ---- the frame ----
 
+// Executes the rendering process by acquiring an image, recording drawing commands, and presenting the final
+// result.
 int vk_backend_run(struct vk_backend* vk, const struct vk_probe_frame* pattern, unsigned int frames, char* err,
                    size_t errSize)
 {
@@ -1250,6 +1271,7 @@ int vk_backend_run(struct vk_backend* vk, const struct vk_probe_frame* pattern, 
   return 1;
 }
 
+// Copies the frame and counts from the input backend structure to the output statistics structure.
 void vk_backend_stats(const struct vk_backend* vk, struct vk_backend_stats* out)
 {
   *out = vk->frame;
@@ -1270,6 +1292,7 @@ const unsigned char* vk_backend_pixels(const struct vk_backend* vk, unsigned int
   return vk->readback;
 }
 
+// Records the initialization of Vulkan backend components to establish the active rendering evidence.
 void vk_backend_record_init(struct vk_backend* vk)
 {
   // What the backend proved by the end of its init: a Vulkan device, surface and swapchain of its
@@ -1291,6 +1314,7 @@ void vk_backend_record_init(struct vk_backend* vk)
     iw4x32_backend_call(IW4X32_CALL_VK_SWAPCHAIN);
 }
 
+// Reports this frame's present, draw, clear and readback counts to the backend evidence, one call each.
 void vk_backend_record_frame(struct vk_backend* vk)
 {
   // The drawing half: a backend is only believed while it reports these calls itself.
@@ -1304,6 +1328,7 @@ void vk_backend_record_frame(struct vk_backend* vk)
     iw4x32_backend_call(IW4X32_CALL_VK_READBACK);
 }
 
+// Initializes and then records a single frame using the provided vk_backend structure.
 void vk_backend_record(struct vk_backend* vk)
 {
   vk_backend_record_init(vk);

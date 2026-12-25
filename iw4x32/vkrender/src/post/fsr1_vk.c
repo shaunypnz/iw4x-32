@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
+// Formats and writes a formatted error message to a provided character buffer if the buffer and size are valid.
 static int fsr1_err(char* err, size_t errSize, const char* fmt, ...)
 {
   if (err && errSize)
@@ -64,6 +65,7 @@ static int fsr1_resolve(struct iw4x32_fsr1_vk* fsr, char* err, size_t errSize)
   return 1;
 }
 
+// Checks if the physical device supports the required tiling features for a given format.
 static int fsr1_format(struct iw4x32_fsr1_vk* fsr, VkFormat format, VkFormatFeatureFlags need, const char* what,
                        char* err, size_t errSize)
 {
@@ -79,6 +81,8 @@ static int fsr1_format(struct iw4x32_fsr1_vk* fsr, VkFormat format, VkFormatFeat
   return 1;
 }
 
+// Creates a compute pipeline by first creating a shader module from provided words and then using that module to
+// create the pipeline.
 static int fsr1_pipeline(struct iw4x32_fsr1_vk* fsr, const unsigned int* words, size_t wordCount, VkPipeline* out,
                          const char* what, char* err, size_t errSize)
 {
@@ -113,6 +117,7 @@ static int fsr1_pipeline(struct iw4x32_fsr1_vk* fsr, const unsigned int* words, 
   return 1;
 }
 
+// Creates and returns a Vulkan sampler object with specified filtering and addressing modes.
 static int fsr1_sampler(struct iw4x32_fsr1_vk* fsr, VkFilter filter, VkSampler* out, char* err, size_t errSize)
 {
   VkSamplerCreateInfo info;
@@ -133,6 +138,7 @@ static int fsr1_sampler(struct iw4x32_fsr1_vk* fsr, VkFilter filter, VkSampler* 
   return 1;
 }
 
+// Initializes all necessary Vulkan resources for FSR1, including layouts, pipelines, and descriptor sets.
 int iw4x32_fsr1_vk_init(struct iw4x32_fsr1_vk* fsr, const struct iw4x32_fsr1_vk_device* dev, char* err,
                         size_t errSize)
 {
@@ -247,6 +253,7 @@ int iw4x32_fsr1_vk_init(struct iw4x32_fsr1_vk* fsr, const struct iw4x32_fsr1_vk_
   return 1;
 }
 
+// Cleans up and releases the image view, image, and memory associated with the mid-view.
 static void fsr1_drop_mid(struct iw4x32_fsr1_vk* fsr)
 {
   if (fsr->midView)
@@ -267,6 +274,7 @@ static void fsr1_drop_mid(struct iw4x32_fsr1_vk* fsr)
   fsr->bound = 0;
 }
 
+// Creates, allocates memory for, and creates a view of a 2D image resource.
 static int fsr1_make_mid(struct iw4x32_fsr1_vk* fsr, unsigned int w, unsigned int h, char* err, size_t errSize)
 {
   VkImageCreateInfo info;
@@ -346,6 +354,7 @@ static int fsr1_make_mid(struct iw4x32_fsr1_vk* fsr, unsigned int w, unsigned in
   return 1;
 }
 
+// Sets up and updates descriptor sets for the FSR1 effect using provided input and output image views.
 int iw4x32_fsr1_vk_bind(struct iw4x32_fsr1_vk* fsr, VkImageView input, unsigned int inW, unsigned int inH,
                         VkImageView output, unsigned int outW, unsigned int outH, char* err, size_t errSize)
 {
@@ -404,12 +413,14 @@ int iw4x32_fsr1_vk_bind(struct iw4x32_fsr1_vk* fsr, VkImageView input, unsigned 
   return 1;
 }
 
+// Calculates the number of tile groups required for the output width and height.
 void iw4x32_fsr1_vk_groups(unsigned int outW, unsigned int outH, unsigned int* gx, unsigned int* gy)
 {
   *gx = (outW + IW4X32_FSR1_TILE - 1u) / IW4X32_FSR1_TILE;
   *gy = (outH + IW4X32_FSR1_TILE - 1u) / IW4X32_FSR1_TILE;
 }
 
+// Inserts a memory barrier to synchronize image layout and access between compute shader stages.
 static void fsr1_mid_barrier(struct iw4x32_fsr1_vk* fsr, VkCommandBuffer cmd, VkImageLayout from, VkImageLayout to,
                              VkAccessFlags srcAccess, VkAccessFlags dstAccess)
 {
@@ -431,6 +442,7 @@ static void fsr1_mid_barrier(struct iw4x32_fsr1_vk* fsr, VkCommandBuffer cmd, Vk
                              NULL, 0, NULL, 1, &barrier);
 }
 
+// Records compute dispatches to process image data using provided constants and pipeline states.
 int iw4x32_fsr1_vk_record(struct iw4x32_fsr1_vk* fsr, VkCommandBuffer cmd, const struct iw4x32_fsr1_con* con)
 {
   uint32_t push[IW4X32_FSR1_PUSH_BYTES / 4u];
@@ -468,6 +480,7 @@ int iw4x32_fsr1_vk_record(struct iw4x32_fsr1_vk* fsr, VkCommandBuffer cmd, const
   return 1;
 }
 
+// Cleans up and releases all Vulkan resources associated with the structure.
 void iw4x32_fsr1_vk_close(struct iw4x32_fsr1_vk* fsr)
 {
   VkDevice device = fsr->dev.device;

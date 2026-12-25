@@ -41,31 +41,38 @@ static u32 g_bindCount, g_bindOverflows;
 
 static struct vk_shader_prog* g_nullPs;
 
+// Returns the count of created shader programs.
 u32 vk_shader_programs(void)
 {
   return g_creates;
 }
+// Returns the total count of distinct shader programs currently loaded.
 u32 vk_shader_distinct(void)
 {
   return g_progCount;
 }
+// Returns the value of the global variable g_converted.
 u32 vk_shader_converted(void)
 {
   return g_converted;
 }
+// Returns the count of shader compilation failures recorded in the global variable.
 u32 vk_shader_failures(void)
 {
   return g_failed;
 }
+// Returns how many shaders could not be translated.
 u32 vk_shader_refused(void)
 {
   return g_refused;
 }
+// Returns the count of converted shader modules.
 u32 vk_shader_modules(void)
 {
   return g_converted;
 }
 
+// Releases memory for all stored shader programs and resets various global counters and state variables.
 void vk_shader_reset(void)
 {
   u32 i;
@@ -88,6 +95,7 @@ void vk_shader_reset(void)
   pthread_mutex_unlock(&g_shLock);
 }
 
+// Computes a unique 64-bit hash value from a shader stage and its tokenized code.
 u64 vk_shader_hash(u32 stage, const u32* code, u32 tokens)
 {
   u64 h = 0xCBF29CE484222325ull ^ (u64)(stage + 1u);
@@ -101,16 +109,19 @@ u64 vk_shader_hash(u32 stage, const u32* code, u32 tokens)
   return h;
 }
 
+// Formats a 64-bit unsigned integer into a 16-character hexadecimal string.
 void vk_shader_hex(u64 v, char* out, size_t outSize)
 {
   snprintf(out, outSize, "%016llx", (unsigned long long)v);
 }
 
+// Returns a string representing the shader stage name based on the provided stage enumeration value.
 const char* vk_shader_stage_name(u32 stage)
 {
   return stage == VK_SH_VS ? "vs" : "ps";
 }
 
+// Calculates the shader location index from a semantic value.
 int vk_shader_location(u32 sem)
 {
   return vk_spirv_location(VK_SH_SEM_USAGE(sem), VK_SH_SEM_INDEX(sem));
@@ -188,6 +199,7 @@ static void census_locked(const u32* code, u32 words, u32 sm)
   }
 }
 
+// Creates or retrieves a cached shader program structure based on its stage, code, and word count.
 static struct vk_shader_prog* make(u32 stage, const u32* code, int builtin)
 {
   struct vk_shader_prog* p;
@@ -327,11 +339,13 @@ static struct vk_shader_prog* make(u32 stage, const u32* code, int builtin)
   return p;
 }
 
+// Creates a shader program by calling another function with the specified stage and shader code.
 struct vk_shader_prog* vk_shader_make(u32 stage, const u32* code)
 {
   return make(stage, code, 0);
 }
 
+// Creates and returns a static null pixel shader program if one does not already exist.
 struct vk_shader_prog* vk_shader_null_ps(void)
 {
   static const u32 empty[2] = { 0xFFFF0300u, 0x0000FFFFu }; // ps_3_0, end
@@ -343,6 +357,7 @@ struct vk_shader_prog* vk_shader_null_ps(void)
   return g_nullPs;
 }
 
+// Calculates a unique slot index from a given object pointer to bind a shader resource.
 static u32 bind_slot(const void* obj)
 {
   uintptr_t v = (uintptr_t)obj;
@@ -350,6 +365,8 @@ static u32 bind_slot(const void* obj)
   return (u32)((v >> 4) ^ (v >> 16)) & (VK_SH_BIND_MAX - 1u);
 }
 
+// Binds a shader object to a program, returning early if a slot is found or incrementing an overflow counter
+// otherwise.
 void vk_shader_bind(void* shaderObject, struct vk_shader_prog* p)
 {
   u32 s, n;
@@ -378,6 +395,7 @@ void vk_shader_bind(void* shaderObject, struct vk_shader_prog* p)
   pthread_mutex_unlock(&g_shLock);
 }
 
+// Retrieves a shader program pointer given a shader object pointer, checking for existing bindings.
 struct vk_shader_prog* vk_shader_of(const void* shaderObject)
 {
   u32 s, n;
@@ -462,6 +480,7 @@ VkShaderModule vk_shader_convert_shadow(struct vk_shader_prog* p, u32 mask, u32 
   return m;
 }
 
+// Converts a shader program into a Vulkan shader module, returning the handle or VK_NULL_HANDLE upon failure.
 VkShaderModule vk_shader_convert(struct vk_shader_prog* p)
 {
   char hex[20];
@@ -548,6 +567,7 @@ VkShaderModule vk_shader_convert(struct vk_shader_prog* p)
   return m;
 }
 
+// Returns a string name corresponding to a given usage integer, providing a fallback for unknown values.
 static const char* usage_name(u32 usage)
 {
   static const char* const names[] = { "position", "blendweight", "blendindices", "normal", "psize",
@@ -557,6 +577,7 @@ static const char* usage_name(u32 usage)
   return usage < sizeof(names) / sizeof(names[0]) ? names[usage] : "unknown";
 }
 
+// Prints a summary of shader operations and module statistics to standard output.
 void vk_shader_report(void)
 {
   u32 i, j, order[128];

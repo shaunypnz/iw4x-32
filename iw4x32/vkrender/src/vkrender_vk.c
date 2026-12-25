@@ -68,11 +68,13 @@ static struct vkrender_vk vkrender_vk_state;
 static struct vkrender_vk_api vkrender_api;
 static vkrender_log_fn vkrender_logger;
 
+// Sets the global logger function used by the rendering module.
 void vkrender_set_logger(vkrender_log_fn logger)
 {
   vkrender_logger = logger;
 }
 
+// Logs a string to a configured logger or to the debug output if no logger is set.
 void vkrender_log_line(const char* line)
 {
   if (!line)
@@ -87,6 +89,7 @@ void vkrender_log_line(const char* line)
   OutputDebugStringA(line);
 }
 
+// Writes a given string to the standard error stream, using platform-specific logic to ensure logging occurs.
 void vkrender_log_now(const char* line)
 {
   char text[520];
@@ -151,6 +154,7 @@ void vkrender_log_now(const char* line)
 #endif
 }
 
+// Formats a variable argument list into a string and passes it to another logging function.
 void vkrender_log(const char* format, ...)
 {
   char line[512];
@@ -230,6 +234,7 @@ static int vkrender_enabled_extensions(const char** out, int max)
   return taken;
 }
 
+// Creates a Vulkan instance using specified application and extension information.
 static int vkrender_open_instance(void)
 {
   const char* enabled[4];
@@ -261,6 +266,8 @@ static int vkrender_open_instance(void)
   return 1;
 }
 
+// Enumerates and selects a physical Vulkan device, falling back to the first device if an environment variable
+// specifies a name.
 static int vkrender_pick_physical(void)
 {
   VkPhysicalDevice list[8];
@@ -327,6 +334,7 @@ picked:
   return 1;
 }
 
+// Attempts to open a Vulkan device, retrying creation if the initial attempt fails due to a ray-query chain.
 static int vkrender_open_device(void)
 {
   VkQueueFamilyProperties families[16];
@@ -427,6 +435,8 @@ static int vkrender_open_device(void)
   return 1;
 }
 
+// Initializes Vulkan by loading the library, checking for required functions, and loading device-specific
+// functions.
 static int vkrender_vk_open(void)
 {
   HMODULE loader = LoadLibraryA("vulkan-1.dll");
@@ -487,6 +497,7 @@ static int vkrender_vk_open(void)
   return 1;
 }
 
+// Returns a pointer to the vkrender_vk_state structure, opening it if it hasn't been opened already.
 struct vkrender_vk* vkrender_vk(void)
 {
   if (!vkrender_vk_state.ok && !vkrender_vk_state.why)
@@ -496,6 +507,7 @@ struct vkrender_vk* vkrender_vk(void)
   return &vkrender_vk_state;
 }
 
+// Returns the status of the vkrender implementation to check for availability.
 int vkrender_available(void)
 {
   return vkrender_vk()->ok;
@@ -508,6 +520,7 @@ int vkrender_device_opened(void)
   return vkrender_vk_state.ok;
 }
 
+// Returns the recorded reason string from the structure if it exists, otherwise it returns a default message.
 const char* vkrender_reason(void)
 {
   const struct vkrender_vk* vk = vkrender_vk();
@@ -515,6 +528,7 @@ const char* vkrender_reason(void)
   return vk->why ? vk->why : "no reason recorded";
 }
 
+// Returns the name of the vkrender module.
 const char* vkrender_name(void)
 {
   return vkrender_vk_state.name;
@@ -528,11 +542,13 @@ u32 vkrender_driver_major(void)
   return VK_API_VERSION_MAJOR(vkrender_vk_state.api_version);
 }
 
+// Returns the minor version number from the stored API version.
 u32 vkrender_driver_minor(void)
 {
   return VK_API_VERSION_MINOR(vkrender_vk_state.api_version);
 }
 
+// Cleans up Vulkan resources by waiting for device idle and destroying the device and instance.
 void vkrender_vk_close(void)
 {
   if (!vkrender_vk_state.ok)

@@ -87,6 +87,7 @@ static void* vk_d3d9_pp_window(const u32* presentParams)
   return *(void* const*)((const char*)presentParams + (sizeof(void*) == 8 ? 32 : 28));
 }
 
+// Extracts a specific 32-bit value from the provided presentation parameters array.
 static u32 vk_d3d9_pp_auto_depth(const u32* presentParams)
 {
   return *(const u32*)((const char*)presentParams + (sizeof(void*) == 8 ? 44 : 36));
@@ -308,6 +309,8 @@ static void* g_deviceWindow;           // the HWND the engine handed its device 
 // file's 325 rows each time. 0 = not asked yet; two threads that ask at once store the same answer.
 #define VK_D3D9_IFACES 32u
 #define VK_D3D9_IFACE_SLOTS 256u
+// Determines the row index for a given interface and slot, using a static array for memoization if the inputs are
+// valid.
 static int vk_d3d9_row(u32 iface, u32 slot)
 {
   static short known[VK_D3D9_IFACES][VK_D3D9_IFACE_SLOTS]; // row + 2, so 1 = the file lists none
@@ -340,6 +343,8 @@ static int vk_d3d9_row(u32 iface, u32 slot)
 // long run may hold a dozen blocks.
 static struct vk_d3d9_block* g_lastBlock;
 
+// Finds and returns a specific object within a linked list of object blocks, updating the last block pointer if
+// found.
 static struct vk_d3d9_obj* vk_d3d9_obj_of(void* self)
 {
   struct vk_d3d9_obj* o = (struct vk_d3d9_obj*)self;
@@ -428,6 +433,7 @@ static struct vk_d3d9_obj* vk_d3d9_slot_take_locked(void)
   return NULL;
 }
 
+// Retrieves an object from a pool by locking a mutex before and after calling a locked retrieval function.
 static struct vk_d3d9_obj* vk_d3d9_slot_take(void)
 {
   struct vk_d3d9_obj* o;
@@ -1137,6 +1143,7 @@ static HRESULT WINAPI vk_d3d9_CreateTexture(void* self, u32 w, u32 h, u32 levels
   return VK_OK;
 }
 
+// Answers D3D9 CreateCubeTexture with a six-layer cube image.
 static HRESULT WINAPI vk_d3d9_CreateCubeTexture(void* self, u32 edge, u32 levels, u32 usage,
                                                 u32 format, u32 pool, void* ppCube, void* shared)
 {
@@ -1165,6 +1172,7 @@ static HRESULT WINAPI vk_d3d9_CreateCubeTexture(void* self, u32 edge, u32 levels
   return VK_OK;
 }
 
+// Creates a vertex buffer resource and returns a pointer to it.
 static HRESULT WINAPI vk_d3d9_CreateVertexBuffer(void* self, u32 length, u32 usage, u32 fvf, u32 pool,
                                                  void* ppBuffer, void* shared)
 {
@@ -1195,6 +1203,7 @@ static HRESULT WINAPI vk_d3d9_CreateVertexBuffer(void* self, u32 length, u32 usa
   return VK_OK;
 }
 
+// Answers D3D9 CreateIndexBuffer: makes an index buffer object and remembers its index type.
 static HRESULT WINAPI vk_d3d9_CreateIndexBuffer(void* self, u32 length, u32 usage, u32 format,
                                                 u32 pool, void* ppBuffer, void* shared)
 {
@@ -1230,6 +1239,7 @@ static HRESULT WINAPI vk_d3d9_CreateIndexBuffer(void* self, u32 length, u32 usag
   return VK_OK;
 }
 
+// Creates a vertex declaration object by copying vertex element data from the provided elements.
 static HRESULT WINAPI vk_d3d9_CreateVertexDeclaration(void* self, void* pElements,
                                                       void* ppDecl)
 {
@@ -1267,6 +1277,7 @@ static HRESULT WINAPI vk_d3d9_CreateVertexDeclaration(void* self, void* pElement
   return VK_OK;
 }
 
+// Creates a D3D9 vertex shader object, which is needed to bind the provided shader bytecode.
 static HRESULT WINAPI vk_d3d9_CreateVertexShader(void* self, void* pFunction, void* ppShader)
 {
   struct vk_d3d9_obj* o;
@@ -1290,6 +1301,7 @@ static HRESULT WINAPI vk_d3d9_CreateVertexShader(void* self, void* pFunction, vo
   return VK_OK;
 }
 
+// Creates and binds a D3D9 pixel shader object, returning it via the output parameter.
 static HRESULT WINAPI vk_d3d9_CreatePixelShader(void* self, void* pFunction, void* ppShader)
 {
   struct vk_d3d9_obj* o;
@@ -1311,6 +1323,7 @@ static HRESULT WINAPI vk_d3d9_CreatePixelShader(void* self, void* pFunction, voi
   return VK_OK;
 }
 
+// Handles stub calls for D3D9 resource creation, providing default implementations when necessary.
 static void* vk_d3d9_stub_call(unsigned int row, void* self, void** argv)
 {
   const struct vk_d3d9_slot_row* r;
@@ -1388,6 +1401,7 @@ static void* vk_d3d9_missing(u32 iface, u32 slot, void* self)
 // VkPipeline it needs (built once per distinct combination, logged as `vkdev pipeline ...`). Nothing
 // is recorded into a command buffer yet - 5.1d draws and presents.
 
+// Stores one D3D9 render state for the next draws.
 static HRESULT WINAPI vk_d3d9_SetRenderState(void* self, u32 state, u32 value)
 {
   (void)self;
@@ -1396,6 +1410,7 @@ static HRESULT WINAPI vk_d3d9_SetRenderState(void* self, u32 state, u32 value)
   return VK_OK;
 }
 
+// Sets a texture for a specific rendering stage, which is needed to draw the texture during rendering.
 static HRESULT WINAPI vk_d3d9_SetTexture(void* self, u32 stage, void* texture)
 {
   (void)self;
@@ -1404,6 +1419,7 @@ static HRESULT WINAPI vk_d3d9_SetTexture(void* self, u32 stage, void* texture)
   return VK_OK;
 }
 
+// Sets a sampler state for the rendering backend, which is needed to configure how texture sampling occurs.
 static HRESULT WINAPI vk_d3d9_SetSamplerState(void* self, u32 sampler, u32 type, u32 value)
 {
   (void)self;
@@ -1412,6 +1428,7 @@ static HRESULT WINAPI vk_d3d9_SetSamplerState(void* self, u32 sampler, u32 type,
   return VK_OK;
 }
 
+// Sets the vertex declaration by calling vk_draw_vertex_declaration with provided object data.
 static HRESULT WINAPI vk_d3d9_SetVertexDeclaration(void* self, void* decl)
 {
   struct vk_d3d9_obj* o = decl ? vk_d3d9_obj_of(decl) : NULL;
@@ -1422,6 +1439,7 @@ static HRESULT WINAPI vk_d3d9_SetVertexDeclaration(void* self, void* decl)
   return VK_OK;
 }
 
+// Sets the vertex shader for the device by calling vk_draw_vertex_shader and increments a counter.
 static HRESULT WINAPI vk_d3d9_SetVertexShader(void* self, void* shader)
 {
   (void)self;
@@ -1430,6 +1448,7 @@ static HRESULT WINAPI vk_d3d9_SetVertexShader(void* self, void* shader)
   return VK_OK;
 }
 
+// Sets the pixel shader for the rendering backend, which is needed to apply custom pixel shading effects.
 static HRESULT WINAPI vk_d3d9_SetPixelShader(void* self, void* shader)
 {
   (void)self;
@@ -1438,6 +1457,7 @@ static HRESULT WINAPI vk_d3d9_SetPixelShader(void* self, void* shader)
   return VK_OK;
 }
 
+// Stores a range of vertex shader float constants for the next draws.
 static HRESULT WINAPI vk_d3d9_SetVertexShaderConstantF(void* self, u32 start, void* data, u32 count)
 {
   (void)self;
@@ -1446,6 +1466,7 @@ static HRESULT WINAPI vk_d3d9_SetVertexShaderConstantF(void* self, u32 start, vo
   return VK_OK;
 }
 
+// Stores a range of pixel shader float constants for the next draws.
 static HRESULT WINAPI vk_d3d9_SetPixelShaderConstantF(void* self, u32 start, void* data, u32 count)
 {
   (void)self;
@@ -1454,6 +1475,7 @@ static HRESULT WINAPI vk_d3d9_SetPixelShaderConstantF(void* self, u32 start, voi
   return VK_OK;
 }
 
+// Remembers which vertex buffer, offset and stride a stream reads from; nothing is drawn here.
 static HRESULT WINAPI vk_d3d9_SetStreamSource(void* self, u32 stream, void* buffer, u32 offset, u32 stride)
 {
   (void)self;
@@ -1462,6 +1484,7 @@ static HRESULT WINAPI vk_d3d9_SetStreamSource(void* self, u32 stream, void* buff
   return VK_OK;
 }
 
+// Remembers the index buffer for the next indexed draws; nothing is drawn here.
 static HRESULT WINAPI vk_d3d9_SetIndices(void* self, void* buffer)
 {
   (void)self;
@@ -1508,6 +1531,8 @@ static u32 vk_d3d9_prim_vertices(u32 type)
   }
 }
 
+// Prints a message indicating a frame refusal to the console and standard output if the refusal count is below
+// twelve.
 static void vk_d3d9_frame_say(const char* what, const char* why)
 {
   if (g_frameRefusals < 12u)
@@ -1537,6 +1562,7 @@ static HRESULT WINAPI vk_d3d9_BeginScene(void* self)
   return VK_OK;
 }
 
+// Calls vk_target_end to signal the end of the rendering scene, and it is needed to complete the rendering process.
 static HRESULT WINAPI vk_d3d9_EndScene(void* self)
 {
   char why[128] = "";
@@ -1639,6 +1665,7 @@ static void vk_d3d9_draw_record(u32 type, u32 primCount, int indexed, u32 upStri
   }
 }
 
+// Draws a specified number of primitives of a given type starting from a given vertex.
 static HRESULT WINAPI vk_d3d9_DrawPrimitive(void* self, u32 type, u32 startVertex, u32 count)
 {
   (void)self;
@@ -1648,6 +1675,7 @@ static HRESULT WINAPI vk_d3d9_DrawPrimitive(void* self, u32 type, u32 startVerte
   return VK_OK;
 }
 
+// Draws an indexed primitive using D3D9 by calling vk_d3d9_draw_record after incrementing a counter.
 static HRESULT WINAPI vk_d3d9_DrawIndexedPrimitive(void* self, u32 type, u32 baseVertex, u32 minIndex,
                                                    u32 numVertices, u32 startIndex, u32 count)
 {
@@ -1674,6 +1702,7 @@ static HRESULT WINAPI vk_d3d9_DrawPrimitiveUP(void* self, u32 type, u32 count, v
   return VK_OK;
 }
 
+// Draws an indexed primitive, checking for invalid parameters before calling the draw record function.
 static HRESULT WINAPI vk_d3d9_DrawIndexedPrimitiveUP(void* self, u32 type, u32 minIndex, u32 numVertices,
                                                      u32 count, void* indices, u32 indexFormat, void* data,
                                                      u32 stride)
@@ -1703,6 +1732,7 @@ static HRESULT WINAPI vk_d3d9_DrawIndexedPrimitiveUP(void* self, u32 type, u32 m
 // one this file fills.
 static struct vk_d3d9_obj* g_backBuffer;
 
+// Retrieves or creates a back buffer object, ensuring it matches the current device dimensions.
 static HRESULT WINAPI vk_d3d9_GetBackBuffer(void* self, u32 iSwapChain, u32 iBackBuffer, u32 type,
                                             void* ppBackBuffer)
 {
@@ -1900,6 +1930,7 @@ static HRESULT WINAPI vk_d3d9_StretchRect(void* self, void* pSrcSurface, void* p
 static struct vk_d3d9_obj* g_renderTarget;
 static struct vk_d3d9_obj* g_depthSurface;
 
+// Sets the render target by checking the index and binding the provided render target surface to the target.
 static HRESULT WINAPI vk_d3d9_SetRenderTarget(void* self, u32 index, void* pRenderTarget)
 {
   struct vk_res_slot* slot;
@@ -1926,6 +1957,7 @@ static HRESULT WINAPI vk_d3d9_SetRenderTarget(void* self, u32 index, void* pRend
   return VK_OK;
 }
 
+// Sets the depth stencil surface, which is needed to bind the depth buffer for rendering.
 static HRESULT WINAPI vk_d3d9_SetDepthStencilSurface(void* self, void* pSurface)
 {
   struct vk_res_slot* slot;
@@ -1976,6 +2008,8 @@ static u32 g_updateSkipped; // of those, the ones the layer refused by name
 // menu run measured on the box (n17948763951686542) copied 204 of them for 212029440 bytes, which
 // sits on that ceiling, and a copy that stops there is a texture the front end then draws empty.
 
+// Copies texture data from a source texture to a destination texture, checking various conditions to ensure a valid
+// copy operation.
 static HRESULT WINAPI vk_d3d9_UpdateTexture(void* self, void* pSrcTexture, void* pDestTexture)
 {
   struct vk_d3d9_obj* src = vk_d3d9_obj_of(pSrcTexture);
@@ -2092,6 +2126,7 @@ struct vk_d3d9_adapter
 
 static struct vk_d3d9_adapter g_adapter;
 
+// Returns a string name corresponding to a given physical device type enumeration value.
 static const char* vk_d3d9_type_name(u32 t)
 {
   switch (t)
@@ -2193,6 +2228,7 @@ static struct vk_d3d9_format g_vkFormats[] = {
     { VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT, 0 }, 0, 0, 0, 0 },
 };
 
+// Searches an array to find and return a format structure matching the given D3D9 value.
 static struct vk_d3d9_format* vk_d3d9_format_of(u32 d3d9)
 {
   uint32_t i;
@@ -2257,6 +2293,8 @@ static void vk_d3d9_format_probe(PFN_vkGetPhysicalDeviceFormatProperties query,
   fflush(stdout);
 }
 
+// Probes the Vulkan adapter by loading the library, querying device properties, and selecting the best discrete
+// GPU.
 static void vk_d3d9_adapter_probe(void)
 {
   void* lib;
@@ -2548,6 +2586,7 @@ static void vk_d3d9_wrote_link(struct vk_d3d9_obj* o)
   pthread_mutex_unlock(&g_wroteLock);
 }
 
+// Removes a given object from a linked list while protecting access with a mutex.
 static void vk_d3d9_wrote_unlink(struct vk_d3d9_obj* o)
 {
   struct vk_d3d9_obj** p;
@@ -2685,6 +2724,7 @@ static void vk_d3d9_probe_once(void)
   vk_d3d9_adapter_probe();
 }
 
+// Attempts to create a resource, returning early if the object is null or already made.
 static void vk_d3d9_resource_make(struct vk_d3d9_obj* o)
 {
   struct vk_d3d9_format* f;
@@ -2868,6 +2908,8 @@ static int vk_d3d9_changed_span(struct vk_d3d9_obj* o, u32 off, u32 len, u32* up
   return *upLen != 0u;
 }
 
+// Writes resource data to the device, which is needed to synchronize the resource state between the host and
+// device.
 static void* vk_d3d9_resource_write(struct vk_d3d9_obj* o, int isCube)
 {
   struct vk_res* layer;
@@ -3055,6 +3097,7 @@ static void vk_d3d9_read_back(struct vk_d3d9_obj* o)
 #define VK_RES_PROVE_MAX_LEVEL (64u * 1024u)
 #endif
 
+// Tells if a resource holds enough written bytes to be checked by copying it back from the GPU.
 static int vk_d3d9_provable(struct vk_d3d9_obj* o)
 {
   u32 levelBytes;
@@ -3117,6 +3160,7 @@ static void vk_d3d9_resource_report(void)
   fflush(stdout);
 }
 
+// Returns the appropriate virtual function table pointer based on the provided interface ID.
 static void** vk_d3d9_vtable_of(u32 iface)
 {
   return iface < VK_D3D9_VTABLE_COUNT ? vk_d3d9_vtables[iface] : NULL;
@@ -3124,6 +3168,7 @@ static void** vk_d3d9_vtable_of(u32 iface)
 
 // ---- IUnknown (the same three for every interface: `self` says which object and which interface) ----
 
+// Checks if the object supports a given interface and returns a pointer to it if it does.
 static HRESULT WINAPI vk_d3d9_QueryInterface(void* self, const void* iid, void* ppvObj)
 {
   struct vk_d3d9_obj* o = vk_d3d9_obj_of(self);
@@ -3154,6 +3199,7 @@ static HRESULT WINAPI vk_d3d9_QueryInterface(void* self, const void* iid, void* 
   return VK_E_NOINTERFACE;
 }
 
+// Increments the reference count of the object and updates a counter associated with the object's interface.
 static u32 WINAPI vk_d3d9_AddRef(void* self)
 {
   struct vk_d3d9_obj* o = vk_d3d9_obj_of(self);
@@ -3167,6 +3213,8 @@ static u32 WINAPI vk_d3d9_AddRef(void* self)
   return o->ref;
 }
 
+// Decrements a reference count and cleans up associated resources if the count reaches zero, preventing memory
+// leaks.
 static u32 WINAPI vk_d3d9_Release(void* self)
 {
   struct vk_d3d9_obj* o = vk_d3d9_obj_of(self);
@@ -3232,6 +3280,7 @@ static u32 WINAPI vk_d3d9_Release(void* self)
 
 // ---- the adapter probe: answered from the loader's own device ----
 
+// Calls a probe and then counts a specific row to return one, indicating a Vulkan physical device was found.
 static UINT WINAPI vk_d3d9_GetAdapterCount(void* self)
 {
   (void)self;
@@ -3313,6 +3362,7 @@ static u32 vk_d3d9_modes(void)
   return g_vkModeCount;
 }
 
+// Calls another function to return the count of available adapter modes.
 static UINT WINAPI vk_d3d9_GetAdapterModeCount(void* self, u32 adapter, u32 format)
 {
   (void)self;
@@ -3322,6 +3372,7 @@ static UINT WINAPI vk_d3d9_GetAdapterModeCount(void* self, u32 adapter, u32 form
   return vk_d3d9_modes();
 }
 
+// Retrieves a display mode structure, using the provided mode index to select from a pre-calculated list.
 static HRESULT WINAPI vk_d3d9_EnumAdapterModes(void* self, u32 adapter, u32 format, u32 mode,
                                                void* pMode)
 {
@@ -3344,6 +3395,8 @@ static HRESULT WINAPI vk_d3d9_EnumAdapterModes(void* self, u32 adapter, u32 form
   return VK_OK;
 }
 
+// Retrieves and populates a display mode structure with the current display's width, height, and fixed refresh
+// rate.
 static HRESULT WINAPI vk_d3d9_GetAdapterDisplayMode(void* self, u32 adapter, void* pMode)
 {
   struct vk_display_mode* out = (struct vk_display_mode*)pMode;
@@ -3429,6 +3482,7 @@ static HRESULT WINAPI vk_d3d9_CheckDeviceFormat(void* self, u32 adapter, u32 dev
   return holds ? VK_OK : VK_D3DERR_INVALIDCALL;
 }
 
+// Always answers yes: the CPU copies every format pair the engine asks about.
 static HRESULT WINAPI vk_d3d9_CheckDeviceFormatConversion(void* self, u32 adapter, u32 devType,
                                                           u32 srcFormat, u32 dstFormat)
 {
@@ -3441,6 +3495,8 @@ static HRESULT WINAPI vk_d3d9_CheckDeviceFormatConversion(void* self, u32 adapte
   return VK_OK; // the CPU copies the formats the engine converts, and it copies all of these
 }
 
+// Checks if the provided back buffer format is one of two specific D3D formats, returning success or an error code
+// accordingly.
 static HRESULT WINAPI vk_d3d9_CheckDeviceType(void* self, u32 adapter, u32 devType, u32 adapterFormat,
                                               u32 backBufferFormat, int windowed)
 {
@@ -3603,6 +3659,7 @@ static void vk_caps_word(void* caps, u32 off, u32 value)
   *(u32*)((char*)caps + off) = value;
 }
 
+// Reads a 32-bit unsigned integer value from a specified offset within a provided capability structure.
 static u32 vk_caps_read(const void* caps, u32 off)
 {
   return *(const u32*)((const char*)caps + off);
@@ -3745,6 +3802,8 @@ static u32 vk_caps_check(const void* caps, const char* who)
   return fatal;
 }
 
+// Retrieves and prints device capability information using D3D9, which is needed to report hardware capabilities to
+// the engine.
 static HRESULT WINAPI vk_d3d9_GetDeviceCaps(void* self, u32 adapter, u32 devType, void* caps)
 {
   vk_d3d9_count((unsigned int)vk_d3d9_row(0, 14), 1);
@@ -3772,6 +3831,8 @@ static HRESULT WINAPI vk_d3d9_GetDeviceCaps(void* self, u32 adapter, u32 devType
   return VK_OK;
 }
 
+// Returns the handle of the primary monitor for the current adapter, which is needed because the game expects this
+// specific handle value.
 static HRESULT WINAPI vk_d3d9_GetAdapterMonitor(void* self, u32 adapter)
 {
   (void)self;
@@ -3912,6 +3973,7 @@ static DWORD WINAPI vk_d3d9_census_watch(LPVOID unused)
   return 0;
 }
 
+// Starts a background thread to run a monitoring routine only once.
 static void vk_d3d9_census_watch_start(void)
 {
   static volatile long started;
@@ -3931,6 +3993,7 @@ static void vk_d3d9_census_watch_start(void)
 }
 #endif
 
+// Answers D3D9 CreateDevice: keeps the back buffer size, vsync and window, and hands out the one device object.
 static HRESULT WINAPI vk_d3d9_CreateDevice(void* self, u32 adapter, u32 devType, void* focusWindow,
                                            u32 behaviour, void* pPresentParams, void* ppOutDevice)
 {
@@ -3997,11 +4060,13 @@ static HRESULT WINAPI vk_d3d9_CreateDevice(void* self, u32 adapter, u32 devType,
   return VK_OK;
 }
 
+// Returns the pointer to the device window handle.
 void* vk_d3d9_device_window(void)
 {
   return g_deviceWindow;
 }
 
+// Checks the cooperative level of the D3D9 device, returning success because the device is always owned.
 static HRESULT WINAPI vk_d3d9_TestCooperativeLevel(void* self)
 {
   struct vk_d3d9_obj* o = vk_d3d9_obj_of(self);
@@ -4010,6 +4075,7 @@ static HRESULT WINAPI vk_d3d9_TestCooperativeLevel(void* self)
   return VK_OK; // D3D_OK: the device is ours, it is never lost to a mode change
 }
 
+// Returns a fixed value representing the engine's streaming budget for available texture memory.
 static UINT WINAPI vk_d3d9_GetAvailableTextureMem(void* self)
 {
   struct vk_d3d9_obj* o = vk_d3d9_obj_of(self);
@@ -4019,6 +4085,7 @@ static UINT WINAPI vk_d3d9_GetAvailableTextureMem(void* self)
   return 512u * 1024u * 1024u; // the streaming budget the engine reads here
 }
 
+// Populates an output structure with default values for D3D9 device creation parameters.
 static HRESULT WINAPI vk_d3d9_GetCreationParameters(void* self, void* out)
 {
   u32* p = (u32*)out;
@@ -4041,6 +4108,7 @@ static HRESULT WINAPI vk_d3d9_GetCreationParameters(void* self, void* out)
   return VK_OK;
 }
 
+// Resets the D3D9 rendering context by setting device dimensions and reopening the rendering target.
 static HRESULT WINAPI vk_d3d9_Reset(void* self, void* pPresentParams)
 {
   const u32* presentParams = (const u32*)pPresentParams;
@@ -4181,6 +4249,7 @@ static HRESULT WINAPI vk_d3d9_SwapChain_Present(void* self, void* pRect, void* p
   return VK_OK;
 }
 
+// Accepts the gamma ramp and ignores it, as the window code applies it.
 static void WINAPI vk_d3d9_SetGammaRamp(void* self, u32 swapChain, u32 flags, void* pRamp)
 {
   struct vk_d3d9_obj* o = vk_d3d9_obj_of(self);
@@ -4194,6 +4263,7 @@ static void WINAPI vk_d3d9_SetGammaRamp(void* self, u32 swapChain, u32 flags, vo
   // server's gamma has no D3D9 object to hold it. The ramp stays in src/window.c's SetDeviceGammaRamp.
 }
 
+// Sets a memory block to a specific value if a pointer is provided.
 static void WINAPI vk_d3d9_GetGammaRamp(void* self, u32 swapChain, void* pRamp)
 {
   struct vk_d3d9_obj* o = vk_d3d9_obj_of(self);
@@ -4209,6 +4279,7 @@ static void WINAPI vk_d3d9_GetGammaRamp(void* self, u32 swapChain, void* pRamp)
 
 // ---- the object the loader hands the engine ----
 
+// Checks the generated virtual table structure and initializes or increments a global D3D9 object pointer.
 void* vk_d3d9_create(u32 sdkVersion)
 {
   u32 i, bad = 0;
@@ -4249,6 +4320,7 @@ void* vk_d3d9_create(u32 sdkVersion)
   return g_d3d9;
 }
 
+// Returns the global device pointer, which is needed to access the initialized rendering device.
 void* vk_d3d9_device(void)
 {
   return g_device;
@@ -4265,6 +4337,7 @@ const struct vk_res_slot* vk_d3d9_res_of(const void* obj)
   return (o && o->res.made) ? &o->res : NULL;
 }
 
+// Retrieves the format of a provided object, returning zero if the object is null.
 u32 vk_d3d9_object_format(const void* obj)
 {
   const struct vk_d3d9_obj* o = vk_d3d9_obj_of((void*)obj);
@@ -4272,6 +4345,8 @@ u32 vk_d3d9_object_format(const void* obj)
   return o ? o->format : 0u; // the D3DFMT the create call named (D3DFMT_INDEX16 / _INDEX32 for a buffer)
 }
 
+// Returns the object's bits if the object pointer and bits are valid, and writes the object's capacity to bytesOut
+// if provided.
 void* vk_d3d9_object_mirror(void* obj, u32* bytesOut)
 {
   struct vk_d3d9_obj* o = vk_d3d9_obj_of(obj);
@@ -4287,6 +4362,7 @@ void* vk_d3d9_object_mirror(void* obj, u32* bytesOut)
   return o->bits;
 }
 
+// Counts and returns the number of set flags in the global g_calls array.
 u32 vk_d3d9_census_slots(void)
 {
   u32 i, n = 0;
@@ -4301,6 +4377,7 @@ u32 vk_d3d9_census_slots(void)
   return n;
 }
 
+// Returns the count of unimplemented features for the D3D9 backend.
 u32 vk_d3d9_unimplemented_count(void)
 {
   return g_unimplemented;
@@ -4351,6 +4428,7 @@ void vk_d3d9_census(void)
   fflush(stdout);
 }
 
+// Copies the global cost value to the provided output structure.
 void vk_d3d9_cost(struct vk_d3d9_cost* out)
 {
   *out = g_cost;

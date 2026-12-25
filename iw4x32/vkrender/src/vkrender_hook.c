@@ -37,11 +37,13 @@ static vkrender_shadow_quality_fn vkrender_shadow_quality_policy;
  * what happened, not what r_backend asked for. */
 static volatile long vkrender_answer = -1;
 
+// Returns what the last Direct3DCreate9 call was answered with.
 int vkrender_answered(void)
 {
   return (int)vkrender_answer;
 }
 
+// Sets the global policy function used by the rendering module.
 void vkrender_set_policy(vkrender_policy_fn policy)
 {
   vkrender_policy = policy;
@@ -55,6 +57,7 @@ void vkrender_set_shadow_quality_policy(vkrender_shadow_quality_fn policy)
   vkrender_shadow_quality_policy = policy;
 }
 
+// Retrieves the shadow quality level, clamping the result between 0 and 3 if a policy is set.
 int vkrender_shadow_quality(void)
 {
   int level;
@@ -67,6 +70,8 @@ int vkrender_shadow_quality(void)
   return level < 0 ? 0 : (level > 3 ? 3 : level);
 }
 
+// Intercepts calls to Direct3DCreate9, routing them to a previous function or a custom implementation based on a
+// policy check.
 static void* vkrender_create9_stub(u32 sdk_version)
 {
   void* renderer;
@@ -97,6 +102,7 @@ const char* vkrender_version(void)
   return IW4X32_VKRENDER_MARKER;
 }
 
+// Hooks an import address table entry to redirect a function call to a custom stub.
 int vkrender_take_import(void** iat_slot, void** previous, char* why, size_t why_length)
 {
   DWORD old;
@@ -144,6 +150,7 @@ int vkrender_take_import(void** iat_slot, void** previous, char* why, size_t why
   return 1;
 }
 
+// Restores the original memory protection and pointer value for the vkrender_slot.
 void vkrender_release_import(void)
 {
   DWORD old;

@@ -20,6 +20,7 @@
 /* IW4x-32: vkrender_vk.c's procedure lookup (vkrender.h declares it only after <vulkan/vulkan.h>) */
 PFN_vkVoidFunction vkrender_proc(VkInstance instance, const char* name);
 
+// Retrieves the current display's virtual desktop dimensions and sets output pointers if provided.
 void d3d9_display_state(int* fullscreen, u32* width, u32* height, u32* applied)
 {
   DEVMODEW desktop;
@@ -49,6 +50,7 @@ void d3d9_display_state(int* fullscreen, u32* width, u32* height, u32* applied)
     *applied = 1;
 }
 
+// Prints a message to standard output when the present count is one or a multiple of sixty.
 void vkrun_on_present(unsigned int presents)
 {
   static unsigned int last;
@@ -76,6 +78,7 @@ static VkSurfaceKHR vk_surface = VK_NULL_HANDLE;
 static VkSwapchainKHR vk_swapchain = VK_NULL_HANDLE;
 static uint32_t vk_image_count = 0;
 
+// Initializes the Vulkan surface and swapchain for a given window handle.
 int vkwin_seam_init(HWND hwnd)
 {
   struct vkrender_vk* vk = vkrender_vk();
@@ -193,6 +196,7 @@ int vkwin_seam_init(HWND hwnd)
   return 1;
 }
 
+// Acquires and presents a Vulkan image so the game sees a presented frame.
 void vkwin_seam_present(void)
 {
   // IW4x-32: acquire and present a Vulkan image, so the game sees a presented frame

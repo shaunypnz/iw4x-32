@@ -12,6 +12,7 @@ use crate::waypoints::Graph;
 
 // the mapping lives for the process: level loads re-read the same few files, the OS keeps the pages
 #[cfg(windows)]
+/// Reads the content of a file by mapping it into memory using Windows API calls.
 fn read_file(path: &str) -> io::Result<&'static str> {
     use std::os::windows::ffi::OsStrExt;
     use std::sync::Mutex;
@@ -86,11 +87,13 @@ fn read_file(path: &str) -> io::Result<&'static str> {
 }
 
 #[cfg(unix)]
+/// Reads the contents of a file at the given path and returns it as a static string slice.
 fn read_file(path: &str) -> io::Result<&'static str> {
     let bytes: &'static [u8] = Box::leak(fs::read(path)?.into_boxed_slice());
     text(bytes)
 }
 
+/// Converts a byte slice to a string slice, returning an error if the bytes are not valid UTF-8.
 fn text(bytes: &[u8]) -> io::Result<&str> {
     std::str::from_utf8(bytes)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("not UTF-8: {e}")))
@@ -108,6 +111,8 @@ mod tests {
     use super::*;
 
     #[test]
+    /// Creates temporary CSV files to test the graph loading function's robustness against various malformed
+    /// inputs.
     fn garbage_reports_and_never_panics() {
         let dir = std::env::temp_dir().join(format!("iw4x32csv-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -131,6 +136,8 @@ mod tests {
     }
 
     #[test]
+    /// Extracts embedded data, writes it to a temporary CSV file, loads it as a graph, and then cleans up the
+    /// temporary directory.
     fn a_real_graph_loads_from_disk() {
         let (_, off, len, raw) = *crate::embedded::WP
             .iter()

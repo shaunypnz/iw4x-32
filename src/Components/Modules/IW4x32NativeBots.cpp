@@ -26,12 +26,14 @@ namespace Components
       return trace.fraction >= 1.0f && !trace.allsolid ? 1 : 0;
     }
 
+    // Checks if a given client structure represents an active, playing, and healthy entity.
     bool IsPlayingClient(const Game::client_s* cl)
     {
       return cl->header.state == Game::CS_ACTIVE && cl->gentity && cl->gentity->client
           && cl->gentity->client->sess.sessionState == Game::SESS_STATE_PLAYING && cl->gentity->health > 0;
     }
 
+    // Calculates and sets the eye position by using the view height and the origin coordinates.
     void Eye(const Game::gclient_s* gc, float out[3])
     {
       const auto h = gc->ps.viewHeightCurrent > 1.0f ? gc->ps.viewHeightCurrent : 60.0f;
@@ -40,6 +42,7 @@ namespace Components
       out[2] = gc->ps.origin[2] + h;
     }
 
+    // Determines and sets the current weapon's ammunition count in the clip and the reserve stock.
     void Ammo(const Game::gclient_s* gc, std::int32_t& clip, std::int32_t& stock)
     {
       clip = 1;   // no weapon or no def: never ask for a reload
@@ -55,6 +58,8 @@ namespace Components
     }
   }
 
+  // Attempts to load map waypoints from the game's file system, falling back to embedded CSV data if the file
+  // system path fails.
   void IW4x32NativeBots::LoadMap(const std::string& map)
   {
     // the same file Bot Warfare's GSC reads (readWpsFromFile -> GSC IO: <fs_game or userraw>/scriptdata/...);
@@ -75,6 +80,8 @@ namespace Components
     Logger::Print("IW4x-32: bot_native: {} waypoints for {} ({})\n", n, map, via);
   }
 
+  // Updates bot logic by checking for time changes, loading the map if necessary, counting active test clients, and
+  // logging bot statistics periodically.
   void IW4x32NativeBots::NewFrame()
   {
     if (*Game::svs_time == lastFrameTime) return;
@@ -99,6 +106,7 @@ namespace Components
     }
   }
 
+  // Processes bot logic by gathering client state, identifying nearby enemies, and issuing movement commands.
   bool IW4x32NativeBots::Think(Game::client_s* cl)
   {
     if (!bot_native || !bot_native->current.enabled) return false;
@@ -166,6 +174,7 @@ namespace Components
     return true;
   }
 
+  // Registers a console variable and sets a trace function for native bot functionality.
   IW4x32NativeBots::IW4x32NativeBots()
   {
     bot_native = Game::Dvar_RegisterBool("bot_native", false, Game::DVAR_NONE,

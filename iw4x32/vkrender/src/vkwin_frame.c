@@ -207,6 +207,7 @@ static const char* result_name(VkResult r)
   }
 }
 
+// Sets the reason for a frame refusal, preventing redundant messages by checking a static buffer.
 static void refuse(struct vk_frame* f, const char* what)
 {
   static char said[16][160]; /* whole sentences, whole lines: no allocation, no CRT strdup */
@@ -268,6 +269,7 @@ static void wsi_count_refusal(struct vk_frame* f)
 
 static volatile long g_vsync = 1;
 
+// Sets the global vsync flag based on the provided integer argument.
 void vkwin_frame_vsync(int wait)
 {
   g_vsync = wait ? 1 : 0;
@@ -330,6 +332,7 @@ static int hdr_asked(void)
   return vk_target_hdr_wanted() && !vk_framegen_enabled();
 }
 
+// Selects a preferred surface format from a list, prioritizing HDR10 or extended sRGB formats.
 static int pick_hdr(const VkSurfaceFormatKHR* listed, u32 n, VkSurfaceFormatKHR* out)
 {
   u32 i;
@@ -355,6 +358,8 @@ static int pick_hdr(const VkSurfaceFormatKHR* listed, u32 n, VkSurfaceFormatKHR*
   return 0;
 }
 
+// Selects a suitable surface format by checking available formats and falling back through several predefined
+// criteria.
 static int pick_format(struct vk_frame* f, VkSurfaceFormatKHR* out)
 {
   /* IW4x-32: a Wayland desktop on RDNA4 (the owner's RX 9070, 2026-12-13) lists more formats than the
@@ -452,6 +457,7 @@ static int pick_format(struct vk_frame* f, VkSurfaceFormatKHR* out)
  * (gdi=N), so a run is never told it presented through Vulkan when it did not. */
 static u64 g_showUs, g_showReadUs; /* what this route costs: a run through it is not the speed a player sees */
 
+// Reads the rendered frame data and blits it to the game window's device context for display.
 static int frame_show_gdi(struct vk_frame* f)
 {
   const u64 from = vk_target_now_us();
@@ -583,6 +589,7 @@ static int frame_show_gdi(struct vk_frame* f)
  * racing readers of the same two GetProcAddress results would agree anyway. */
 static int vkwin_wine_cached = -1;
 
+// Checks and caches whether the necessary functions for version retrieval exist in "ntdll.dll".
 static int vkwin_under_wine(void)
 {
   if (vkwin_wine_cached == -1)
@@ -1174,6 +1181,8 @@ static int vk_frame_inside_wsi(const char* step)
   return 0;
 }
 
+// Handles exceptions during presentation, setting a flag indicating if the frame was refused or if a different
+// fault occurred.
 static int vk_present_guard(EXCEPTION_POINTERS* info)
 {
   char last[64];
@@ -1400,6 +1409,7 @@ static int frame_show_locked(struct vk_frame* f)
   return 1;
 }
 
+// Attempts to present a rendered frame to the window, falling back to GDI if Vulkan fails.
 int vkwin_frame_present(void)
 {
   int ok;
@@ -1475,12 +1485,14 @@ int vkwin_frame_present(void)
   return ok;
 }
 
+// Returns why the last frame could not be shown.
 const char* vkwin_frame_why(void)
 {
   return g_frame.why;
 }
 
 
+// Returns the value of the global g_frame.presented variable.
 u64 vkwin_frame_presented(void)
 {
   return g_frame.presented;
@@ -1492,6 +1504,7 @@ u64 vkwin_frame_presented(void)
  * nothing else. */
 static volatile long g_ingame;
 
+// Remembers whether a match is running.
 void vkwin_frame_ingame(int active)
 {
   InterlockedExchange(&g_ingame, active ? 1 : 0);
@@ -1667,6 +1680,7 @@ void vkwin_frame_status(int force)
   g_frame.lines++;
 }
 
+// Prints the frame status line once more when the game exits.
 static void vkwin_frame_exit_line(void)
 {
   AcquireSRWLockExclusive(&g_frameLock);

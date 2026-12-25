@@ -5,6 +5,7 @@
 
 use std::io::{Read, Write};
 
+/// Reads, compresses, and writes waypoint CSV data into a binary blob and an index file for runtime use.
 fn main() {
     println!("cargo::rerun-if-changed=embedded");
     let dir = "embedded";

@@ -135,6 +135,7 @@ static PFN_vkCreateGraphicsPipelines p_vkCreateGraphicsPipelines;
 static struct vk_res* g_res;
 static int device_locked(void); // the accessors below ask for it before its own turn in the file
 
+// Sets default values for various rendering states, which is needed to initialize the rendering pipeline state.
 static void defaults_locked(int autoDepth)
 {
   u32 i;
@@ -169,6 +170,7 @@ static void defaults_locked(int autoDepth)
   g_st.colorFormat = g_st.depthFormat = 0;
 }
 
+// Resets every D3D9 state to its default for a new device, with or without an automatic depth buffer.
 void vk_draw_device_created(int autoDepthStencil)
 {
   pthread_mutex_lock(&g_lock);
@@ -176,6 +178,7 @@ void vk_draw_device_created(int autoDepthStencil)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Updates a render state value in a global structure, preventing race conditions.
 void vk_draw_render_state(u32 state, u32 value)
 {
   pthread_mutex_lock(&g_lock);
@@ -187,6 +190,7 @@ void vk_draw_render_state(u32 state, u32 value)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Maps a D3D9 sampler number to a slot: 0-15 for pixel samplers, 16-19 for vertex samplers, -1 for the rest.
 static int sampler_index(u32 sampler)
 {
   if (sampler < 16u)
@@ -200,6 +204,7 @@ static int sampler_index(u32 sampler)
   return -1; // D3DDMAPSAMPLER and anything else: no slot in this layer
 }
 
+// Updates a stored sampler state value if the sampler index is non-negative and the type is less than 14.
 void vk_draw_sampler_state(u32 sampler, u32 type, u32 value)
 {
   int s = sampler_index(sampler);
@@ -213,6 +218,7 @@ void vk_draw_sampler_state(u32 sampler, u32 type, u32 value)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Updates the stored texture for a given rendering stage if a valid sampler index is provided.
 void vk_draw_texture(u32 stage, const void* texture)
 {
   int s = sampler_index(stage);
@@ -226,6 +232,7 @@ void vk_draw_texture(u32 stage, const void* texture)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Copies vertex declarations and element data into global state structures, protected by a mutex.
 void vk_draw_vertex_declaration(const void* decl, const void* elements, u32 count)
 {
   pthread_mutex_lock(&g_lock);
@@ -253,6 +260,7 @@ void vk_draw_vertex_declaration(const void* decl, const void* elements, u32 coun
   pthread_mutex_unlock(&g_lock);
 }
 
+// Sets the current vertex shader object for rendering.
 void vk_draw_vertex_shader(const void* shaderObject)
 {
   pthread_mutex_lock(&g_lock);
@@ -261,6 +269,7 @@ void vk_draw_vertex_shader(const void* shaderObject)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Sets the pixel shader object for rendering, requiring a lock to safely update global state.
 void vk_draw_pixel_shader(const void* shaderObject)
 {
   pthread_mutex_lock(&g_lock);
@@ -269,6 +278,7 @@ void vk_draw_pixel_shader(const void* shaderObject)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Copies constant values to the global state if the stage is low enough and space permits.
 void vk_draw_constants(u32 stage, u32 start, const float* values, u32 vec4Count)
 {
   pthread_mutex_lock(&g_lock);
@@ -287,6 +297,7 @@ void vk_draw_constants(u32 stage, u32 start, const float* values, u32 vec4Count)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Updates the buffer, offset, and stride for a specified draw stream.
 void vk_draw_stream(u32 stream, const void* buffer, u32 offset, u32 stride)
 {
   pthread_mutex_lock(&g_lock);
@@ -300,6 +311,7 @@ void vk_draw_stream(u32 stream, const void* buffer, u32 offset, u32 stride)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Updates the internal state with a pointer to the index buffer.
 void vk_draw_indices(const void* buffer)
 {
   pthread_mutex_lock(&g_lock);
@@ -317,31 +329,37 @@ int vk_draw_device_ready(void)
   return g_pass != VK_NULL_HANDLE;
 }
 
+// Returns why the last draw was refused.
 const char* vk_draw_why(void)
 {
   return g_devWhy;
 }
 
+// Returns the globally stored Vulkan device handle.
 VkDevice vk_draw_device_handle(void)
 {
   return g_dev;
 }
 
+// Returns the globally stored render pass object.
 VkRenderPass vk_draw_render_pass(void)
 {
   return g_pass;
 }
 
+// Returns the stored load render pass, or the default render pass if the load pass is not set.
 VkRenderPass vk_draw_render_pass_load(void)
 {
   return g_passLoad ? g_passLoad : g_pass;
 }
 
+// Returns the globally stored depth format value.
 VkFormat vk_draw_depth_format(void)
 {
   return g_depthFormat;
 }
 
+// Returns the globally stored pipeline layout structure.
 VkPipelineLayout vk_draw_pipeline_layout(void)
 {
   return g_layout;
@@ -369,6 +387,8 @@ static VkFormat decl_format(u32 type)
   return type < 17u ? f[type] : VK_FORMAT_UNDEFINED;
 }
 
+// Initializes necessary Vulkan handles like render passes, descriptor set layouts, and pipeline layouts for
+// rendering operations.
 static int device_locked(void)
 {
   PFN_vkGetDeviceProcAddr gdpa;
@@ -560,6 +580,8 @@ static VkFormat main_or(VkFormat f, VkFormat mainFormat)
   return f == (VkFormat)0 ? mainFormat : f;
 }
 
+// Creates or retrieves a cached Vulkan render pass based on specified color and depth formats and depth keeping
+// state.
 VkRenderPass vk_draw_pass(VkFormat color, VkFormat depth, int keepDepth)
 {
   static struct
@@ -649,6 +671,7 @@ VkRenderPass vk_draw_pass(VkFormat color, VkFormat depth, int keepDepth)
   return pass;
 }
 
+// Updates global state variables for color and depth formats, requiring locking to ensure thread safety.
 void vk_draw_targets(VkFormat color, VkFormat depth)
 {
   pthread_mutex_lock(&g_lock);
@@ -657,6 +680,7 @@ void vk_draw_targets(VkFormat color, VkFormat depth)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Reads the two states that change what a clear does: sRGB write and the scissor test.
 void vk_draw_clear_state(int* srgbWrite, int* scissorTest)
 {
   pthread_mutex_lock(&g_lock);
@@ -671,11 +695,13 @@ static u8 cmp_d3d(u32 v) // D3DCMPFUNC 1..8, anything else = always
   return (u8)((v >= 1u && v <= 8u) ? v : 8u);
 }
 
+// Keeps a D3D9 stencil operation in its valid range of 1 to 8 and uses 1 (keep) for anything else.
 static u8 stencil_op(u32 v)
 {
   return (u8)((v >= 1u && v <= 8u) ? v : 1u);
 }
 
+// Collects everything a pipeline depends on (shaders, formats, blend, depth, stencil, vertex layout) into one key.
 static void build_key(struct key* k, const struct vk_shader_prog* vs, const struct vk_shader_prog* ps,
                       u32 primType, u32 upStride, u32* unfedOut)
 {
@@ -844,6 +870,7 @@ static void build_key(struct key* k, const struct vk_shader_prog* vs, const stru
   *unfedOut = unfed;
 }
 
+// Hashes a pipeline key eight bytes at a time, as this runs for every draw.
 static u64 key_hash(const struct key* k)
 {
   const u8* b = (const u8*)k;
@@ -883,11 +910,14 @@ static VkBlendFactor blend_factor(u32 b, int alpha)
   }
 }
 
+// Turns a D3D9 blend operation into the Vulkan one, and uses add for unknown values.
 static VkBlendOp blend_op(u32 op)
 {
   return (op >= 1u && op <= 5u) ? (VkBlendOp)(op - 1u) : VK_BLEND_OP_ADD;
 }
 
+// Constructs a VkStencilOpState structure by decrementing input values to set stencil operation and comparison
+// states.
 static VkStencilOpState stencil_state(u8 fail, u8 zfail, u8 pass, u8 func, u32 mask, u32 writeMask)
 {
   VkStencilOpState s;
@@ -902,6 +932,7 @@ static VkStencilOpState stencil_state(u8 fail, u8 zfail, u8 pass, u8 func, u32 m
   return s;
 }
 
+// Maps an integer code to the corresponding Vulkan primitive topology enum value.
 static VkPrimitiveTopology topology(u32 t)
 {
   switch (t)
@@ -915,6 +946,7 @@ static VkPrimitiveTopology topology(u32 t)
   }
 }
 
+// Builds and creates a Vulkan graphics pipeline using various state structures based on provided key data.
 static VkPipeline build_locked(const struct key* k, VkShaderModule vsm, VkShaderModule psm, char* why,
                                size_t whySize)
 {
@@ -1105,6 +1137,7 @@ static VkPipeline build_locked(const struct key* k, VkShaderModule vsm, VkShader
   return p;
 }
 
+// Prints a summary of the number of built, failed, and executed draw calls for the vkdev backend.
 static void summary_locked(void)
 {
   printf("vkdev pipelines states %u built %u failed %u draws %u draws_refused %u\n", g_states, g_built, g_failed,
@@ -1365,6 +1398,7 @@ int vk_draw_resolve(u32 primitiveType, u32 primitiveCount, int indexed, u32 upSt
   return 1;
 }
 
+// Locks a mutex, calls summary_locked, and then unlocks the mutex to safely report drawing information.
 void vk_draw_report(void)
 {
   pthread_mutex_lock(&g_lock);
@@ -1372,6 +1406,7 @@ void vk_draw_report(void)
   pthread_mutex_unlock(&g_lock);
 }
 
+// Copies global drawing statistics into the provided structure using a mutex.
 void vk_draw_counts(struct vk_draw_counts* out)
 {
   pthread_mutex_lock(&g_lock);

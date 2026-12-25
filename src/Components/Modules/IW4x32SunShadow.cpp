@@ -53,6 +53,7 @@ namespace Components
              call[0] == 0xE8;
     }
 
+    // Retrieves and clamps the integer value of the "r_shadowQuality" game variable between 0 and 3.
     int Level()
     {
       const auto* dvar = Game::Dvar_FindVar("r_shadowQuality");
@@ -63,6 +64,7 @@ namespace Components
     }
   }
 
+  // Returns the sun shadow map size for a quality level, or the stock size.
   int IW4x32SunShadow::EdgeFor(const int level)
   {
     const auto edge = IW4x32Lighting::ShadowEdgeFor(level);
@@ -115,6 +117,7 @@ namespace Components
     reinterpret_cast<DrawScene_t>(DRAW_SCENE)(client, scene, viewParms, lodParms);
   }
 
+  // Hooks sun shadow map creation and scene drawing to enable dynamic sun shadows.
   IW4x32SunShadow::IW4x32SunShadow()
   {
     if (Dedicated::IsEnabled())

@@ -42,6 +42,7 @@ static void* post_sym(struct iw4x32_post_vk* post, const char* name)
     return 0;                                                                                                  \
   }
 
+// Formats and writes an error message to the provided buffer if the error string and format are valid.
 static void post_err(struct iw4x32_post_vk* post, char* err, size_t errSize, const char* fmt, ...)
 {
   (void)post;
@@ -224,6 +225,7 @@ static int make_pass(struct iw4x32_post_vk* post, VkFormat format, int clearFirs
   return 1;
 }
 
+// Creates a Vulkan shader module from provided code, returning failure if the creation fails.
 static int make_shader_module(struct iw4x32_post_vk* post, const unsigned int* code, unsigned int words,
                               VkShaderModule* out, char* err, size_t errSize)
 {
@@ -238,6 +240,7 @@ static int make_shader_module(struct iw4x32_post_vk* post, const unsigned int* c
   return 1;
 }
 
+// Creates and initializes an offscreen image, its view, and a sampler for rendering purposes.
 static int make_offscreen(struct iw4x32_post_vk* post, char* err, size_t errSize)
 {
   POST_FN(PFN_vkCreateImage, vkCreateImage)
@@ -357,6 +360,7 @@ static int make_offscreen(struct iw4x32_post_vk* post, char* err, size_t errSize
   return 1;
 }
 
+// Creates, allocates, and updates descriptor sets for the resolve pass using Vulkan API calls.
 static int make_descriptors(struct iw4x32_post_vk* post, char* err, size_t errSize)
 {
   POST_FN(PFN_vkCreateDescriptorSetLayout, vkCreateDescriptorSetLayout)
@@ -405,6 +409,7 @@ static int make_descriptors(struct iw4x32_post_vk* post, char* err, size_t errSi
   return 1;
 }
 
+// Creates and initializes the graphics pipeline for the pattern rendering by setting up vertex and fragment stages.
 static int make_pipelines(struct iw4x32_post_vk* post, const struct iw4x32_post_pattern* pattern,
                           const float* vertices, unsigned int vertexCount, char* err, size_t errSize)
 {
@@ -644,6 +649,8 @@ static int make_pipelines(struct iw4x32_post_vk* post, const struct iw4x32_post_
   return 1;
 }
 
+// Initializes the post-processing pass by setting up Vulkan resources and checking for necessary backend
+// components.
 int iw4x32_post_vk_init(struct iw4x32_post_vk* post, struct vk_backend* vk, const struct iw4x32_post_pattern* pattern,
                         char* err, size_t errSize)
 {
@@ -732,6 +739,7 @@ static void fill_push(const struct iw4x32_gfx_plan* plan, float stageOn[4], floa
   }
 }
 
+// Executes the post-processing rendering steps using Vulkan commands to draw patterns and apply effects.
 int iw4x32_post_vk_frame(struct iw4x32_post_vk* post, const struct iw4x32_gfx_settings* settings,
                          const struct iw4x32_gfx_plan* plan, const struct iw4x32_post_pattern* pattern,
                          unsigned int frame, unsigned int frames, struct iw4x32_post_stats* stats,
@@ -991,6 +999,7 @@ int iw4x32_post_vk_frame(struct iw4x32_post_vk* post, const struct iw4x32_gfx_se
   return 1;
 }
 
+// Cleans up and releases all Vulkan resources held by the structure.
 void iw4x32_post_vk_close(struct iw4x32_post_vk* post)
 {
   struct vk_backend* vk;

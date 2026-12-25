@@ -263,6 +263,7 @@ int vk_rtx_device_ask(PFN_vkGetInstanceProcAddr gipa, VkInstance instance, VkPhy
   return 1;
 }
 
+// Records the requested ray query status and prints a message if ray queries are enabled.
 void vk_rtx_device_opened(int asked)
 {
   g.asked = asked;
@@ -273,11 +274,14 @@ void vk_rtx_device_opened(int asked)
   fflush(stdout);
 }
 
+// Tells if ray queries were asked for when the device was opened.
 int vk_rtx_supported(void)
 {
   return g.asked;
 }
 
+// Returns buffer usage flags indicating shader device address and acceleration structure build input read-only
+// usage if a specific condition is true.
 VkBufferUsageFlags vk_rtx_buffer_usage(void)
 {
   return g.asked ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
@@ -285,6 +289,7 @@ VkBufferUsageFlags vk_rtx_buffer_usage(void)
                  : 0u;
 }
 
+// Returns a structure containing a memory allocation flag if a global flag is set, otherwise it returns null.
 const void* vk_rtx_memory_next(void)
 {
   static const VkMemoryAllocateFlagsInfo info = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, NULL,
@@ -293,6 +298,7 @@ const void* vk_rtx_memory_next(void)
   return g.asked ? &info : NULL;
 }
 
+// Attempts to retrieve necessary Vulkan device function pointers for RTX support, returning success or failure.
 static int resolve(void)
 {
   PFN_vkGetDeviceProcAddr gdpa;
@@ -323,6 +329,7 @@ static int resolve(void)
   return ok;
 }
 
+// Releases the Vulkan buffer and memory associated with a given buffer structure.
 static void buf_free(struct buf* b)
 {
   if (b->buffer)
@@ -336,6 +343,7 @@ static void buf_free(struct buf* b)
   memset(b, 0, sizeof(*b));
 }
 
+// Creates and initializes a buffer object by allocating device memory and binding it to a buffer handle.
 static int buf_make(struct buf* b, VkDeviceSize bytes, VkBufferUsageFlags usage, int host)
 {
   VkBufferCreateInfo ci;
@@ -388,6 +396,7 @@ static int buf_make(struct buf* b, VkDeviceSize bytes, VkBufferUsageFlags usage,
   return 1;
 }
 
+// Creates a Vulkan acceleration structure and optionally retrieves its device address.
 static VkAccelerationStructureKHR as_make(const struct buf* store, VkDeviceSize at, VkDeviceSize bytes,
                                           VkAccelerationStructureTypeKHR type, VkDeviceAddress* where)
 {
@@ -415,6 +424,7 @@ static VkAccelerationStructureKHR as_make(const struct buf* store, VkDeviceSize 
   return as;
 }
 
+// Calculates the smallest multiple of a that is greater than or equal to v.
 static VkDeviceSize up(VkDeviceSize v, VkDeviceSize a)
 {
   return (v + a - 1u) / a * a;
@@ -462,6 +472,7 @@ static void world_free(struct world* w)
   free(w);
 }
 
+// Hashes an x and y position to a cell of the lookup table, on a 16-unit grid.
 static u32 cell_of(float x, float y)
 {
   int cx = (int)floorf(x / 16.0f), cy = (int)floorf(y / 16.0f);
@@ -469,6 +480,7 @@ static u32 cell_of(float x, float y)
   return ((u32)cx * 73856093u ^ (u32)cy * 19349663u) & (RTX_CELLS - 1u);
 }
 
+// Tells if one of the map's own models stands at this position, so a moving copy is not added twice.
 static int is_static_model(const struct world* w, const float* m) // is something of the map's own there?
 {
   u32 i;
@@ -485,6 +497,7 @@ static int is_static_model(const struct world* w, const float* m) // is somethin
   return 0;
 }
 
+// Copies a reason text to the caller's buffer.
 static void world_say(char* why, size_t whySize, const char* what)
 {
   if (why && whySize)
@@ -493,6 +506,7 @@ static void world_say(char* why, size_t whySize, const char* what)
   }
 }
 
+// Processes map data to populate a world structure, which is needed to prepare geometry for rendering.
 int vk_rtx_world(const struct vk_rtx_map* map, char* why, size_t whySize)
 {
   struct world *w, *old;
@@ -616,11 +630,13 @@ int vk_rtx_world(const struct vk_rtx_map* map, char* why, size_t whySize)
   return 1;
 }
 
+// Updates a global effect state variable to ensure thread visibility of the new value.
 void vk_rtx_effects(u32 bits)
 {
   g.effects = bits; // one aligned word: the draw thread sees the old one or the new one
 }
 
+// Checks if world rendering is desired by examining global state variables protected by a mutex.
 int vk_rtx_wants_world(void)
 {
   int want;
@@ -635,6 +651,7 @@ int vk_rtx_wants_world(void)
   return want;
 }
 
+// Puts a world on the list of worlds to free once no frame uses them.
 static void world_retire(struct world* w)
 {
   if (w)
@@ -645,6 +662,7 @@ static void world_retire(struct world* w)
   }
 }
 
+// Between frames, swaps in the newly built world and frees retired ones that no frame uses any more.
 static void world_take(void) // the draw thread, between frames
 {
   struct world **at, *w;
@@ -672,6 +690,8 @@ static void world_take(void) // the draw thread, between frames
   }
 }
 
+// Cleans up image views and removes image references from world and old texture arrays when an image is no longer
+// used.
 void vk_rtx_image_gone(VkImage img)
 {
   struct world* w = g.world;
@@ -782,21 +802,25 @@ VkDescriptorSetLayout vk_rtx_set_layout(void)
   return g.layout;
 }
 
+// Returns the ray traced effects that can be drawn now, or 0 when something they need is missing.
 u32 vk_rtx_live(void)
 {
   return g.open && g.layout && g.world && g.effects ? g.effects | (g.stores ? VK_RTX_HISTORY : 0u) : 0u;
 }
 
+// Returns the value of the global variable g.built, indicating if the RTX backend was successfully built.
 int vk_rtx_built(void)
 {
   return g.built;
 }
 
+// Returns a specific descriptor set from a ring buffer based on the current frame number.
 VkDescriptorSet vk_rtx_set(void)
 {
   return g.ring[g.frame % RTX_RING].set;
 }
 
+// Tells if a matrix only moves things, without turning or scaling them.
 static int plain_axes(const float* m) // rows of a matrix that only moves
 {
   static const float one[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
@@ -815,6 +839,7 @@ static int plain_axes(const float* m) // rows of a matrix that only moves
   return 1;
 }
 
+// Checks if the provided draw bind structure references the world's vertex buffer.
 static int map_draw(const struct vk_draw_bind* b) // the map's own surfaces, from its one vertex buffer
 {
   const struct vk_res_slot* s = g.world && g.world->vertexBuffer ? vk_d3d9_res_of(g.world->vertexBuffer) : NULL;
@@ -868,6 +893,7 @@ static void caster_add(const struct caster* c, const float* m, int fresh)
   g.caster[g.casters++].group = g.groups - 1u;
 }
 
+// Processes waiting caster data, adding it if a shadow eye was seen, or incrementing a drop counter otherwise.
 static void casters_settle(void) // those that waited: with the eye there is, if this frame has shown one
 {
   u32 i;
@@ -981,6 +1007,7 @@ void vk_rtx_caster(const struct vk_draw_bind* b, u64 pass, int indexed, u32 base
   }
 }
 
+// Inserts a memory barrier to synchronize memory accesses between different pipeline stages and access types.
 static void barrier(VkCommandBuffer cmd, VkPipelineStageFlags from, VkAccessFlags fromAccess,
                     VkPipelineStageFlags to, VkAccessFlags toAccess)
 {
@@ -997,6 +1024,8 @@ static void barrier(VkCommandBuffer cmd, VkPipelineStageFlags from, VkAccessFlag
 #define AS_READ VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR
 #define AS_WRITE VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR
 
+// Initializes and populates an acceleration structure geometry structure for triangles, setting vertex and index
+// data pointers.
 static void triangles(VkAccelerationStructureGeometryKHR* ge, VkDeviceAddress verts, u32 stride, u32 maxVertex,
                       VkDeviceAddress index, VkIndexType type, int solid)
 {
@@ -1206,6 +1235,8 @@ static void world_textures(VkCommandBuffer cmd, struct world* w)
   }
 }
 
+// Updates descriptor sets with acceleration structures, a buffer, and image samplers, and optionally updates
+// storage images for history.
 static void set_write(struct ring* r, const struct world* w)
 {
   static VkDescriptorImageInfo img[VK_RTX_TEXTURES]; // the draw thread's alone
@@ -1264,6 +1295,7 @@ static void set_write(struct ring* r, const struct world* w)
   }
 }
 
+// Releases allocated Vulkan image views, images, and memory associated with the history structure.
 static void history_free(struct history* h)
 {
   u32 i;
@@ -1286,6 +1318,7 @@ static void history_free(struct history* h)
   memset(h, 0, sizeof(*h));
 }
 
+// Creates and initializes two image resources, their associated memory, and view objects for history tracking.
 static int history_make(struct history* h, u32 width, u32 height)
 {
   u32 i, type;
@@ -1425,6 +1458,7 @@ static void history_ready(VkCommandBuffer cmd, u32 width, u32 height)
           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
 }
 
+// Tells if a draw uses the same field of view as the scene's camera.
 static int same_lens(const float* clipX, const struct view* v) // the same field of view, to a hundredth
 {
   float a = clipX[0] * clipX[0] + clipX[1] * clipX[1] + clipX[2] * clipX[2];
@@ -1504,6 +1538,7 @@ static u32 casters_build(VkCommandBuffer cmd, struct ring* r, VkAccelerationStru
   return made;
 }
 
+// Builds the acceleration structure for the current frame if necessary, otherwise it returns.
 void vk_rtx_build(VkCommandBuffer cmd, u32 width, u32 height)
 {
   struct ring* r = &g.ring[g.frame % RTX_RING];
@@ -1743,6 +1778,7 @@ void vk_rtx_constants(const struct vk_draw_bind* b, const VkViewport* vp)
   }
 }
 
+// Resets various global state variables and increments the frame counter if certain conditions are met.
 void vk_rtx_present(void)
 {
   if (!g.asked)

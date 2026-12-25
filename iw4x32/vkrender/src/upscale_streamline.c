@@ -81,11 +81,13 @@ static const struct iw4x32_sl_export iw4x32_sl_exports[] = {
 
 #define IW4X32_SL_EXPORT_COUNT ((int)(sizeof(iw4x32_sl_exports) / sizeof(iw4x32_sl_exports[0])))
 
+// Returns the total count of exported items for the upscale streamline module.
 int iw4x32_sl_export_count(void)
 {
   return IW4X32_SL_EXPORT_COUNT;
 }
 
+// Retrieves the name of an export by checking if the provided index is within the valid range.
 const char* iw4x32_sl_export_name(int index)
 {
   if (index < 0 || index >= IW4X32_SL_EXPORT_COUNT)
@@ -96,6 +98,7 @@ const char* iw4x32_sl_export_name(int index)
   return iw4x32_sl_exports[index].name;
 }
 
+// Checks if a specific export by index is required, returning zero if the index is out of bounds.
 int iw4x32_sl_export_required(int index)
 {
   if (index < 0 || index >= IW4X32_SL_EXPORT_COUNT)
@@ -111,6 +114,7 @@ int iw4x32_sl_export_required(int index)
  * that overflows is worse than a log line that stops. Win32 only, because that is the only build
  * with a loader to miss a name in. */
 #ifdef IW4X32_SL_WIN32
+// Appends a comma and a provided name string to an output buffer if there is enough space.
 static void iw4x32_sl_note_missing(char* out, int size, int* used, const char* name)
 {
   int need = (int)strlen(name);
@@ -143,6 +147,7 @@ static void iw4x32_sl_note_missing(char* out, int size, int* used, const char* n
 static const char* const iw4x32_sl_runtime_dlls[2] = {"sl.interposer.dll", "slim.dll"};
 static const char* const iw4x32_sl_dlss_library = "nvngx_dlss.dll";
 
+// Returns an array of two strings representing required runtime DLL names.
 const char* const* iw4x32_sl_runtime_dll_names(int* count)
 {
   if (count)
@@ -153,6 +158,7 @@ const char* const* iw4x32_sl_runtime_dll_names(int* count)
   return iw4x32_sl_runtime_dlls;
 }
 
+// Returns the string literal name of the DLSS library used for upscaling.
 const char* iw4x32_sl_dlss_library_name(void)
 {
   return iw4x32_sl_dlss_library;
@@ -160,6 +166,7 @@ const char* iw4x32_sl_dlss_library_name(void)
 
 #ifdef IW4X32_SL_WIN32
 
+// Tells if a DLL can be loaded, and unloads it again.
 static int iw4x32_sl_loads(const char* name)
 {
   HMODULE found = LoadLibraryExA(name, NULL, 0);
@@ -219,6 +226,7 @@ static int iw4x32_sl_nvidia_adapter(void)
 
 #else /* the host test build: no Win32 loader, so nothing here is askable */
 
+// Returns -1, indicating that the NVIDIA adapter is not supported.
 static int iw4x32_sl_nvidia_adapter(void)
 {
   return -1;
@@ -226,6 +234,7 @@ static int iw4x32_sl_nvidia_adapter(void)
 
 #endif /* IW4X32_SL_WIN32 */
 
+// Checks for and reports the status of the Streamline runtime and required exports for the mod.
 struct iw4x32_sl_probe iw4x32_sl_probe(void)
 {
   struct iw4x32_sl_probe probe;

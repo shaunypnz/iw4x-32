@@ -28,6 +28,7 @@
 static unsigned int g_sabotaged;
 static char g_sabotage[64]; // what the run asked for, echoed back in its own words; "" = nothing
 
+// Processes a comma-separated string to enable or disable rendering stages based on provided stage names.
 int iw4x32_post_sabotage(const char* what)
 {
   unsigned int k, hits = 0;
@@ -64,11 +65,13 @@ int iw4x32_post_sabotage(const char* what)
   return (int)hits;
 }
 
+// Returns the string pointer for the sabotage name.
 const char* iw4x32_post_sabotage_name(void)
 {
   return g_sabotage;
 }
 
+// Checks if a given key corresponds to a sabotaged graphic stage and returns its sabotage status.
 int iw4x32_post_sabotaged(const char* key)
 {
   unsigned int k;
@@ -89,6 +92,8 @@ int iw4x32_post_sabotaged(const char* key)
   return 0;
 }
 
+// Retrieves a string key from an array based on a provided index, returning an empty string if the index is out of
+// bounds.
 const char* iw4x32_post_stage(unsigned int index)
 {
   if (index >= IW4X32_GFX_STAGE_COUNT)
@@ -123,6 +128,8 @@ static const struct test_cell g_testCells[] = {
 // pass must NOT touch (its edge measure has a floor exactly for this), and it is what gives a captured
 // frame the distinct levels the "this is a frame, not a fill" gate counts.
 
+// Initializes a structure with background, checkerboard, and ramp color data, and then populates cell data from
+// global test cell definitions.
 void iw4x32_post_pattern_test(struct iw4x32_post_pattern* out)
 {
   unsigned int i;
@@ -187,6 +194,7 @@ void iw4x32_post_pattern_test(struct iw4x32_post_pattern* out)
 
 // ---- the capture: the picture a look-gain claim travels with ----
 
+// Writes captured frame data to a PPM file, checking for invalid inputs and file access issues.
 int iw4x32_post_capture_ppm(const char* path, const struct iw4x32_post_capture* frame, char* err, size_t errSize)
 {
   FILE* f;
@@ -250,6 +258,7 @@ int iw4x32_post_capture_ppm(const char* path, const struct iw4x32_post_capture* 
   return 1;
 }
 
+// Returns the current time in milliseconds using the monotonic clock for consistent time measurement.
 double iw4x32_time_ms(void)
 {
   struct timespec ts;

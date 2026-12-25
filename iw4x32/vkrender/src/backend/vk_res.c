@@ -103,6 +103,7 @@
 
 // ---- the D3D9 geometry: one source for the mirror's layout and the upload's region list ----
 
+// Checks if a given D3D9 format corresponds to a known DXT compression format.
 int vk_res_compressed(u32 d3d9format)
 {
   return d3d9format == D3DFMT_DXT1 || d3d9format == D3DFMT_DXT2 || d3d9format == D3DFMT_DXT3 ||
@@ -221,6 +222,7 @@ u32 vk_res_pitch(u32 format, u32 width)
   return width * vk_res_bpp(format);
 }
 
+// Calculates the byte offset for a texel given a format, dimensions, and coordinates.
 u32 vk_res_texel_offset(u32 format, u32 w, u32 h, u32 x, u32 y, u32 z)
 {
   const u32 block = vk_res_compressed(format) ? 4u : 1u;
@@ -229,6 +231,8 @@ u32 vk_res_texel_offset(u32 format, u32 w, u32 h, u32 x, u32 y, u32 z)
          (x / block) * vk_res_pitch(format, block);
 }
 
+// Converts specific unorm formats to their srgb equivalents because the format needs to be adjusted for srgb color
+// space.
 VkFormat vk_res_srgb_twin(VkFormat format)
 {
   switch (format)
@@ -250,6 +254,7 @@ VkFormat vk_res_srgb_twin(VkFormat format)
   }
 }
 
+// Maps different format types to component swizzling rules for rendering.
 VkComponentMapping vk_res_swizzle(u32 format)
 {
   VkComponentMapping m = { VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
@@ -380,6 +385,7 @@ u32 vk_res_mip_stride(const struct vk_res_slot* slot)
   return total;
 }
 
+// Returns the total number of bytes for a given resource slot.
 u32 vk_res_mip_total(const struct vk_res_slot* slot)
 {
   return vk_res_object_bytes(slot);
@@ -404,6 +410,7 @@ u32 vk_res_level_offset(const struct vk_res_slot* slot, u32 level, u32 face)
   return off + vk_res_level_offset_1d(slot, level);
 }
 
+// Calculates the starting offset for a given mipmap level within a resource slot.
 static u32 vk_res_level_offset_1d(const struct vk_res_slot* slot, u32 level)
 {
   u32 off = 0;
@@ -604,11 +611,14 @@ static u32 g_resTids[8];    // the threads this layer really served
 static u32 g_resTidCount;
 static u32 g_resCrossThread; // calls from any thread but the first one
 
+// Returns the thread identifier of the calling thread as a 32-bit unsigned integer.
 static u32 res_tid(void)
 {
   return (u32)(uintptr_t)pthread_self(); // the low half: a witness inside one run, not an id that
 }                                        // means anything across runs
 
+// Checks if the current thread ID is already recorded and adds it if space permits or increments a counter if it's
+// a new thread.
 static void res_note_thread(void)
 {
   u32 tid = res_tid(), i;
@@ -635,16 +645,19 @@ static void res_note_thread(void)
 // says it: this one does, innermost, around every submit, wait and present.
 static pthread_mutex_t g_queueLock = PTHREAD_MUTEX_INITIALIZER;
 
+// Locks a mutex to ensure exclusive access to a shared resource.
 void vk_res_queue_lock(void)
 {
   pthread_mutex_lock(&g_queueLock);
 }
 
+// Releases the mutex protecting the resource queue.
 void vk_res_queue_unlock(void)
 {
   pthread_mutex_unlock(&g_queueLock);
 }
 
+// Waits until the GPU queue has finished all its work.
 void vk_res_queue_idle(struct vk_res* res)
 {
   if (res && res->vkQueueWaitIdle && res->queue)
@@ -655,6 +668,8 @@ void vk_res_queue_idle(struct vk_res* res)
   }
 }
 
+// Increments collision counters and marks the resource as busy, using a mutex if the resource is not in a no-lock
+// state.
 static void res_enter(void)
 {
   if (VK_RES_NO_LOCK)
@@ -678,6 +693,7 @@ static void res_enter(void)
   res_note_thread();
 }
 
+// Decrements a busy counter and saves thread and collision counts before releasing a mutex if necessary.
 static void res_leave(void)
 {
   if (g_resBusy)
@@ -703,11 +719,13 @@ float vk_res_max_anisotropy(const struct vk_res* res)
   return res->maxAniso;
 }
 
+// Checks if the provided resource structure indicates the need for precise queries.
 int vk_res_precise_queries(const struct vk_res* res)
 {
   return res && res->precise;
 }
 
+// Sets up an image to support both its original and sRGB twin formats if the API supports it.
 void vk_res_allow_srgb(const struct vk_res* res, VkImageCreateInfo* ici, VkImageFormatListCreateInfo* list,
                        VkFormat pair[2])
 {
@@ -748,11 +766,13 @@ static void barrier_copies(struct vk_res* res, VkCommandBuffer cmd); // IW4x-32 
                                                                      // feeds the upload batch, which
                                                                      // sits above its definition
 
+// Returns why the last resource call failed.
 const char* vk_res_why(void)
 {
   return g_resWhy;
 }
 
+// Formats and stores a variable-argument string into the global buffer g_resWhy.
 static void say_why(const char* fmt, ...)
 {
   va_list ap;
@@ -778,6 +798,7 @@ static u32 block_round(u32 texels)
   return block_extent(texels) * 4u;
 }
 
+// Selects the best memory type index based on specified bit requirements, avoidance, and desired properties.
 static int memory_type(VkPhysicalDeviceMemoryProperties m, u32 bits, u32 want, u32 avoid,
                        u32* out)
 {
@@ -1315,6 +1336,8 @@ VkDevice vk_res_device_handle(struct vk_res* res)
   return d;
 }
 
+// Retrieves the physical device handle from the provided structure, returning VK_NULL_HANDLE if the structure is
+// null.
 VkPhysicalDevice vk_res_physical_handle(struct vk_res* res)
 {
   VkPhysicalDevice p;
@@ -1325,6 +1348,7 @@ VkPhysicalDevice vk_res_physical_handle(struct vk_res* res)
   return p;
 }
 
+// Retrieves the device procedure address function pointer from the provided resource structure.
 PFN_vkGetDeviceProcAddr vk_res_device_proc_addr(struct vk_res* res)
 {
   PFN_vkGetDeviceProcAddr f;
@@ -1348,6 +1372,7 @@ VkInstance vk_res_instance_handle(struct vk_res* res)
   return i;
 }
 
+// Retrieves the vkGetInstanceProcAddr function pointer from the provided vk_res structure.
 PFN_vkGetInstanceProcAddr vk_res_instance_proc_addr(struct vk_res* res)
 {
   PFN_vkGetInstanceProcAddr f;
@@ -1371,6 +1396,7 @@ int vk_res_surface_ext(struct vk_res* res)
   return v;
 }
 
+// Checks if the swapchain is enabled for the given resource structure.
 int vk_res_swapchain_enabled(struct vk_res* res)
 {
   int v;
@@ -1381,6 +1407,7 @@ int vk_res_swapchain_enabled(struct vk_res* res)
   return v;
 }
 
+// Retrieves format properties for a given format using a function pointer obtained from the instance.
 int vk_res_format_properties(struct vk_res* res, VkFormat format, VkFormatProperties* out)
 {
   PFN_vkGetPhysicalDeviceFormatProperties f;
@@ -1419,6 +1446,7 @@ VkQueue vk_res_queue_handle(struct vk_res* res)
   return q;
 }
 
+// Retrieves the queue family index stored within the provided resource structure.
 u32 vk_res_queue_family(struct vk_res* res)
 {
   u32 f;
@@ -1465,6 +1493,7 @@ int vk_res_pick_memory(struct vk_res* res, const VkMemoryRequirements* req,
   return ok;
 }
 
+// Retrieves a pointer to the existing resource structure using a mutex lock.
 struct vk_res* vk_res_existing(void)
 {
   struct vk_res* r;
@@ -1508,6 +1537,7 @@ struct vk_res* vk_res_get(void)
 
 // ---- the staging buffer ----
 
+// Resizes or creates a staging buffer if the requested size exceeds the current arena capacity.
 static int arena_grow(struct vk_res* res, u32 need, char* why, size_t whySize)
 {
   u32 size = VK_RES_ARENA_MIN;
@@ -1612,6 +1642,7 @@ static int up_settle(struct vk_res* res, struct vk_up* up, char* why, size_t why
   return 1;
 }
 
+// Iterates through all epochs, calling up_settle for each one to settle the resource state.
 static int up_settled(struct vk_res* res, char* why, size_t whySize) // every epoch
 {
   u32 i;
@@ -1848,6 +1879,8 @@ static int up_space(struct vk_res* res, u32 len, u64* at, char* why, size_t whyS
   return 1;
 }
 
+// Copies data from a source buffer to a destination offset in a ring buffer, managing ring wrap-around and tracking
+// overlaps.
 static int up_record_buffer(struct vk_res* res, struct vk_res_slot* slot, u64 dstOffset, u32 len,
                             const void* src, char* why, size_t whySize)
 {
@@ -1994,6 +2027,7 @@ static int cmd_done(struct vk_res* res, VkCommandBuffer cmd, VkResult* out, char
   return 1;
 }
 
+// Checks if a command buffer is provided, returning an error message if it is not.
 static int end_cmd(struct vk_res* res, VkCommandBuffer cmd, char* why, size_t whySize)
 {
   if (!cmd)
@@ -2066,6 +2100,7 @@ int vk_res_make_image(struct vk_res* res, struct vk_res_slot* slot, u32 w, u32 h
   return r;
 }
 
+// Creates and allocates memory for a Vulkan image, checking various constraints to ensure validity.
 static int res_make_image(struct vk_res* res, struct vk_res_slot* slot, u32 w, u32 h, u32 depth,
                           u32 levels, u32 arraySize, u32 d3d9format, VkFormat format,
                           VkImageUsageFlags usage, char* why, size_t whySize)
@@ -2202,6 +2237,7 @@ static int res_make_image(struct vk_res* res, struct vk_res_slot* slot, u32 w, u
   return 1;
 }
 
+// Calls the underlying buffer creation logic while managing resource entry and exit.
 int vk_res_make_buffer(struct vk_res* res, struct vk_res_slot* slot, u32 bytes, char* why,
                        size_t whySize)
 {
@@ -2213,6 +2249,7 @@ int vk_res_make_buffer(struct vk_res* res, struct vk_res_slot* slot, u32 bytes, 
   return r;
 }
 
+// Creates and allocates memory for a buffer object, returning failure codes if any Vulkan call fails.
 static int res_make_buffer(struct vk_res* res, struct vk_res_slot* slot, u32 bytes, char* why,
                            size_t whySize)
 {
@@ -2280,6 +2317,7 @@ static int res_make_buffer(struct vk_res* res, struct vk_res_slot* slot, u32 byt
   return 1;
 }
 
+// Destroys a resource structure by calling the underlying destroy function within enter and leave guards.
 void vk_res_destroy(struct vk_res* res, struct vk_res_slot* slot)
 {
   res_enter();
@@ -2287,6 +2325,7 @@ void vk_res_destroy(struct vk_res* res, struct vk_res_slot* slot)
   res_leave();
 }
 
+// Decrements resource counts and destroys associated Vulkan resources if the resource slot was made.
 static void res_destroy(struct vk_res* res, struct vk_res_slot* slot)
 {
   if (!res || !res->device || !slot || !slot->made)
@@ -2659,6 +2698,7 @@ static int vk_res_upload_core(struct vk_res* res, struct vk_res_slot* slot, u32 
   return 1;
 }
 
+// Uploads data to a specific mip level, slice, and face of a resource, using the core upload function.
 int vk_res_upload(struct vk_res* res, struct vk_res_slot* slot, u32 level, u32 slice, u32 face,
                   const void* src, u32 srcBytes, char* why, size_t whySize)
 {
@@ -2689,6 +2729,7 @@ int vk_res_test_unsafe(struct vk_res* res, struct vk_res_slot* slot, u32 level, 
   return r;
 }
 
+// Copies data from a source buffer to a specific image subresource, performing necessary layout transitions.
 static int res_test_unsafe(struct vk_res* res, struct vk_res_slot* slot, u32 level, const void* src,
                            u32 srcBytes, int skipGuard, int skipLayout, u32* regionBytesOut,
                            u32* needBytesOut)
@@ -2773,6 +2814,7 @@ int vk_res_upload_geom(struct vk_res* res, struct vk_res_slot* slot, u32 level, 
   return r;
 }
 
+// Calls the underlying buffer upload function while managing resource entry and exit.
 int vk_res_upload_buffer(struct vk_res* res, struct vk_res_slot* slot, u32 offset, u32 len,
                          const void* src, char* why, size_t whySize)
 {
@@ -2784,6 +2826,7 @@ int vk_res_upload_buffer(struct vk_res* res, struct vk_res_slot* slot, u32 offse
   return r;
 }
 
+// Copies data into a buffer slot, checking for buffer existence and size constraints to ensure safe data transfer.
 static int res_upload_buffer(struct vk_res* res, struct vk_res_slot* slot, u32 offset, u32 len,
                              const void* src, char* why, size_t whySize)
 {
@@ -2837,6 +2880,7 @@ int vk_res_upload_pending(struct vk_res* res)
   return r;
 }
 
+// Calls up_flush to flush uploads for the given resource structure.
 int vk_res_flush_uploads(struct vk_res* res, char* why, size_t whySize)
 {
   int r;
@@ -2847,6 +2891,7 @@ int vk_res_flush_uploads(struct vk_res* res, char* why, size_t whySize)
   return r;
 }
 
+// Flushes pending uploads to the resource structure, returning an error code if the flush fails.
 int vk_res_wait_uploads(struct vk_res* res, char* why, size_t whySize)
 {
   int r;
@@ -2871,6 +2916,8 @@ int vk_res_readback(struct vk_res* res, struct vk_res_slot* slot, u32 level, u32
   return r;
 }
 
+// Reads back image data from a specified level and slot, ensuring proper synchronization and handling of read-back
+// status.
 static int res_readback(struct vk_res* res, struct vk_res_slot* slot, u32 level, u32 slice,
                         void* dst, u32 dstBytes, u32* got, char* why, size_t whySize)
 {
@@ -3027,6 +3074,7 @@ static int res_readback(struct vk_res* res, struct vk_res_slot* slot, u32 level,
   return 1;
 }
 
+// Calls the underlying readback buffer function while managing resource entry and exit.
 int vk_res_readback_buffer(struct vk_res* res, struct vk_res_slot* slot, u32 offset, u32 len,
                            void* dst, u32* got, char* why, size_t whySize)
 {
@@ -3038,6 +3086,8 @@ int vk_res_readback_buffer(struct vk_res* res, struct vk_res_slot* slot, u32 off
   return r;
 }
 
+// Reads bytes from a buffer at a specified offset and length, ensuring prior execution and checking buffer
+// validity.
 static int res_readback_buffer(struct vk_res* res, struct vk_res_slot* slot, u32 offset, u32 len,
                                void* dst, u32* got, char* why, size_t whySize)
 {
@@ -3099,11 +3149,13 @@ static int res_readback_buffer(struct vk_res* res, struct vk_res_slot* slot, u32
   return 1;
 }
 
+// Copies the global resource counts structure to the provided output structure.
 void vk_res_counts(struct vk_res_counts* out)
 {
   *out = g_res.counts;
 }
 
+// Prints resource usage statistics if any resource calls were recorded.
 void vk_res_report(void)
 {
   struct vk_res_counts c;

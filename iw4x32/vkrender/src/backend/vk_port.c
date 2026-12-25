@@ -21,6 +21,7 @@
 
 #include "vk_port.h"
 
+// Formats and prints a message to the log, truncating it if it exceeds the buffer size to indicate overflow.
 int vk_port_printf(const char* format, ...)
 {
   char line[1024];
@@ -68,6 +69,7 @@ int vk_port_now(const char* format, ...)
 
 /* the soname the native line opens by default, and the only one that is renamed here */#define VK_PORT_POSIX_SONAME "libvulkan"
 
+// Loads a Vulkan library dynamically, defaulting to "vulkan-1.dll" if the provided name is empty or null.
 void* vk_port_dlopen(const char* name, int flags)
 {
   const char* chosen = name && *name ? name : "vulkan-1.dll";
@@ -80,6 +82,7 @@ void* vk_port_dlopen(const char* name, int flags)
   return (void*)LoadLibraryExA(chosen, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
 }
 
+// Retrieves the address of a symbol from a loaded module handle, returning NULL if either handle or symbol is null.
 void* vk_port_dlsym(void* handle, const char* symbol)
 {
   if (!handle || !symbol)
@@ -89,6 +92,7 @@ void* vk_port_dlsym(void* handle, const char* symbol)
   return (void*)GetProcAddress((HMODULE)handle, symbol);
 }
 
+// Unloads a dynamically loaded library handle, returning an error if the handle is null or unloading fails.
 int vk_port_dlclose(void* handle)
 {
   if (!handle)
@@ -98,6 +102,7 @@ int vk_port_dlclose(void* handle)
   return FreeLibrary((HMODULE)handle) ? 0 : -1;
 }
 
+// Retrieves the last Windows error code and formats it into a string for reporting.
 const char* vk_port_dlerror(void)
 {
   /* the loader's dlerror() answers the LAST failure of THIS thread; a Windows error code is the

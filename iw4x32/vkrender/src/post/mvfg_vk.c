@@ -22,6 +22,8 @@ static void mvfg_stage(const char* what)
   fflush(stdout);
 }
 
+// Formats and writes a formatted error message into a provided character buffer if the buffer and size are
+// non-null.
 static int mvfg_err(char* err, size_t errSize, const char* fmt, ...)
 {
   if (err && errSize)
@@ -34,6 +36,7 @@ static int mvfg_err(char* err, size_t errSize, const char* fmt, ...)
   return 0;
 }
 
+// Retrieves function pointers for various Vulkan API calls, which is needed to use the functions.
 static int mvfg_resolve(struct iw4x32_mvfg_vk* m, char* err, size_t errSize)
 {
   PFN_vkGetInstanceProcAddr gipa = m->dev.gipa;
@@ -81,6 +84,7 @@ static int mvfg_resolve(struct iw4x32_mvfg_vk* m, char* err, size_t errSize)
   return 1;
 }
 
+// Finds and allocates device local memory matching specified requirements for the module.
 static int mvfg_memory(struct iw4x32_mvfg_vk* m, VkMemoryRequirements req, VkDeviceMemory* out, const char* what,
                        char* err, size_t errSize)
 {
@@ -121,6 +125,7 @@ static int mvfg_memory(struct iw4x32_mvfg_vk* m, VkMemoryRequirements req, VkDev
   return 1;
 }
 
+// Creates, allocates memory for, and creates a view for a 2D storage image.
 static int mvfg_work(struct iw4x32_mvfg_vk* m, struct iw4x32_mvfg_work* w, unsigned int width, unsigned int height,
                      const char* what, char* err, size_t errSize)
 {
@@ -171,6 +176,7 @@ static int mvfg_work(struct iw4x32_mvfg_vk* m, struct iw4x32_mvfg_work* w, unsig
   return 1;
 }
 
+// Destroys associated view, image, and memory resources held by the work structure.
 static void mvfg_drop_work(struct iw4x32_mvfg_vk* m, struct iw4x32_mvfg_work* w)
 {
   if (w->view)
@@ -188,6 +194,7 @@ static void mvfg_drop_work(struct iw4x32_mvfg_vk* m, struct iw4x32_mvfg_work* w)
   memset(w, 0, sizeof(*w));
 }
 
+// Makes a descriptor set layout for a compute shader from a list of descriptor types.
 static int mvfg_set_layout(struct iw4x32_mvfg_vk* m, const VkDescriptorType* types, uint32_t count,
                            VkDescriptorSetLayout* out, char* err, size_t errSize)
 {
@@ -214,6 +221,7 @@ static int mvfg_set_layout(struct iw4x32_mvfg_vk* m, const VkDescriptorType* typ
   return 1;
 }
 
+// Updates a descriptor set to bind a storage image view to a specified binding.
 static void mvfg_write_storage(struct iw4x32_mvfg_vk* m, VkDescriptorSet set, uint32_t binding, VkImageView view)
 {
   VkDescriptorImageInfo image;
@@ -232,6 +240,8 @@ static void mvfg_write_storage(struct iw4x32_mvfg_vk* m, VkDescriptorSet set, ui
   m->fn.UpdateDescriptorSets(m->dev.device, 1, &write, 0, NULL);
 }
 
+// Initializes all necessary Vulkan resources like samplers, layouts, pipelines, and image/buffer memory for the
+// mod.
 int iw4x32_mvfg_vk_init(struct iw4x32_mvfg_vk* m, const struct iw4x32_mvfg_vk_device* dev, unsigned int outW,
                         unsigned int outH, unsigned int renderW, unsigned int renderH, char* err, size_t errSize)
 {
@@ -454,12 +464,14 @@ int iw4x32_mvfg_vk_init(struct iw4x32_mvfg_vk* m, const struct iw4x32_mvfg_vk_de
   return 1;
 }
 
+// Checks if the provided side structure contains valid and appropriately sized data relative to the main structure.
 static int mvfg_side_ok(const struct iw4x32_mvfg_vk* m, const struct iw4x32_mvfg_side* s)
 {
   return s && s->picture && s->depth && s->vectors && s->renderW && s->renderH && s->renderW <= m->renderW &&
          s->renderH <= m->renderH;
 }
 
+// Updates descriptor sets with image and buffer information for the mod's inputs.
 int iw4x32_mvfg_vk_inputs(struct iw4x32_mvfg_vk* m, unsigned int slot, const struct iw4x32_mvfg_side* a,
                           const struct iw4x32_mvfg_side* b, char* err, size_t errSize)
 {
@@ -528,6 +540,7 @@ int iw4x32_mvfg_vk_inputs(struct iw4x32_mvfg_vk* m, unsigned int slot, const str
   return 1;
 }
 
+// Sets the image that a generated frame is written to.
 int iw4x32_mvfg_vk_output(struct iw4x32_mvfg_vk* m, unsigned int index, VkImageView view, char* err, size_t errSize)
 {
   if (!m->ready)
@@ -543,6 +556,8 @@ int iw4x32_mvfg_vk_output(struct iw4x32_mvfg_vk* m, unsigned int index, VkImageV
   return 1;
 }
 
+// Populates an output structure with rendering parameters based on input slot data and provided configuration
+// settings.
 void iw4x32_mvfg_vk_push(const struct iw4x32_mvfg_vk* m, unsigned int slot, unsigned int k, unsigned int count,
                          const struct iw4x32_mvfg_params* params, struct iw4x32_mvfg_push* out)
 {
@@ -575,6 +590,7 @@ void iw4x32_mvfg_vk_push(const struct iw4x32_mvfg_vk* m, unsigned int slot, unsi
   out->farp = params->farPlane;
 }
 
+// Inserts a memory barrier to synchronize shader writes with subsequent shader reads and writes.
 static void mvfg_barrier(struct iw4x32_mvfg_vk* m, VkCommandBuffer cmd)
 {
   VkMemoryBarrier barrier;
@@ -587,6 +603,7 @@ static void mvfg_barrier(struct iw4x32_mvfg_vk* m, VkCommandBuffer cmd)
                            &barrier, 0, NULL, 0, NULL);
 }
 
+// Inserts image memory barriers to transition image layouts for subsequent compute shader reads and writes.
 static void mvfg_first_use(struct iw4x32_mvfg_vk* m, VkCommandBuffer cmd)
 {
   VkImageMemoryBarrier barriers[IW4X32_MVFG_LEVELS + 2];
@@ -612,6 +629,8 @@ static void mvfg_first_use(struct iw4x32_mvfg_vk* m, VkCommandBuffer cmd)
   m->fresh = 0;
 }
 
+// Binds the pipeline, descriptor sets, and push constants, then dispatches a compute shader pass, followed by a
+// barrier.
 static void mvfg_dispatch(struct iw4x32_mvfg_vk* m, VkCommandBuffer cmd, unsigned int pass,
                           const struct iw4x32_mvfg_push* push, VkDescriptorSet pair, unsigned int w, unsigned int h)
 {
@@ -623,6 +642,8 @@ static void mvfg_dispatch(struct iw4x32_mvfg_vk* m, VkCommandBuffer cmd, unsigne
   mvfg_barrier(m, cmd);
 }
 
+// Records the sequence of compute dispatches needed to process multiple image slots for a multi-view frame
+// generation pass.
 int iw4x32_mvfg_vk_record(struct iw4x32_mvfg_vk* m, VkCommandBuffer cmd, unsigned int slot, unsigned int count,
                           const struct iw4x32_mvfg_params* params)
 {
@@ -686,6 +707,7 @@ int iw4x32_mvfg_vk_record(struct iw4x32_mvfg_vk* m, VkCommandBuffer cmd, unsigne
   return 1;
 }
 
+// Cleans up all allocated Vulkan resources associated with the structure.
 void iw4x32_mvfg_vk_close(struct iw4x32_mvfg_vk* m)
 {
   VkDevice device = m->dev.device;

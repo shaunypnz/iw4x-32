@@ -110,6 +110,7 @@ static SRWLOCK g_fgLock = SRWLOCK_INIT;
 
 #define VK_FG_WAIT_NS 1000000000ull // one second: no acquire or fence wait of ours may hang the render thread
 
+// Formats and writes a string to the why field of the vk_fg structure using variable arguments.
 static void fg_say(struct vk_fg* f, const char* fmt, ...)
 {
   va_list ap;
@@ -121,6 +122,7 @@ static void fg_say(struct vk_fg* f, const char* fmt, ...)
 
 // ---- the ring ----
 
+// Cleans up allocated Vulkan image views, images, and memory associated with a side structure.
 static void fg_drop_side(struct vk_fg* f, VkDevice dev, struct vk_fg_side* s)
 {
   if (s->picVec)
@@ -432,6 +434,7 @@ done:
   return ok;
 }
 
+// Initializes the frame generation system, printing status and setting dimensions if the feature is disabled.
 int vk_framegen_scene_open(u32 width, u32 height, char* why, size_t whySize)
 {
   if (why && whySize)
@@ -462,6 +465,8 @@ int vk_framegen_scene_open(u32 width, u32 height, char* why, size_t whySize)
 
 // ---- the setting ----
 
+// Sets the frame generation state, calling fg_close_ring if disabling and attempting to open the generator if
+// enabling after device setup.
 void vk_framegen_set_enabled(int want)
 {
   want = want ? 1 : 0;
@@ -489,16 +494,19 @@ void vk_framegen_set_enabled(int want)
   }
 }
 
+// Returns the boolean state indicating whether frame generation is enabled.
 int vk_framegen_enabled(void)
 {
   return g.enabled;
 }
 
+// Returns the boolean state indicating if a pair is ready for frame generation.
 int vk_framegen_pair_ready(void)
 {
   return g.pairReady;
 }
 
+// Returns why frame generation is not running.
 const char* vk_framegen_why(void)
 {
   return g.why;
@@ -506,6 +514,7 @@ const char* vk_framegen_why(void)
 
 // ---- the frame's latches ----
 
+// Resets capture state variables if the number of submits changes from the last call.
 void vk_framegen_begin(u32 submits)
 {
   // submits moves at Present, so a change means a new engine frame; a second or third BeginScene
@@ -523,6 +532,7 @@ void vk_framegen_begin(u32 submits)
   g.clearZ0 = 0;
 }
 
+// Sets global flags based on whether the provided depth value is one or zero.
 void vk_framegen_clear_z(float z)
 {
   // The engine's Clear z IS its far end: 1.0 is a standard D3D9 depth range (mvfg reads it as
@@ -538,6 +548,7 @@ void vk_framegen_clear_z(float z)
   }
 }
 
+// Checks if the given viewport dimensions are within the valid boundaries for frame generation processing.
 int vk_framegen_viewport_is_boundary(u32 w, u32 h)
 {
   struct vk_fg* f = &g;
@@ -561,6 +572,7 @@ int vk_framegen_viewport_is_boundary(u32 w, u32 h)
 
 // ---- the capture ----
 
+// Inserts a pipeline barrier to synchronize image layout and access between rendering stages.
 static void fg_barrier(VkCommandBuffer cmd, VkImage img, VkImageAspectFlags aspect, VkImageLayout from,
                        VkImageLayout to, VkAccessFlags srcAccess, VkAccessFlags dstAccess,
                        VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage)
@@ -582,6 +594,7 @@ static void fg_barrier(VkCommandBuffer cmd, VkImage img, VkImageAspectFlags aspe
   g.fn.vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, 0, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, 1u, &b);
 }
 
+// Records the current frame's color and depth attachments into a capture structure for later use.
 int vk_framegen_capture_record(void* cmd_)
 {
   struct vk_fg* f = &g;
@@ -730,6 +743,8 @@ static void fg_clock(struct vk_fg* f)
   f->lastPresentMs = now;
 }
 
+// Checks if frame generation is active and if a capture occurred to determine if a frame should be presented for
+// generation.
 int vk_framegen_pre_submit(void)
 {
   struct vk_fg* f = &g;
@@ -752,6 +767,7 @@ int vk_framegen_pre_submit(void)
   return f->pendWanted;
 }
 
+// Allocates and initializes a command pool and a primary command buffer if they do not already exist.
 static int fg_ensure_cmd(struct vk_fg* f, struct vk_res* res, char* why, size_t whySize)
 {
   VkCommandBufferAllocateInfo ai;
@@ -825,6 +841,8 @@ static int fg_begin_cmd(struct vk_fg* f, struct vk_res* res, const char* what, c
   return 1;
 }
 
+// Submits the command buffer, waits for the queue to idle, and returns success status, which is needed to finalize
+// frame generation submission.
 static int fg_end_submit_wait(struct vk_fg* f, struct vk_res* res, const char* what, char* why, size_t whySize)
 {
   VkQueue queue;
@@ -882,11 +900,13 @@ static int fg_blit_out(struct vk_fg* f, struct vk_res* res, VkImage dst, u32 dst
   return fg_end_submit_wait(f, res, "the generated frame's blit", why, whySize);
 }
 
+// Returns a value indicating if a frame generation pair is ready or if a pending wanted signal is set.
 int vk_framegen_show_wanted(void)
 {
   return g.pairReady ? g.pendWanted : 0;
 }
 
+// Presents a generated frame to the swapchain after recording the necessary commands for the generation process.
 int vk_framegen_show(int wanted, VkImage genDst, u32 extentW, u32 extentH, VkQueue queue, VkSwapchainKHR swap,
                      unsigned int genIndex)
 {
@@ -1044,6 +1064,7 @@ int vk_framegen_show(int wanted, VkImage genDst, u32 extentW, u32 extentH, VkQue
   }
 }
 
+// Formats a string describing the frame generation status based on the structure's enabled and readiness flags.
 void vk_framegen_line(char* out, size_t outSize)
 {
   struct vk_fg* f = &g;

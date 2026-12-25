@@ -52,6 +52,7 @@ pub struct Brain {
 pub struct Stats { pub thinks: u64, pub heavy: u64, pub routes: u64, pub route_fail: u64, pub traces: u64 }
 
 impl Brain {
+    /// Initializes a new Brain structure with default values for its internal components.
     pub fn new() -> Brain {
         Brain { graph: None, bots: vec![Bot::default(); MAX_CLIENTS], trace: None, frame: 0, slices: 1,
                 stats: Stats::default() }
@@ -70,6 +71,8 @@ impl Brain {
         self.slices <= 1 || (client as u32 % self.slices) == (self.frame % self.slices)
     }
 
+    /// Determines the bot's next action by checking for enemies, executing combat logic, or navigating a
+    /// pre-calculated path.
     pub fn think(&mut self, v: &BotView) -> BotCmd {
         self.stats.thinks += 1;
         let c = v.client;

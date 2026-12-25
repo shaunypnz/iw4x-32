@@ -43,6 +43,7 @@ struct rt_vec3
   float x, y, z;
 };
 
+// Calculates the cross product of two 3D vectors, which is needed for vector mathematics.
 static struct rt_vec3 rt_cross(struct rt_vec3 a, struct rt_vec3 b)
 {
   struct rt_vec3 r;
@@ -53,6 +54,7 @@ static struct rt_vec3 rt_cross(struct rt_vec3 a, struct rt_vec3 b)
   return r;
 }
 
+// Calculates the dot product of two 3D vectors.
 static float rt_dot(struct rt_vec3 a, struct rt_vec3 b)
 {
   return a.x * b.x + a.y * b.y + a.z * b.z;
@@ -60,6 +62,7 @@ static float rt_dot(struct rt_vec3 a, struct rt_vec3 b)
 
 /* ------------------------------------------------------------------ the scene */
 
+// Initializes the structure members of a scene representation to default zero or null values.
 void vk_rt_scene_init(struct vk_rt_scene* s, const char* name)
 {
   s->name = name;
@@ -71,12 +74,15 @@ void vk_rt_scene_init(struct vk_rt_scene* s, const char* name)
   s->error = NULL;
 }
 
+// Sets an error message on the scene structure and returns zero.
 static int rt_fail(struct vk_rt_scene* s, const char* why)
 {
   s->error = why;
   return 0;
 }
 
+// Adds geometry data to the scene structure, checking for various resource and state limitations before copying
+// vertices and updating counts.
 int vk_rt_add_geometry(struct vk_rt_scene* s, const float* xyz, uint32_t tri_count, int build_bvh,
                        uint32_t* geom_out)
 {
@@ -133,6 +139,8 @@ int vk_rt_add_geometry(struct vk_rt_scene* s, const float* xyz, uint32_t tri_cou
   return 1;
 }
 
+// Adds a new rendering instance to the scene structure, checking for null transforms, built status, geometry
+// bounds, and instance capacity.
 int vk_rt_add_instance(struct vk_rt_scene* s, uint32_t geom, const float* m12, uint32_t mask,
                        uint32_t custom_index)
 {
@@ -197,6 +205,7 @@ static int rt_inverse3(const float* m, float* inv3)
   return 1;
 }
 
+// Transforms a 3D point using a 4x4 matrix stored in the 'm' array.
 static void rt_xform_point(const float* m, const float* p, float* out)
 {
   out[0] = m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3];
@@ -206,6 +215,7 @@ static void rt_xform_point(const float* m, const float* p, float* out)
 
 /* ------------------------------------------------------------------ boxes */
 
+// Calculates the minimum and maximum coordinates for a bounding box given three sets of coordinates.
 static void rt_tri_box(const float* v9, struct vk_rt_box* b)
 {
   int i;
@@ -219,6 +229,7 @@ static void rt_tri_box(const float* v9, struct vk_rt_box* b)
   }
 }
 
+// Updates the minimum and maximum coordinates of box a to encompass the volume defined by box b.
 static void rt_box_union(struct vk_rt_box* a, const struct vk_rt_box* b)
 {
   int i;
@@ -272,6 +283,7 @@ static int rt_ray_box(const struct vk_rt_box* b, const float* ro, const float* r
 
 /* ------------------------------------------------------------------ the BVH */
 
+// Calculates the centroid coordinates of a triangle given its three vertices.
 static void rt_tri_centroid(const float* v9, float* c)
 {
   c[0] = (v9[0] + v9[3] + v9[6]) * (1.0f / 3.0f);
@@ -457,6 +469,8 @@ static int rt_bvh_build(struct vk_rt_scene* s, struct vk_rt_blas* g, uint32_t fi
 
 /* ------------------------------------------------------------------ build */
 
+// Calculates the world-space bounding box for an instance by transforming and combining the box corners of a
+// geometry.
 static int rt_instance_box(struct vk_rt_scene* s, struct vk_rt_instance* in)
 {
   const struct vk_rt_blas* g = &s->geoms[in->geom];
@@ -493,6 +507,8 @@ static int rt_instance_box(struct vk_rt_scene* s, struct vk_rt_instance* in)
   return 1;
 }
 
+// Builds the scene structure by calculating geometry bounding boxes, building BVHs, and setting instance bounding
+// boxes.
 int vk_rt_build(struct vk_rt_scene* s)
 {
   uint32_t gi, ii, i;
@@ -620,6 +636,7 @@ static int rt_ray_tri(const float* v9, const float* ro, const float* rd, float t
   return 1;
 }
 
+// Transforms three input vertices using a matrix and stores the results in an output array.
 static void rt_tri_world(const float* v9, const float* m, float* out9)
 {
   int i;
@@ -805,6 +822,7 @@ static int rt_trace_inst(const struct vk_rt_scene* s, uint32_t ii, const float* 
   return rt_trace_geom(s, g, lro, lrd, rdi, tlo, any, tb, prim);
 }
 
+// Traces a ray against scene instances, returning hit details if an intersection occurs.
 bool vk_rt_trace(const struct vk_rt_scene* s, const float* ro, const float* rd, float tmin,
                  float tmax, uint32_t ray_mask, struct vk_rt_hit* out)
 {
@@ -871,6 +889,7 @@ bool vk_rt_trace(const struct vk_rt_scene* s, const float* ro, const float* rd, 
   return true;
 }
 
+// Checks if a ray intersects any visible instance in the scene, returning true upon the first intersection.
 bool vk_rt_occluded(const struct vk_rt_scene* s, const float* ro, const float* rd, float tmin,
                     float tmax, uint32_t ray_mask)
 {
@@ -917,6 +936,7 @@ static int vk_rt_asked_bits;
 static int vk_rt_capable;
 static int vk_rt_device_ok;
 
+// Sets the requested, capable, and device-specific bit values for ray tracing.
 void vk_rt_set_policy(int asked_bits, int capable, int device_ok)
 {
   vk_rt_asked_bits = asked_bits;
@@ -924,11 +944,13 @@ void vk_rt_set_policy(int asked_bits, int capable, int device_ok)
   vk_rt_device_ok = device_ok;
 }
 
+// Returns the value of the vk_rt_asked_bits variable.
 int vk_rt_policy_asked(void)
 {
   return vk_rt_asked_bits;
 }
 
+// Determines the effect source based on the effect type and device capabilities.
 enum vk_rt_effect_source vk_rt_effect_source_for(enum vk_rt_effect which)
 {
   if (which >= VK_RT_EFFECT_COUNT)

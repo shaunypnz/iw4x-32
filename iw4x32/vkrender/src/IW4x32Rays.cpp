@@ -29,6 +29,8 @@ namespace Components::IW4x32Rays
 
     constexpr unsigned int NOT_CUT = ~0u;
 
+    // Iterates through a material's textures to find and return the image associated with the "colorMap" texture
+    // that is not a water map.
     const Game::GfxImage* ColorMap(const Game::Material* material)
     {
       for (unsigned int i = 0; material->textureTable && i < material->textureCount; i++)
@@ -87,6 +89,7 @@ namespace Components::IW4x32Rays
       return true;
     }
 
+    // Adds vertex positions to the mesh and optionally adds texture coordinates for cut rendering.
     template <typename Position, typename Uv>
     void Triangle(Mesh& mesh, const unsigned int texture, const unsigned int (&index)[3], Position position, Uv uv)
     {
@@ -157,6 +160,7 @@ namespace Components::IW4x32Rays
       return true;
     }
 
+    // Retrieves or creates a mesh for a given model, populating it with surface data if necessary.
     unsigned int ModelMesh(Collected& out, const Game::XModel* model)
     {
       const auto found = out.meshOf.find(model);
@@ -204,6 +208,7 @@ namespace Components::IW4x32Rays
       return at;
     }
 
+    // Collects and transforms model draw instances from the game world into a list of renderable instances.
     void Models(Collected& out, const Game::GfxWorld* world)
     {
       for (unsigned int i = 0; i < world->dpvs.smodelCount; i++)
@@ -228,6 +233,7 @@ namespace Components::IW4x32Rays
       }
     }
 
+    // Retrieves the loaded graphics world by iterating through all available assets.
     const Game::GfxWorld* Loaded()
     {
       const Game::GfxWorld* world = nullptr;
@@ -240,6 +246,7 @@ namespace Components::IW4x32Rays
       return world;
     }
 
+    // Collects world geometry and probe data to initialize a ray tracing map structure.
     void HandOver(const Game::GfxWorld* world)
     {
       const auto& draw = world->draw;
@@ -291,6 +298,7 @@ namespace Components::IW4x32Rays
     }
   }
 
+  // Processes rendering effects and handles world data updates by checking if the map vertices have changed.
   void Frame(const int effects, const bool inMatch)
   {
     static const void* seen = nullptr; // the vertices of the map handed over: a new map has new ones
