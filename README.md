@@ -16,6 +16,20 @@
 
 ---
 
+## 🚀 Coming in v2.60
+
+The first 64-bit release, in final testing now. Already playing? It will install itself when you start IW4x-32.
+
+- **🎨 Our own Vulkan renderer.** Optional: *Options > IW4X-32 GRAPHICS > Renderer > Vulkan*. Direct3D 9 stays the default.
+- **☀️ Ray tracing.** On a ray-tracing graphics card, Vulkan can add traced sun shadows, ambient light and reflections. Off by default.
+- **🔍 Sharper or faster.** FSR 1 upscaling for more speed, or a render scale above 100% for a cleaner picture.
+- **🩸 New blood and gore.** Wounds, blood spray and dismemberment, each with an off switch.
+- **👥 32 players, now on 64-bit.** Built on official IW4x r5562. Fill empty slots with bots, and still join normal 18-player servers.
+- **🐧 Linux and Steam Deck.** Runs through Proton or Wine with one small launcher. The native Linux version is still being built.
+- **⚡ Updates itself.** Every start checks for a new version and installs it, including the move from the older 32-bit IW4x-32.
+
+Hosting more than 32 players? The 64-bit version starts at **32** for now; v2.56 (32-bit) goes up to 128.
+
 ## Why IW4x-32?
 
 Stock MW2 stops at 18 players. IW4x-32 lifts the cap to **<!--iw4x32:slots-->128<!--/iw4x32:slots-->**. Scrapyard turns into a war zone, Rust becomes a
@@ -59,9 +73,8 @@ the console to add bots. IW4x-32 servers show up in the in-game server browser. 
 
 There's a lot happening behind the scenes. A few things we're working on, with no dates promised:
 
-- **🖥️ A 64-bit client and server.** MW2 without the 32-bit memory ceiling, which is what's been holding the player count back.
-- **🎨 A modern renderer.** A new graphics backend with upscaling, HDR and proper ultrawide support. MW2 hasn't looked like this before.
-- **🐧 Native Linux.** Running natively instead of through Wine.
+- **🐧 Native Linux.** Running natively instead of through Proton or Wine.
+- **🖥️ Even better graphics.** HDR and SMAA edge smoothing for the new renderer.
 - **🗳️ Better big-lobby play.** Map voting, squads, and a scoreboard and match stats that actually fit 100+ players.
 - **🧨 Something much, much bigger.** <!--iw4x32:slots-->128<!--/iw4x32:slots--> isn't the end goal. That's all we'll say for now.
 
