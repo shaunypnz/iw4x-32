@@ -121,6 +121,13 @@ VkFormat vk_target_color_format(void);
 // `index` has to wait on (VK_NULL_HANDLE when the device made none: then the copy WAS waited for).
 int vk_target_blit_to(VkImage dst, u32 index, u32 dstW, u32 dstH, VkSemaphore* done, char* why,
                       size_t whySize);
+// IW4x-32: FSR 1 on that copy. The policy answers 1 and AMD's constants when a frame of inW x inH is to be
+// enlarged to outW x outH with FSR 1; without it (or when the pass cannot be built) the copy is linear.
+struct iw4x32_fsr1_con;
+typedef int (*vk_target_fsr1_policy)(struct iw4x32_fsr1_con* con, unsigned int inW, unsigned int inH,
+                                     unsigned int outW, unsigned int outH);
+void vk_target_set_fsr1_policy(vk_target_fsr1_policy policy);
+unsigned int vk_target_fsr1_frames(void); // frames FSR 1 has enlarged since the start
 // IW4x-32: where the render thread's time goes, for the IW4X32_VK_COST line. Totals since the start.
 struct vk_target_cost
 {

@@ -150,8 +150,9 @@ def check_manifest(root, kit, files, bad):
     for p in files:
         if p not in listed:
             bad.append(f"latest.json: kit file {p} is not listed - players would never get it")
-    if set(m.get("legacy") or []) != LEGACY & set(files):
-        bad.append(f"latest.json: legacy {m.get('legacy')} != the v2.0 shims in the kit {sorted(LEGACY & set(files))}")
+    want = (LEGACY | {"files/iw4x.dll"}) & set(files)    # the x64 dll too: a 32-bit launcher must not install it
+    if set(m.get("legacy") or []) != want:
+        bad.append(f"latest.json: legacy {m.get('legacy')} != the v2.0 shims and the x64 dll {sorted(want)}")
     if not re.fullmatch(r"[0-9a-f]{64}", str((m.get("official") or {}).get("iw4mp.exe", ""))):
         bad.append("latest.json: official['iw4mp.exe'] must be a sha256 - the pinned Steam x64 build the kit is made for")
     return m

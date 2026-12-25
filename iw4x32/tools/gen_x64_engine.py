@@ -296,6 +296,12 @@ PATCHES += [
     ("cg_memset_init", 0x1400D64B4, "imm", CG_SIZE, CG_SIZE + CG_EXTRA, False, "CG_Init: memset(cg, 0, sizeof(cg_s))"),
     ("cg_memset_clear", 0x1400DA2B6, "imm", CG_SIZE, CG_SIZE + CG_EXTRA, False, "memset(cg, 0, sizeof(cg_s))"),
     ("cg_tail_offset", 0x1400BF907, "imm", 0x10FB30, 0x10FB30 + CG_EXTRA, False, "add rbx, cg tail + 0xF0 (rbx = &cg)"),
+    # the grenade marker's material: &cg->hudGrenades[n].material built as (n + 0xB5A1) * 24, which hides the tail
+    # offset 0x110718 from the operand scan. Unmoved, every marker wrote its material pointer 0x49F0 short, over
+    # other cg_s fields, and the marker drew the default checker (RX 9070, 2026-12-25). 24 does not divide the move.
+    ("cg_grenade_material", 0x1400A8336, "raw", "4805a1b50000" "488d0440" "488914c3",
+     "488d0440" "488994c3" + struct.pack("<i", 0x110718 + CG_EXTRA).hex() + "6690", False,
+     "cg_s::hudGrenades[n].material = rdx: lea rax, [rax+rax*2]; mov [rbx+rax*8+tail], rdx; nop"),
 
     # the snapshot the cgame reads: 32 clientStates (CL_GetSnapshot copies them, the cgame reads them)
     ("snap_entities_cap_cmp", 0x1400F4905, "imm", SNAP_ENTITIES, SNAP_ENTITIES_OURS, False, "CL_GetSnapshot: numEntities > 768"),

@@ -1,9 +1,47 @@
-**IW4x-32: Modern Warfare 2 multiplayer with up to 32 players instead of 18 (bots included).** One file, a 64-bit
-`iw4x.dll`, for the 64-bit Steam game: its own `iw4mp.exe` loads it and is never changed. Normal 18-player IW4x
-servers keep working.
+**IW4x-32 is Modern Warfare 2 (2009) multiplayer with up to 32 players instead of 18.** This is the 64-bit version, made for
+the 64-bit Steam game and IW4x @IW4X@. You can still join normal IW4x servers with it.
+
+### Install
+You need Call of Duty: Modern Warfare 2 (2009) from Steam.
+
+- **Windows:** download `IW4x-32.bat` below and double-click it. If Windows says it protected your PC, click "More info" and
+  then "Run anyway".
+- **Linux and Steam Deck:** download `IW4x-32.sh` below and run `sh IW4x-32.sh` in a terminal. It runs through Proton or Wine.
+
+That file downloads everything else and makes a shortcut. If you'd rather have a zip, take `IW4x-32-@VERSION@.zip`.
+
+### Updating from v2.56 or older
+Just start IW4x-32 like you normally do. The first start gets the new launcher and still plays the old version. The second
+start moves you to 64-bit. Your old 32-bit files are kept in `IW4x-32\files\backup-x86`.
+
+The 64-bit version is limited to 32 players for now. If you host a bigger server, stay on v2.56, which goes up to 128. Start
+it with `--no-update` so it doesn't update itself.
+
+### What's in the 64-bit version
+- Our own Vulkan renderer. It's optional: go to Options > IW4X-32 GRAPHICS > Renderer, pick Vulkan and restart the game.
+- Ray traced shadows, ambient light and reflections, if you use Vulkan and your graphics card supports it. Off by default,
+  and it does cost frame rate.
+- FSR 1 upscaling for more frames, or a higher render scale for a sharper picture.
+- New blood, wounds and dismemberment, with a switch to turn them off.
+
+Vulkan and ray tracing are new. If something looks wrong, switch the renderer back to Direct3D 9 and open an issue.
+
+### Hosting
+Pick 3 in the menu, or run `sh IW4x-32.sh --server` on Linux. The first start creates `userraw\server_iw4x32.cfg` in your
+game folder. Set the server name, rcon password and maps there and restart. Forward UDP port 28960. To add bots, type
+`spawnBot 10` in the server console.
+
+### Good to know
+- After a Steam update of the game, IW4x-32 waits until we've released a matching version. Normal IW4x keeps working.
+- Most of our testing is on Linux. If you have trouble on Windows, please open an issue.
+- Checksums are in `files/SHA256SUMS.txt`. Every change is listed in `files/CHANGES.txt`. The source is this repo, GPL-3.0
+  like IW4x, and third-party licenses are in `LEGAL` and `iw4x32/licenses/`.
+
+<details>
+<summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v2.59-r5562
+### What's new in v2.60-r5562
 Built for official **IW4x r5562** (previous release: r5510) and live-tested on a 32-slot server (31 bots + a real client). It carries every IW4x fix from r5510 to r5562:
 - Fix rcon lockout through failed attempts budget
 - Fix IsShippedIwd() declaration to take std::string_view
@@ -47,41 +85,4 @@ Built for official **IW4x r5562** (previous release: r5510) and live-tested on a
 - Remove BotLib precompiler
 <!-- /whats-new -->
 
-### Install
-You need **Call of Duty: Modern Warfare 2 (2009) from Steam**, the 64-bit build. Nothing else - IW4x is installed for you.
-
-| Windows | Linux / Steam Deck |
-|---|---|
-| Download **IW4x-32-@VERSION@.zip**, extract it, double-click **`IW4x-32.bat`** | same zip, run **`./IW4x-32.sh`** |
-
-The first start finds your game, lets the official IW4x launcher install IW4x (made for **IW4x @IW4X@**), installs
-IW4x-32 and puts an **IW4x-32** shortcut on your desktop (Linux: applications menu). From then on the shortcut opens a
-menu: **play IW4x-32, play vanilla IW4x, host a 32-player server, host a normal server, uninstall** - press a number or
-wait 5 s. Updates install themselves.
-
-Only want one file? **`IW4x-32.bat`** / **`IW4x-32.sh`** below work on their own: they download the rest of this
-release (every file SHA-256 checked against `latest.json`, and `latest.json` checked against its signature).
-
-Coming from the old 32-bit IW4x-32? Start it once: your official IW4x files go back to the game folder, the 64-bit
-IW4x-32 goes in, and the 32-bit copies are kept in `IW4x-32\files\backup-x86\`.
-
-**Hosting more than 32 slots?** The 64-bit version supports up to **32** players for now. v2.56-r5510 (32-bit) was the
-last release with up to 128.
-
-### Vulkan renderer and ray tracing (optional)
-The game starts with Direct3D 9 as always. To try IW4x-32's own Vulkan renderer: **Options > IW4X-32 GRAPHICS >
-Renderer > Vulkan**, then start the game again. With a ray-tracing graphics card, **Ray tracing** on the same page adds
-traced sun shadows, ambient light and reflections; it costs frame rate and is off by default. Both are new: if something
-looks wrong, set Renderer back to Direct3D 9.
-
-### Host a 32-player server
-Pick **3** in the menu (Linux: `./IW4x-32.sh --server`). The first start makes **`userraw\server_iw4x32.cfg`** in your
-game folder: set the server name, an rcon password and the map rotation there, then restart. Forward the port
-(**UDP 28960**). Bots: `spawnBot 10` in the server console.
-
-The dll is made for one Steam build of `iw4mp.exe` (its SHA-256 is pinned). After a Steam update IW4x-32 starts
-nothing of itself until the matching IW4x-32 update is out; vanilla IW4x keeps working all the while.
-
-Every file's SHA-256 is in `files/SHA256SUMS.txt` and `latest.json`. What changed and why: `files/CHANGES.txt`.
-Source: this repository (the IW4x client with the IW4x-32 changes as ordinary commits - search the code for
-`IW4x-32:`), GPL-3.0 like IW4x. Third-party licenses: `LEGAL` and `iw4x32/licenses/`.
+</details>

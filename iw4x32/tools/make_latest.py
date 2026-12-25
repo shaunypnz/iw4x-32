@@ -39,6 +39,10 @@ OFFICIAL_CONST = {"X64_EXE_SHA": re.compile(r"^(\$?X64_EXE_SHA = [\"'])[0-9A-Za-
                   "VER": re.compile(r"^(\$?OFFICIAL_VER = [\"'])[0-9A-Za-z_]*", re.M)}
 SUMS = "files/SHA256SUMS.txt"
 LEGACY = ["iw4x32_update.ps1", "iw4x32_update.py"]   # v2.0 shims: in the manifest, not in the zip
+# the 32-bit launchers (v2.56 and older) skip "legacy" files: they would put this x64 dll next to the 32-bit iw4x.exe
+# and start that. They update everything else, play once more, and the new launcher fetches the dll at the next start
+# (finish_x64_update in iw4x32.py / Finish-X64Update in iw4x32.ps1, which never skip it).
+KEEP_FROM_X86 = ["files/iw4x.dll"]
 
 
 def sha(b):
@@ -127,7 +131,7 @@ def main():
 
     manifest = {"version": a.version, "iw4x": a.iw4x, "official": OFFICIAL,
                 "base_url": f"https://raw.githubusercontent.com/{REPO}/{a.version}/iw4x32/release/",
-                "files": files, "legacy": [p for p in LEGACY if p in files]}
+                "files": files, "legacy": [p for p in LEGACY + KEEP_FROM_X86 if p in files]}
     issued = datetime.now(timezone.utc).replace(microsecond=0)
     manifest["issued"] = issued.isoformat()                  # IW4x-32 (M3): cut now, valid 45 days:
     manifest["expires"] = (issued + timedelta(days=45)).isoformat()   # a stale manifest must never install files

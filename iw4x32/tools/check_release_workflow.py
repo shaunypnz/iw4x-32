@@ -18,6 +18,8 @@ Gates (each prints "workflow: <text>: ok" or "FAIL workflow: <text>: <why>"):
   - warnings are errors: premake5.lua keeps fatalwarnings {"All"} and no msbuild step turns it off;
   - premake5's generate-buildinfo works: the runner's build runs it as a prebuild step and the local build does not
     (--no-buildinfo), so a Lua error in premake/revision.lua failed v2.58 on GitHub after every local check;
+  - the Rust crates build with a pinned toolchain and link_rust.py links synchronization.lib (v2.59: the runner's newer
+    Rust left three Windows functions unresolved that the local one brings along);
   - every dependency the x64 build links (premake5.lua's library list, upstream/premake/<name>.lua's directory)
     carries its licence: a LICENSE/COPYING/license file in its folder, its folder named in LEGAL, or a notice in
     iw4x32/licenses/<name>.txt with a "Licence:" line;
@@ -225,6 +227,14 @@ def gates(root, wf_text, exp, rows):
          re.search(r'^\s*fatalwarnings\s*\{\s*"All"\s*\}', premake, re.M) and not off,
          "premake5.lua lost fatalwarnings {\"All\"}" if not off else f"msbuild turns it off: {off[0]}")
 
+    pins = [str((s.get("env") or {}).get("RUSTUP_TOOLCHAIN") or "") for _, s in steps if "link_rust.py" in str(s.get("run") or "")]
+    gate("the Rust crates build with a pinned Rust version", pins and all(re.fullmatch(r"\d+\.\d+\.\d+", p) for p in pins),
+         f"RUSTUP_TOOLCHAIN of the link_rust.py step: {pins}")
+    lr = os.path.join(root, "iw4x32", "tools", "link_rust.py")
+    gate("link_rust.py links synchronization.lib", os.path.isfile(lr) and
+         re.search(r'^SYSTEM = ".*\bsynchronization\.lib;', open(lr, encoding="utf-8").read(), re.M),
+         "a Rust that does not bundle WaitOnAddress leaves it unresolved")
+
     err = buildinfo_error(root)
     gate("premake5 generate-buildinfo (the runner's prebuild step) writes version.hpp", not err, err)
 
@@ -291,6 +301,7 @@ def licence_tree(root, dest):
     shutil.copy2(os.path.join(root, "iw4x32", "RELEASE_NOTES.md"), os.path.join(dest, "iw4x32", "RELEASE_NOTES.md"))
     os.makedirs(os.path.join(dest, "iw4x32", "tools"), exist_ok=True)
     open(os.path.join(dest, "iw4x32", "tools", "update_readme.py"), "w").close()
+    shutil.copy2(os.path.join(root, "iw4x32", "tools", "link_rust.py"), os.path.join(dest, "iw4x32", "tools", "link_rust.py"))
 
 
 def self_test(root, exp):
@@ -336,6 +347,7 @@ def self_test(root, exp):
                                  "      - uses: actions/download-artifact@v4\n        with:\n          name: x\n\n"
                                  "      - name: Pack the kit"), "committed, tested dll"),
         ("warnings off", sub("build/iw4x.sln", "/p:TreatWarningAsError=false build/iw4x.sln"), "warnings are errors"),
+        ("the runner's own Rust", sub('RUSTUP_TOOLCHAIN: "1.99.0"', 'RUST_BACKTRACE: "1"'), "pinned Rust"),
         ("broken YAML", wf + "\n  : : [\n", "parses as YAML"),
     ]
     for label, text, part in plants:
@@ -369,6 +381,13 @@ def self_test(root, exp):
     plant("32-bit release notes", wf, "RELEASE_NOTES",
           lambda t: open(os.path.join(t, "iw4x32", "RELEASE_NOTES.md"), "w").write("Win32 build @VERSION@ @IW4X@\n"))
 
+    def drop_sync(tmp):
+        p = os.path.join(tmp, "iw4x32", "tools", "link_rust.py")
+        text = open(p, encoding="utf-8").read()
+        open(p, "w", encoding="utf-8").write(text.replace('"userenv.lib;synchronization.lib;"', '"userenv.lib;"'))
+
+    plant("synchronization.lib gone (v2.59)", wf, "synchronization.lib", drop_sync)
+
     def break_buildinfo(tmp):
         p = os.path.join(tmp, "premake", "revision.lua")
         text = open(p, encoding="utf-8").read()
@@ -382,7 +401,7 @@ def self_test(root, exp):
             print("  " + p)
         return 1
     print(f"self-test ok: the real workflow passes {len(good)} gates and every one of the "
-          f"{len(plants) + 7} planted bad cases fails its gate")
+          f"{len(plants) + 8} planted bad cases fails its gate")
     return 0
 
 

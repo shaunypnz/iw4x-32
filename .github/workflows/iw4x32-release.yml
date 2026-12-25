@@ -40,8 +40,12 @@ jobs:
         run: tools/premake5 vs2022
 
       - name: Build the Rust crates (iw4x32/rust) and add them to the link
+        # the Rust version the released dll was built with, not whatever the runner image has this week
+        env:
+          RUSTUP_TOOLCHAIN: "1.99.0"
         run: |
-          rustup target add x86_64-pc-windows-msvc
+          rustup toolchain install 1.99.0 --profile minimal --target x86_64-pc-windows-msvc
+          rustc --version
           python iw4x32/tools/link_rust.py
 
       - name: Set up problem matching

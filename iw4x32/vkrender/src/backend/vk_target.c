@@ -30,6 +30,7 @@
 
 #include "vk_sys.h" // IW4x-32 step 2: the lock on both lines (vk_port.h here, POSIX there)
 #include "../vk_present_framegen.h" // IW4x-32: the UI-boundary capture and the generator's latches
+#include "../post/fsr1_vk.h" // IW4x-32: the enlarging copy onto the window
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -367,9 +368,45 @@ static VkAccessFlags layout_access(VkImageLayout l)
     return VK_ACCESS_TRANSFER_WRITE_BIT;
   case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
     return VK_ACCESS_SHADER_READ_BIT;
+  case VK_IMAGE_LAYOUT_GENERAL:
+    return VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
   default:
     return 0;
   }
+}
+
+// IW4x-32: FSR 1 between the drawn frame and the window's image (vk_target_blit_to).
+static struct
+{
+  struct iw4x32_fsr1_vk pass;
+  vk_target_fsr1_policy policy;
+  VkImage out;
+  VkDeviceMemory mem;
+  VkImageView view;
+  u32 w, h;      // the output image's size
+  int broken;    // the device refused it once: the linear copy from there on
+  unsigned int frames;
+} g_fsr1;
+
+// The output image goes; the pass itself (its pipelines) stays. The queue is idle here.
+static void fsr1_drop(struct vk_target* t)
+{
+  if (g_fsr1.view)
+  {
+    t->vkDestroyImageView(t->dev, g_fsr1.view, NULL);
+  }
+  if (g_fsr1.out)
+  {
+    t->vkDestroyImage(t->dev, g_fsr1.out, NULL);
+  }
+  if (g_fsr1.mem)
+  {
+    t->vkFreeMemory(t->dev, g_fsr1.mem, NULL);
+  }
+  g_fsr1.view = VK_NULL_HANDLE;
+  g_fsr1.out = VK_NULL_HANDLE;
+  g_fsr1.mem = VK_NULL_HANDLE;
+  g_fsr1.w = g_fsr1.h = 0;
 }
 
 static void barrier_image(struct vk_target* t, VkImage img, VkImageAspectFlags aspects,
@@ -1219,6 +1256,7 @@ static void free_target(struct vk_target* t)
     (void)all_done(t);
     vk_res_queue_idle(t->res);
   }
+  fsr1_drop(t);
   fb_gone(t, VK_NULL_HANDLE); // the ones made with the attachments that go below
   if (t->fb)
   {
@@ -1386,7 +1424,7 @@ int vk_target_open(u32 width, u32 height, char* why, size_t whySize)
   }
   if (!make_attachment(t, &t->colorImg, &t->colorMem, &t->colorView, t->colorFormat,
                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                           VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+                           VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT) ||
       !make_attachment(t, &t->depthImg, &t->depthMem, &t->depthView, t->depthFormat,
                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))
   {
@@ -2418,6 +2456,135 @@ VkFormat vk_target_depth_format(void)
   return g_t.ready ? g_t.depthFormat : (VkFormat)0;
 }
 
+void vk_target_set_fsr1_policy(vk_target_fsr1_policy policy)
+{
+  g_fsr1.policy = policy;
+}
+
+unsigned int vk_target_fsr1_frames(void)
+{
+  return g_fsr1.frames;
+}
+
+// The output image for w x h, and the pass pointed at it and at the drawn frame. The queue is idle here.
+static int fsr1_open(struct vk_target* t, u32 w, u32 h)
+{
+  VkImageCreateInfo ii;
+  VkImageViewCreateInfo vi;
+  VkMemoryRequirements req;
+  VkMemoryAllocateInfo mai;
+  char err[200] = "the output image was refused";
+  u32 type = 0;
+
+  if (g_fsr1.pass.ready && g_fsr1.pass.dev.device != t->dev)
+  {
+    memset(&g_fsr1.pass, 0, sizeof(g_fsr1.pass)); // built on a device that is gone, and its objects with it
+  }
+  if (!g_fsr1.pass.ready)
+  {
+    struct iw4x32_fsr1_vk_device dev;
+
+    memset(&dev, 0, sizeof(dev));
+    dev.gipa = vk_res_instance_proc_addr(t->res);
+    dev.instance = vk_res_instance_handle(t->res);
+    dev.physical = vk_res_physical_handle(t->res);
+    dev.device = t->dev;
+    if (!iw4x32_fsr1_vk_init(&g_fsr1.pass, &dev, err, sizeof(err)))
+    {
+      refuse("FSR 1: %s", err);
+      return 0;
+    }
+  }
+  memset(&ii, 0, sizeof(ii));
+  ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+  ii.imageType = VK_IMAGE_TYPE_2D;
+  ii.format = IW4X32_FSR1_OUTPUT_FORMAT;
+  ii.extent.width = w;
+  ii.extent.height = h;
+  ii.extent.depth = 1u;
+  ii.mipLevels = 1u;
+  ii.arrayLayers = 1u;
+  ii.samples = VK_SAMPLE_COUNT_1_BIT;
+  ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+  ii.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+  ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  if (t->vkCreateImage(t->dev, &ii, NULL, &g_fsr1.out) != VK_SUCCESS)
+  {
+    g_fsr1.out = VK_NULL_HANDLE;
+    refuse("FSR 1: %s", err);
+    return 0;
+  }
+  t->vkGetImageMemoryRequirements(t->dev, g_fsr1.out, &req);
+  memset(&mai, 0, sizeof(mai));
+  mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+  mai.allocationSize = req.size;
+  if (vk_res_pick_memory(t->res, &req, 0u, &type))
+  {
+    mai.memoryTypeIndex = type;
+    if (t->vkAllocateMemory(t->dev, &mai, NULL, &g_fsr1.mem) != VK_SUCCESS)
+    {
+      g_fsr1.mem = VK_NULL_HANDLE;
+    }
+  }
+  memset(&vi, 0, sizeof(vi));
+  vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+  vi.image = g_fsr1.out;
+  vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+  vi.format = IW4X32_FSR1_OUTPUT_FORMAT;
+  vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+  vi.subresourceRange.levelCount = 1;
+  vi.subresourceRange.layerCount = 1;
+  if (!g_fsr1.mem || t->vkBindImageMemory(t->dev, g_fsr1.out, g_fsr1.mem, 0) != VK_SUCCESS ||
+      t->vkCreateImageView(t->dev, &vi, NULL, &g_fsr1.view) != VK_SUCCESS)
+  {
+    refuse("FSR 1: %s", err);
+    return 0;
+  }
+  if (!iw4x32_fsr1_vk_bind(&g_fsr1.pass, t->colorView, t->w, t->h, g_fsr1.view, w, h, err, sizeof(err)))
+  {
+    refuse("FSR 1: %s", err);
+    return 0;
+  }
+  g_fsr1.w = w;
+  g_fsr1.h = h;
+  return 1;
+}
+
+// Records FSR 1 into t->cmd and answers the enlarged picture (TRANSFER_SRC), or VK_NULL_HANDLE for the
+// linear copy. The drawn frame comes in and goes out as COLOR_ATTACHMENT_OPTIMAL.
+static VkImage fsr1_record(struct vk_target* t, u32 dstW, u32 dstH)
+{
+  struct iw4x32_fsr1_con con;
+
+  if (!g_fsr1.policy || g_fsr1.broken || t->w >= dstW || t->h >= dstH ||
+      !g_fsr1.policy(&con, t->w, t->h, dstW, dstH))
+  {
+    return VK_NULL_HANDLE;
+  }
+  if (!g_fsr1.view || g_fsr1.w != dstW || g_fsr1.h != dstH)
+  {
+    (void)all_done(t);
+    vk_res_queue_idle(t->res);
+    fsr1_drop(t);
+    if (!fsr1_open(t, dstW, dstH))
+    {
+      fsr1_drop(t);
+      g_fsr1.broken = 1;
+      return VK_NULL_HANDLE;
+    }
+  }
+  barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  barrier_image(t, g_fsr1.out, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  (void)iw4x32_fsr1_vk_record(&g_fsr1.pass, t->cmd, &con);
+  barrier_image(t, g_fsr1.out, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL,
+                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+  g_fsr1.frames++;
+  return g_fsr1.out;
+}
+
 // The frame into the image named by src/vkwin_frame.c - the swap chain's, on the game's window.
 // The same rules as the read-back: the recorded frame is submitted first, so the copy carries every
 // draw the engine put up to this Present; the colour attachment moves to TRANSFER_SRC the way the
@@ -2439,6 +2606,7 @@ int vk_target_blit_to(VkImage dst, u32 index, u32 dstW, u32 dstH, VkSemaphore* d
   VkCommandBufferBeginInfo bi;
   VkSubmitInfo si;
   VkImageBlit blit;
+  VkImage big;
   VkResult r;
   int ok = 0;
 
@@ -2531,27 +2699,34 @@ int vk_target_blit_to(VkImage dst, u32 index, u32 dstW, u32 dstH, VkSemaphore* d
   }
   frameCmd = t->cmd; // barrier_image records into t->cmd; no frame is open here
   t->cmd = bs->cmd;
-  barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  big = fsr1_record(t, dstW, dstH);
+  if (!big)
+  {
+    barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  }
   barrier_image(t, dst, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
   memset(&blit, 0, sizeof(blit));
   blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
   blit.srcSubresource.layerCount = 1u;
-  blit.srcOffsets[1].x = (int32_t)t->w;
-  blit.srcOffsets[1].y = (int32_t)t->h;
+  blit.srcOffsets[1].x = (int32_t)(big ? dstW : t->w);
+  blit.srcOffsets[1].y = (int32_t)(big ? dstH : t->h);
   blit.srcOffsets[1].z = 1;
   blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
   blit.dstSubresource.layerCount = 1u;
   blit.dstOffsets[1].x = (int32_t)dstW;
   blit.dstOffsets[1].y = (int32_t)dstH;
   blit.dstOffsets[1].z = 1;
-  t->vkCmdBlitImage(t->cmd, t->colorImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst,
+  t->vkCmdBlitImage(t->cmd, big ? big : t->colorImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst,
                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u, &blit, VK_FILTER_LINEAR);
   barrier_image(t, dst, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-  barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+  if (!big)
+  {
+    barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+  }
   t->cmd = frameCmd;
   if (t->vkEndCommandBuffer(bs->cmd) == VK_SUCCESS)
   {

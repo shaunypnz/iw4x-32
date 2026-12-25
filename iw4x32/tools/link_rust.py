@@ -12,6 +12,9 @@ import glob, json, os, re, subprocess, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TARGET = "x86_64-pc-windows-msvc"
 TAG = "<AdditionalDependencies>"
+# what the Rust standard library needs from Windows beyond the project's own list. synchronization.lib: Rust 1.99 put its
+# own import of WaitOnAddress / WakeByAddress* into the static library, 1.100 leaves it to the linker (v2.59: LNK2001)
+SYSTEM = "userenv.lib;synchronization.lib;"
 
 
 def main():
@@ -37,11 +40,11 @@ def main():
             sys.exit(f"link_rust: cargo left no {names[0]}.lib")
         libs.append(f"$(ProjectDir)rust\\{TARGET}\\release\\{names[0]}.lib;")
     text = open(proj, encoding="utf-8-sig", newline="").read()
-    clean = re.sub(r"\$\(ProjectDir\)rust\\[^;<]*\.lib;", "", text).replace(TAG + "userenv.lib;", TAG)
+    clean = re.sub(r"\$\(ProjectDir\)rust\\[^;<]*\.lib;", "", text).replace(TAG + SYSTEM, TAG).replace(TAG + "userenv.lib;", TAG)
     if libs:
         if TAG not in clean:
             sys.exit(f"link_rust: {proj} has no {TAG} to add the crates to")
-        clean = clean.replace(TAG, TAG + "".join(libs) + "userenv.lib;")
+        clean = clean.replace(TAG, TAG + "".join(libs) + SYSTEM)
     if clean != text:
         open(proj, "w", encoding="utf-8-sig", newline="").write(clean)
     print(f"link_rust: {len(libs)} crate(s) linked into iw4x.dll")

@@ -665,7 +665,7 @@ def kit_exec(p):
 
 def update_kit(m):
     """every file of the release whose SHA-256 differs: download all, check all, then swap them in"""
-    skip = set(m.get("legacy") or [])
+    skip = set(m.get("legacy") or []) - {"files/iw4x.dll"}   # "legacy" only keeps the 32-bit launchers off the x64 dll
     todo = [p for p, h in m["files"].items() if p not in skip and sha(os.path.join(KIT, p)) != h]
     say(f"IW4x-32 {m['version']}: downloading {len(todo)} file(s) ...")
     os.makedirs(FILES, exist_ok=True)
@@ -687,6 +687,23 @@ def update_kit(m):
         shutil.rmtree(stage, ignore_errors=True)
 
 
+def finish_x64_update(m):
+    """the 32-bit IW4x-32 (v2.56 and older) updated itself to this launcher: it cannot start the x64 iw4x.dll, so
+    latest.json has it leave that file alone ("legacy") and play its own once more. Here the x64 one follows."""
+    if not os.path.isfile(F("iw4x.dll")) or pe_machine(F("iw4x.dll")) != "x86":
+        return
+    if game_running():
+        raise UnknownExe("close the game first - IW4x-32 is moving to the 64-bit version")
+    say("IW4x-32 is 64-bit now - getting the new version (this happens once) ...")
+    try:
+        m = m or get_manifest(timeout=30)
+    except Exception as e:
+        raise UnknownExe(f"the 64-bit IW4x-32 could not be downloaded ({type(e).__name__}) - check your internet "
+                         "connection and start IW4x-32 again")
+    update_kit(m)
+    record_issued(m)
+
+
 def do_update():
     """a new IW4x-32: every changed file downloaded and checked, then IW4x-32 is put (back) in"""
     have = installed_version()
@@ -703,6 +720,7 @@ def do_update():
     if m and kver(m["version"]) > kver(have) and game_running():
         say("the game is running - updating next time")
         m = None
+    finish_x64_update(m)
     repair(m)
     if not m or kver(m["version"]) <= kver(have):
         return

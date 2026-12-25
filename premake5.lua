@@ -323,6 +323,11 @@ workspace "iw4x"
       "iw4x32/vkrender/src/backend/*.h",
       "iw4x32/vkrender/src/backend/*.inc",
 
+      -- IW4x-32: FSR 1, recorded by backend/vk_target.c on the copy onto the window.
+      "iw4x32/vkrender/src/post/fsr1_vk.c",
+      "iw4x32/vkrender/src/post/fsr1_vk.h",
+      "iw4x32/vkrender/src/post/fsr1_spv.h",
+
       -- IW4x-32: src/post is the private overlay's - a task worktree gets its files as links, and
       -- a fresh checkout of this branch (the tree the integration merges and builds in) has none
       -- of them. A files{} entry a tree does not have is not skipped, it is C1083 on that tree:

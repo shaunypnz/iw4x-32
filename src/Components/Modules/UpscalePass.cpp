@@ -1,5 +1,6 @@
 #include "UpscalePass.hpp"
 #include "Upscale.hpp"
+#include "IW4x32Vk.hpp"
 #include "Dedicated.hpp"
 #include "Dvar.hpp"
 #include "Events.hpp"
@@ -18,6 +19,15 @@
 #include <limits>
 
 extern "C" void UpscalePass_PresentStub();
+extern "C" int vkrender_answered(void); // 1: our Vulkan renderer draws the game
+
+// The Vulkan renderer's own FSR 1 (iw4x32/vkrender/src/backend/vk_target.h), declared as the C it is.
+struct iw4x32_fsr1_con
+{
+  unsigned int easu[16];
+  unsigned int rcas[4];
+};
+extern "C" void vk_target_set_fsr1_policy(int (*policy)(iw4x32_fsr1_con*, unsigned int, unsigned int, unsigned int, unsigned int));
 
 namespace Components
 {
@@ -34,6 +44,24 @@ namespace Components
     constexpr size_t DVAR_CURRENT = 0x10;
     constexpr size_t SOURCE_VIEW_MODE = 0x16E0; // GfxCmdBufSourceState: 2 = 2D
     constexpr int VIEW_MODE_2D = 2;
+
+    // On our Vulkan renderer both directions of r_renderScale are the same thing: the engine renders its
+    // whole frame at that size and the renderer scales it onto the window (FSR 1 or linear). None of the
+    // Direct3D 9 passes below run there.
+    bool OnVulkan() { return vkrender_answered() == 1; }
+
+    bool Enlarges(const Upscale::Mode mode) { return mode == Upscale::MODE_BILINEAR || mode == Upscale::MODE_FSR1; }
+
+    int Fsr1Policy(iw4x32_fsr1_con* con, unsigned int inW, unsigned int inH, unsigned int outW, unsigned int outH)
+    {
+      if (Upscale::SceneMode() != Upscale::MODE_FSR1) return 0;
+      float easu[4][4];
+      const auto iw = static_cast<float>(inW), ih = static_cast<float>(inH);
+      Upscale::EasuCon(easu, iw, ih, iw, ih, static_cast<float>(outW), static_cast<float>(outH));
+      std::memcpy(con->easu, easu, sizeof(con->easu));
+      Upscale::RcasCon(con->rcas, Upscale::RcasSharpness());
+      return 1;
+    }
 
     using R_Set2D_t = void(void* source);
     R_Set2D_t* R_Set2D_Original = nullptr;
@@ -332,7 +360,7 @@ namespace Components
       const float scale = Upscale::SceneScale();
       IDirect3DDevice9* device = *Game::dx_ptr;
 
-      if (device && scale < 1.0f && mode != Upscale::MODE_OFF)
+      if (device && scale < 1.0f && mode != Upscale::MODE_OFF && !OnVulkan())
       {
         if (gpu.device != device)
         {
@@ -428,7 +456,8 @@ namespace Components
       ssaa.scale = 1.0f;
       if (!Upscale::RenderScale.get<Game::dvar_t*>()) return;
       float scale = Upscale::SceneScale();
-      if (scale <= 1.0f + 1e-3f) return;
+      const bool smaller = scale < 1.0f - 1e-3f && IW4x32Vk::Vulkan() && Enlarges(Upscale::SceneMode());
+      if (scale <= 1.0f + 1e-3f && !smaller) return;
       if (parms->displayMode == 0)
       {
         ssaaRefusal = "exclusive fullscreen (r_displayMode 0) has no backbuffer bigger than its mode - use 1 or 2";
@@ -439,7 +468,7 @@ namespace Components
       if (dispW <= 0 || dispH <= 0) return;
       scale = std::min({scale, static_cast<float>(SSAA_MAX_SIDE) / dispW, static_cast<float>(SSAA_MAX_SIDE) / dispH});
       const int bigW = static_cast<int>(dispW * scale + 0.5f), bigH = static_cast<int>(dispH * scale + 0.5f);
-      if (bigW <= dispW || bigH <= dispH) return;
+      if (smaller ? (bigW < 320 || bigH < 200) : (bigW <= dispW || bigH <= dispH)) return;
 
       ssaa.outW = dispW;
       ssaa.outH = dispH;
@@ -458,6 +487,11 @@ namespace Components
     {
       ssaa.drawn = false;
       if (!ssaa.on || ssaa.rectRefused) return;
+      if (OnVulkan())
+      {
+        ++ssaaPasses; // Present takes the whole frame, whatever its size, onto the window
+        return;
+      }
       if (gpu.device != device)
       {
         ReleaseAll();
@@ -562,7 +596,6 @@ namespace Components
 
   // Which renderer the game is really on, for the main menu: our IDirect3D9 or the runtime's D3D9, and
   // under Wine whether that D3D9 is DXVK (a d3d9.dll beside the game) or Wine's own.
-  extern "C" int vkrender_answered(void);
 
   namespace
   {
@@ -596,9 +629,10 @@ namespace Components
       const float scale = Upscale::SceneScale();
       if (ssaa.on)
       {
-        std::snprintf(label, sizeof(label), "%s  |  SSAA %d%%", backend, static_cast<int>(ssaa.scale * 100.0f + 0.5f));
+        const char* what = ssaa.scale > 1.0f ? "SSAA" : mode == Upscale::MODE_FSR1 ? "FSR 1" : "Bilinear";
+        std::snprintf(label, sizeof(label), "%s  |  %s %d%%", backend, what, static_cast<int>(ssaa.scale * 100.0f + 0.5f));
       }
-      else if (scale < 1.0f && (mode == Upscale::MODE_FSR1 || mode == Upscale::MODE_BILINEAR))
+      else if (scale < 1.0f && Enlarges(mode) && !OnVulkan())
       {
         std::snprintf(label, sizeof(label), "%s  |  %s %d%%", backend, mode == Upscale::MODE_FSR1 ? "FSR 1" : "Bilinear", static_cast<int>(scale * 100.0f + 0.5f));
       }
@@ -622,6 +656,7 @@ namespace Components
                                                    "Borderless window size, WxH (empty: the whole monitor) - for scaled desktops (r_displayMode 1, vid_restart)");
     });
     Utils::Hook(SWAP_PRESENT, UpscalePass_PresentStub, HOOK_JUMP).install()->quick();
+    vk_target_set_fsr1_policy(Fsr1Policy);
 
     Renderer::OnDeviceRecoveryBegin([] { ReleaseAll(); });
     Renderer::OnBackendFrame([](IDirect3DDevice9* device)
@@ -640,7 +675,7 @@ namespace Components
 
       const auto mode = Upscale::SceneMode();
       const float scale = Upscale::SceneScale();
-      const bool active = scale < 1.0f && (mode == Upscale::MODE_BILINEAR || mode == Upscale::MODE_FSR1);
+      const bool active = scale < 1.0f && Enlarges(mode) && !OnVulkan();
       const float want = active ? scale : 1.0f;
       if (*sv != want) *sv = want;
       lastMode = mode;
@@ -673,7 +708,8 @@ namespace Components
         const int sn = ssaaPasses.exchange(0);
         if (sn > 0)
         {
-          Logger::Print("IW4X32_SSAA;{}x{};{}x{};{}\n", ssaa.bigW, ssaa.bigH, ssaa.outW, ssaa.outH, sn);
+          Logger::Print("{};{}x{};{}x{};{}\n", ssaa.scale > 1.0f ? std::string("IW4X32_SSAA") : std::string("IW4X32_UPSCALE;") + Upscale::Upscalers[Upscale::SceneMode()],
+                        ssaa.bigW, ssaa.bigH, ssaa.outW, ssaa.outH, sn);
         }
       }
       else if (ssaaRefusal)
@@ -689,6 +725,7 @@ namespace Components
       lastFrame = nowFrame;
       const auto mode = static_cast<Upscale::Mode>(lastMode.load());
       const bool active = Upscale::SceneScale() < 1.0f && mode != Upscale::MODE_OFF;
+      if (ssaa.on && ssaa.scale < 1.0f) return; // the Vulkan frame's line is the one above
       if (!active)
       {
         if (!saidOff) Logger::Print("IW4X32_UPSCALE;off\n");

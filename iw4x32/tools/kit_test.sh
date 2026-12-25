@@ -97,7 +97,7 @@ if wrong:
     files[wrong] = "0" * 64
 off = {"iw4mp.exe": os.environ["FAKE_PIN"]}     # x64: the manifest pins the Steam x64 iw4mp.exe it is made for
 json.dump({"version": ver, "iw4x": os.environ["FAKE_OFF"].split()[-1], "official": off, "base_url": f"{url}/{d}/", "files": files,
-           "legacy": ["iw4x32_update.ps1", "iw4x32_update.py"]}, open(os.path.join(web, "latest.json"), "w"))
+           "legacy": ["iw4x32_update.ps1", "iw4x32_update.py", "files/iw4x.dll"]}, open(os.path.join(web, "latest.json"), "w"))
 EOF
     sign
 }
@@ -260,6 +260,24 @@ for IMPL in "${IMPLS[@]}"; do
         || { bad "migration: the 32-bit iw4x.exe changed (got '$(pe_machine "$G3/iw4x.exe")')"; ls -la "$G3" | sed 's/^/       | /'; }
     run "$G3/IW4x-32" "$R/5y2.out" --play
     same "$G3/iw4x.dll" "$KIT0/files/iw4x.dll" "migration: the next start changes nothing more"
+
+    # 5z. a v2.56 (32-bit) launcher updated the kit to this one: every file but the x64 iw4x.dll ("legacy" in
+    #     latest.json) - the next start fetches it and moves to x64; offline it changes nothing and starts nothing
+    G4=$R/game4; fake_game "$G4"; mkdir -p "$G4/IW4x-32/files/backup"
+    cp -a "$KIT0"/. "$G4/IW4x-32/"
+    fake_pe "$G4/IW4x-32/files/iw4x.dll" 14c "IW4x-32 r5510-90 iw4x32"; cp "$G4/IW4x-32/files/iw4x.dll" "$G4/iw4x.dll"
+    fake_pe "$G4/iw4x.exe" 14c "32-bit official IW4x exe"; cp "$G4/iw4x.exe" "$G4/IW4x-32/files/backup/iw4x.exe"
+    fake_pe "$G4/IW4x-32/files/backup/iw4x.dll" 14c "32-bit official dll backup"
+    IW4X32_UPDATE_URL=$URL/none.json run "$G4/IW4x-32" "$R/5z0.out" --play
+    has "$R/5z0.out" "could not be downloaded" "from v2.56, offline: says what to do"
+    hasnt "$R/5z0.out" "command:" "from v2.56, offline: starts nothing that cannot run"
+    same "$G4/iw4x.dll" "$G4/IW4x-32/files/iw4x.dll" "from v2.56, offline: nothing was changed"
+    run "$G4/IW4x-32" "$R/5z.out" --play
+    has "$R/5z.out" "command:" "from v2.56: the next start moves to x64 and starts the game"
+    same "$G4/iw4x.dll" "$KIT0/files/iw4x.dll" "from v2.56: the x64 iw4x.dll is in the game folder"
+    same "$G4/IW4x-32/files/backup-x86/iw4x.exe" "$G4/iw4x.exe" "from v2.56: the official 32-bit files are kept"
+    run "$G4/IW4x-32" "$R/5z2.out" --play
+    hasnt "$R/5z2.out" "getting the new version" "from v2.56: that happens once"
 
     # 6. a new release
     manifest rel99 "v9.9-$X"

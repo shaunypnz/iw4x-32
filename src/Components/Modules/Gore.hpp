@@ -40,12 +40,11 @@ namespace Components
 
     // p2: the limbs in flight and the blood thrown with them. A blast takes one to three
     // limbs (GIBS_PER_CUT); GIBS_TOTAL caps how many may exist at once, GIB_LIFE_MS is the
-    // hard bound on a limb's life (settle, fade, gone), FX_TOTAL the spray/mist sprites.
+    // hard bound on a limb's life (settle, fade, gone).
     //
     static constexpr int GIBS_PER_CUT_MAX = 3;
     static constexpr int GIBS_TOTAL = 48;
     static constexpr int GIB_LIFE_MS = 20000;
-    static constexpr int FX_TOTAL = 96;
 
     // The three kinds a hit is classed into by weapon class and bone; the checker's asset
     // manifest names the same strings.
@@ -134,20 +133,6 @@ namespace Components
       unsigned seed;
     };
 
-    // A blood spray / mist sprite: same ballistic shape, shorter life, drawn additively
-    // through its own material.
-    //
-    struct BloodSprite
-    {
-      bool used;
-      float pos[3];
-      float vel[3];
-      float size;
-      int birthTime;
-      int lifeMs;      // sprite life, not the gib bound
-      int kind;        // 0 = spray, 1 = mist
-    };
-
     static void RegisterDvars();
     static void ClearWounds();          // level change / disconnect: nothing survives it
     static void Frame();                // client frame tick: the stamp + status line
@@ -170,9 +155,6 @@ namespace Components
     //
     static void AdvanceGibs(int now, int last);
     static void FreeOldestGib();
-    static void FreeOldestFx();
-    static void SpawnBlood(const float* origin, const float* dir, int count, int time, int kind,
-                           unsigned& seed);
 
     static int BodyCount(int clientNum);
     static int TotalUsed();
@@ -181,7 +163,6 @@ namespace Components
 
     static std::array<Wound, WOUNDS_TOTAL> Pool;
     static std::array<Gib, GIBS_TOTAL> Gibs;
-    static std::array<BloodSprite, FX_TOTAL> BloodFx;
     static unsigned Stamp;
     static int Dropped;
     static unsigned Frames;

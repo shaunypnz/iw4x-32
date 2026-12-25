@@ -482,7 +482,7 @@ function Update-Iw4x {
 }
 function Update-Kit($m) {
     # every file of the release whose SHA-256 differs: download all, check all, then swap them in
-    $skip = @($m.legacy)
+    $skip = @(@($m.legacy) | Where-Object { $_ -ne 'files/iw4x.dll' })   # "legacy" only keeps the 32-bit launchers off the x64 dll
     $todo = @($m.files.PSObject.Properties | Where-Object { $skip -notcontains $_.Name -and (Sha (P $Kit $_.Name)) -ne $_.Value })
     Say "IW4x-32 $($m.version): downloading $($todo.Count) file(s) ..."
     $stage = P $Files ('.update-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -502,6 +502,17 @@ function Update-Kit($m) {
         }
     } finally { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
 }
+function Finish-X64Update($m) {
+    # the 32-bit IW4x-32 (v2.56 and older) updated itself to this launcher: it cannot start the x64 iw4x.dll, so
+    # latest.json has it leave that file alone ("legacy") and play its own once more. Here the x64 one follows.
+    if ((Pe-Machine (F 'iw4x.dll')) -ne 'x86') { return }
+    if (Game-Running) { $script:UnknownExe = $true; throw 'close the game first - IW4x-32 is moving to the 64-bit version' }
+    Say 'IW4x-32 is 64-bit now - getting the new version (this happens once) ...'
+    try { if (-not $m) { $m = Get-Manifest 30 } }
+    catch { $script:UnknownExe = $true; throw 'the 64-bit IW4x-32 could not be downloaded - check your internet connection and start IW4x-32 again' }
+    Update-Kit $m
+    Record-Issued $m
+}
 function Do-Update {
     # a new IW4x-32: every changed file downloaded and checked, then IW4x-32 is put (back) in
     $have = Installed-Version
@@ -517,6 +528,7 @@ function Do-Update {
     }
     if ($m -and (KVer $m.version) -lt (KVer $have)) { Say "the release on GitHub ($($m.version)) is older than this IW4x-32 ($have) - not downgrading" }
     if ($m -and (KVer $m.version) -gt (KVer $have) -and (Game-Running)) { Say 'the game is running - updating next time'; $m = $null }
+    Finish-X64Update $m
     Repair $m
     if (-not $m -or (KVer $m.version) -le (KVer $have)) { return }
     Update-Kit $m

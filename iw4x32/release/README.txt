@@ -1,4 +1,4 @@
-IW4x-32 v2.59-r5562 - Modern Warfare 2 (2009) multiplayer with up to 32 players instead of 18
+IW4x-32 v2.60-r5562 - Modern Warfare 2 (2009) multiplayer with up to 32 players instead of 18
 ==================================================================================
 
   WINDOWS:  double-click  IW4x-32.bat
@@ -29,9 +29,9 @@ WHAT IT IS
   is for that image). After a Steam update of iw4mp.exe IW4x-32 changes nothing and
   starts nothing of itself until the matching IW4x-32 update is out - vanilla IW4x keeps
   working all the while (IW4x-32.bat --vanilla).
-  Coming from the old 32-bit IW4x-32? Start it once: your official IW4x files go back to
-  the game folder, the x64 IW4x-32 goes in, and the 32-bit copies are kept in
-  IW4x-32\files\backup-x86\.
+  Coming from the old 32-bit IW4x-32? Start it twice: the first start gets the new launcher
+  and still plays the old version, the second moves you to 64-bit. The old 32-bit files
+  are kept in IW4x-32\files\backup-x86\.
 
 HOSTING A SERVER
   Pick [3] in the menu (Linux: ./IW4x-32.sh --server; it runs under Wine).

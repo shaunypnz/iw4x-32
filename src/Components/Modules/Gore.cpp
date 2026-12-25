@@ -9,6 +9,7 @@
 #include "Weapon.hpp"
 
 #include <cmath>
+#include <cstring>
 
 namespace Components
 {
@@ -27,7 +28,6 @@ namespace Components
 
   std::array<Gore::Wound, Gore::WOUNDS_TOTAL> Gore::Pool{};
   std::array<Gore::Gib, Gore::GIBS_TOTAL> Gore::Gibs{};
-  std::array<Gore::BloodSprite, Gore::FX_TOTAL> Gore::BloodFx{};
   unsigned Gore::Stamp = 0;
   int Gore::Dropped = 0;
   unsigned Gore::Frames = 0;
@@ -288,7 +288,6 @@ namespace Components
     int g_obituaries; // obituaries through the door this level
     int g_deaths;     // evidence lines printed this level (DEATH_LOG, below)
     int g_woundsDrawn; // wound sprites the last renderer frame issued
-    int g_woundsCut;  // limb sprites the last renderer frame issued (level 2)
     // IW4x-32: wound sprites issued since the level loaded. The status line's drawn= is
     // this, not the last frame's: a snapshot answers "is a corpse in view at the very
     // moment of the line" - a 5-min run with 18 wounds printed drawn=0 eleven times
@@ -312,21 +311,6 @@ namespace Components
   {
     constexpr float LIMB_SIZE[Gore::LIMB_COUNT] = {0.24f * INCHES, 0.24f * INCHES, 0.30f * INCHES, 0.30f * INCHES,
                                                    0.16f * INCHES};
-
-    int GibArt(const int limb)
-    {
-      switch (limb)
-      {
-      case Gore::LIMB_ARM_LEFT:
-      case Gore::LIMB_ARM_RIGHT:
-        return 3; // gib_arm
-      case Gore::LIMB_LEG_LEFT:
-      case Gore::LIMB_LEG_RIGHT:
-        return 4; // gib_leg
-      default:
-        return 5; // gib_head
-      }
-    }
 
     // The weapons whose death throws a body apart. The one word the client is given about
     // what killed a player is the weapon (see the door below), so this list is ours: plain
@@ -467,65 +451,79 @@ namespace Components
     }
   }
 
-  void Gore::FreeOldestFx()
-  {
-    int oldest = -1;
-    int oldestBirth = 0x7FFFFFFF;
-    for (size_t i = 0; i < BloodFx.size(); ++i)
-    {
-      if (BloodFx[i].used && BloodFx[i].birthTime < oldestBirth)
-      {
-        oldestBirth = BloodFx[i].birthTime;
-        oldest = static_cast<int>(i);
-      }
-    }
-    if (oldest >= 0)
-    {
-      BloodFx[static_cast<size_t>(oldest)].used = false;
-    }
-  }
-
-  // A burst of blood at a point: the spray falls in under a second, the mist hangs for
-  // two.
+  // The game's own blood: lit, soft, behind the smoke it is behind. The sprites this drew instead were red
+  // cut-outs over the whole picture, smoke included (owner, 2026-12-25: "the blood animations look goofy").
+  // The level's impact table names the effects: flesh columns 0/1 are the body's non-fatal and fatal hit, 2/3
+  // the head's.
   //
-  void Gore::SpawnBlood(const float* origin, const float* dir, const int count, const int time,
-                        const int kind, unsigned& seed)
+  namespace
   {
-    for (int i = 0; i < count; ++i)
+    bool ReadablePtr(const void* p)
     {
-      auto* slot = &BloodFx[0];
-      for (auto& fx : BloodFx)
+      const auto at = reinterpret_cast<std::uintptr_t>(p);
+      return at >= 0x10000 && at < 0x7FFFFFFFFFFF;
+    }
+
+    const Game::FxEffectDef* BloodEffect(const bool big)
+    {
+      static const void* cachedTable = nullptr;
+      static const Game::FxEffectDef* cached[2]{};
+      const auto* table = *reinterpret_cast<Game::FxImpactTable* const*>(0x140473F30); // IW4x32BloodProbe.cpp
+      if (table != cachedTable)
       {
-        if (!fx.used)
+        cachedTable = table;
+        cached[0] = cached[1] = nullptr;
+        if (ReadablePtr(table) && ReadablePtr(table->table))
         {
-          slot = &fx;
-          break;
-        }
-      }
-      // if every slot was used, slot stayed [0] and the oldest is what it gives up
-      if (slot->used)
-      {
-        FreeOldestFx();
-        for (auto& fx : BloodFx)
-        {
-          if (!fx.used)
+          constexpr int ORDER[2][4] = {{0, 2, 1, 3}, {1, 3, 0, 2}};
+          for (int want = 0; want < 2; ++want)
           {
-            slot = &fx;
-            break;
+            for (int i = 0; i < 4 * 15 && cached[want] == nullptr; ++i)
+            {
+              const auto* def = table->table[i % 15].flesh[ORDER[want][i / 15]];
+              if (ReadablePtr(def) && ReadablePtr(def->name) && std::strstr(def->name, "noblood") == nullptr)
+              {
+                cached[want] = def;
+              }
+            }
           }
+          Logger::Print("gore: blood effects {} / {}\n", cached[0] != nullptr ? cached[0]->name : "none",
+                        cached[1] != nullptr ? cached[1]->name : "none");
         }
       }
-      slot->used = true;
-      slot->pos[0] = origin[0];
-      slot->pos[1] = origin[1];
-      slot->pos[2] = origin[2];
-      slot->vel[0] = (dir[0] * 2.2f + (Seed01(seed) - 0.5f) * 1.6f) * INCHES;
-      slot->vel[1] = (dir[1] * 2.2f + (Seed01(seed) - 0.5f) * 1.6f) * INCHES;
-      slot->vel[2] = (dir[2] * 1.2f + 1.0f + Seed01(seed) * 1.8f) * INCHES;
-      slot->size = (kind == 0 ? 0.18f + Seed01(seed) * 0.14f : 0.55f + Seed01(seed) * 0.4f) * INCHES;
-      slot->birthTime = time;
-      slot->lifeMs = kind == 0 ? 700 : 1800;
-      slot->kind = kind;
+      return cached[big ? 1 : 0];
+    }
+
+    // One of them at a point, blowing along dir.
+    //
+    void PlayBlood(const float* pos, const float* dir, const bool big, const int time)
+    {
+      const auto* def = BloodEffect(big);
+      const float len = sqrtf(Dot(dir, dir));
+      if (def == nullptr || !Finite3(pos) || !Finite3(dir) || len < 0.001f)
+      {
+        return;
+      }
+      float axis[3][3];
+      for (int i = 0; i < 3; ++i)
+      {
+        axis[0][i] = dir[i] / len;
+      }
+      const float up[3] = {fabsf(axis[0][2]) > 0.9f ? 1.0f : 0.0f, 0.0f, fabsf(axis[0][2]) > 0.9f ? 0.0f : 1.0f};
+      const auto cross = [](const float* a, const float* b, float* out)
+      {
+        out[0] = a[1] * b[2] - a[2] * b[1];
+        out[1] = a[2] * b[0] - a[0] * b[2];
+        out[2] = a[0] * b[1] - a[1] * b[0];
+      };
+      cross(up, axis[0], axis[1]);
+      const float side = sqrtf(Dot(axis[1], axis[1]));
+      for (float& v : axis[1])
+      {
+        v /= side;
+      }
+      cross(axis[0], axis[1], axis[2]);
+      Game::FX_PlayOrientedEffect(0, def, time, pos, axis);
     }
   }
 
@@ -850,16 +848,7 @@ namespace Components
     {
       return;
     }
-    static unsigned seed = 1;
-    SpawnBlood(pos, dir, 2, cg->time, 0, seed);
-    SpawnBlood(pos, dir, 1, cg->time, 1, seed);
-    for (auto& fx : BloodFx) // a bullet's, not a blast's
-    {
-      if (fx.used && fx.birthTime == cg->time && fx.pos[0] == pos[0] && fx.pos[1] == pos[1] && fx.pos[2] == pos[2])
-      {
-        fx.size *= 0.5f;
-      }
-    }
+    PlayBlood(pos, dir, true, cg->time); // the entry's own puff is the engine's; this is the heavier one behind it
   }
 
   // ---------------------------------------------------------------- p2: tearing and flying
@@ -867,6 +856,10 @@ namespace Components
   void Gore::TearLimbs(const int clientNum, float* origin, const float* facing,
                        const char* const weapon, const int mod, const int time)
   {
+    if (CgGoreLevel.get<int>() < 2 || !WoundsActive())
+    {
+      return; // dismemberment is the level-2 half
+    }
     int limbs[LIMB_COUNT];
     const int n = BlastLimbs(weapon, static_cast<Game::meansOfDeath_t>(mod), limbs);
 
@@ -933,10 +926,11 @@ namespace Components
         }
       }
 
-      // the stump's blood: a short spray out of the body and a mist that hangs beside it
-      const float dir[3] = {fwd[0] * away, fwd[1] * away, 0.25f};
-      SpawnBlood(at, dir, 3, time, 0, seed);
-      SpawnBlood(at, dir, 1, time, 1, seed);
+      // the cut's blood: one burst out of the body, one upward
+      const float dir[3] = {fwd[0] * away, fwd[1] * away, 0.35f};
+      const float rise[3] = {(Seed01(seed) - 0.5f) * 0.8f, (Seed01(seed) - 0.5f) * 0.8f, 1.0f};
+      PlayBlood(at, dir, true, time);
+      PlayBlood(at, rise, true, time);
     }
 
     ++g_limbsCut;
@@ -1004,24 +998,15 @@ namespace Components
         gib.pos[1] = moved[1];
         gib.pos[2] = moved[2];
       }
+
+      // what flies off is seen by the blood it trails: a puff every 90 ms of its first second
+      const int age = now - gib.birthTime;
+      if (gib.restTime < 0 && age < 1000 && age / 90 != (last - gib.birthTime) / 90)
+      {
+        PlayBlood(gib.pos, gib.vel, false, now);
+      }
     }
 
-    for (auto& fx : BloodFx)
-    {
-      if (!fx.used)
-      {
-        continue;
-      }
-      if (now - fx.birthTime >= fx.lifeMs)
-      {
-        fx.used = false;
-        continue;
-      }
-      fx.vel[2] -= (fx.kind == 0 ? 9.8f : 0.4f) * INCHES * dt; // spray falls, mist drifts
-      fx.pos[0] += fx.vel[0] * dt;
-      fx.pos[1] += fx.vel[1] * dt;
-      fx.pos[2] += fx.vel[2] * dt;
-    }
   }
 
   // ---------------------------------------------------------------- the counters the console reads
@@ -1063,10 +1048,6 @@ namespace Components
     {
       gib.used = false;
     }
-    for (auto& fx : BloodFx)
-    {
-      fx.used = false;
-    }
     Stamp = 0;
     Dropped = 0;
     g_limbsCut = 0;
@@ -1078,7 +1059,6 @@ namespace Components
       shape = 0;
     }
     g_woundsDrawn = 0;
-    g_woundsCut = 0;
     g_woundsDrawnRun = 0;
     g_statusAt = 0;
     g_lastTime = 0;
@@ -1173,7 +1153,7 @@ namespace Components
       return true;
     }
 
-    constexpr float WOUND_SIZE[Gore::WOUND_SIZE_COUNT] = {0.07f * INCHES, 0.11f * INCHES, 0.14f * INCHES};
+    constexpr float WOUND_SIZE[Gore::WOUND_SIZE_COUNT] = {0.045f * INCHES, 0.07f * INCHES, 0.08f * INCHES};
     const char* const WOUND_NAME[Gore::WOUND_SIZE_COUNT] = {
         "iw4x32/gore/wound_small", "iw4x32/gore/wound_large", "iw4x32/gore/wound_head"};
   }
@@ -1181,7 +1161,6 @@ namespace Components
   void Gore::DrawFrame()
   {
     g_woundsDrawn = 0;
-    g_woundsCut = 0;
 
     if (!Game::CL_IsCgameInitialized() || !WoundsActive())
     {
@@ -1193,11 +1172,11 @@ namespace Components
       return;
     }
 
-    const int level = CgGoreLevel.get<int>();
     const auto now = cg->time;
 
     const auto& refdef = cg->refdef;
-    float color[4] = {1.0f, 1.0f, 1.0f, 0.9f};
+    // a 2D picture gets no light from the map: at full strength it glows on a body in the shade
+    const float color[4] = {0.42f, 0.42f, 0.42f, 0.8f};
 
     // The wounds: each on its bone of the body it was made on - the player until the server puts
     // his corpse down, that corpse for as long as it lies there.
@@ -1244,7 +1223,6 @@ namespace Components
       {
         continue;
       }
-      color[3] = 0.9f;
       Game::R_AddCmdDrawStretchPic(quad[0], quad[1], quad[2], quad[3], 0.0f, 0.0f, 1.0f, 1.0f,
                                    color, material);
       ++g_woundsDrawn;
@@ -1258,80 +1236,6 @@ namespace Components
       }
     }
 
-    if (level < 2)
-    {
-      return; // dismemberment is the level-2 half
-    }
-
-    // The limbs: in flight or settled, the sprite is the limb. A flying one breathes (the
-    // spin has no 2D rotation here, the wobble reads instead of a dead sticker); the last
-    // second and a half of the bound fades it out, bounded-time settles with no pop.
-    //
-    for (const auto& gib : Gibs)
-    {
-      if (!gib.used)
-      {
-        continue;
-      }
-      auto* material = ArtGet(GibArt(gib.limb), "iw4x32/gore/gib");
-      if (material == nullptr)
-      {
-        continue;
-      }
-      float quad[4];
-      if (!ProjectSprite(refdef, gib.pos, gib.size, quad) || !InSight(refdef.view.org, gib.pos))
-      {
-        continue;
-      }
-      const auto age = static_cast<float>(now - gib.birthTime);
-      const float fade = age > static_cast<float>(GIB_LIFE_MS) - 1500.0f
-                             ? (static_cast<float>(GIB_LIFE_MS) - age) / 1500.0f
-                             : 1.0f;
-      color[3] = fade < 0.0f ? 0.0f : fade;
-      const float wobble =
-          gib.restTime < 0 ? 1.0f + 0.18f * sinf(static_cast<float>(now) * 0.001f * gib.spinRate)
-                           : 1.0f;
-      Game::R_AddCmdDrawStretchPic(quad[0], quad[1], quad[2] * wobble, quad[3] / wobble, 0.0f,
-                                   0.0f, 1.0f, 1.0f, color, material);
-      ++g_woundsCut;
-
-      // the stump the limb left, on the corpse it came off
-      const auto* corpse = gib.clientNum >= 0 ? FindCorpse(gib.clientNum, gib.from) : nullptr;
-      auto* stump = corpse != nullptr ? ArtGet(6, "iw4x32/gore/stump") : nullptr;
-      float at[3];
-      float sq[4];
-      if (stump != nullptr && BodyPoint(*corpse, gib.limb, at) &&
-          ProjectSprite(refdef, at, LIMB_SIZE[gib.limb] * 0.5f, sq) && InSight(refdef.view.org, at))
-      {
-        color[3] = 0.95f;
-        Game::R_AddCmdDrawStretchPic(sq[0], sq[1], sq[2], sq[3], 0.0f, 0.0f, 1.0f, 1.0f, color, stump);
-      }
-    }
-
-    // The blood thrown with the cut.
-    //
-    for (const auto& fx : BloodFx)
-    {
-      if (!fx.used)
-      {
-        continue;
-      }
-      auto* material = ArtGet(fx.kind == 0 ? 7 : 8,
-                              fx.kind == 0 ? "iw4x32/gore/blood_spray" : "iw4x32/gore/blood_mist");
-      if (material == nullptr)
-      {
-        continue;
-      }
-      float quad[4];
-      if (!ProjectSprite(refdef, fx.pos, fx.size, quad) || !InSight(refdef.view.org, fx.pos))
-      {
-        continue;
-      }
-      const float life = static_cast<float>(now - fx.birthTime) / static_cast<float>(fx.lifeMs);
-      color[3] = (1.0f - life) * (fx.kind == 0 ? 0.85f : 0.35f);
-      Game::R_AddCmdDrawStretchPic(quad[0], quad[1], quad[2], quad[3], 0.0f, 0.0f, 1.0f, 1.0f,
-                                   color, material);
-    }
   }
 
   // ---------------------------------------------------------------- dvars, command, component
@@ -1360,20 +1264,15 @@ namespace Components
 
   void Gore::PrintStats()
   {
-    int fx = 0;
-    for (const auto& sprite : BloodFx)
-    {
-      fx += sprite.used ? 1 : 0;
-    }
     Logger::Print("gore: level {} blood {} - wounds {}/{} (body cap {}) dropped {}, cuts {}, "
-                  "limbs {}/{}, blood {}/{}\n",
+                  "limbs {}/{}\n",
                   CgGoreLevel.get<int>(),
                   (StockBlood() && StockBlood()->current.integer == 0) ? "off" : "on",
                   ActiveWounds(), WOUNDS_TOTAL, WOUNDS_PER_BODY, Dropped, g_limbsCut,
-                  ActiveLimbs(), GIBS_TOTAL, fx, FX_TOTAL);
-    Logger::Print("gore: drawn last frame {} ({} since the level load), limb sprites {}, art "
+                  ActiveLimbs(), GIBS_TOTAL);
+    Logger::Print("gore: drawn last frame {} ({} since the level load), art "
                   "ready {}/{}, frames {}, obituaries seen {}\n",
-                  g_woundsDrawn, g_woundsDrawnRun, g_woundsCut, ArtReady(), ART_COUNT, Frames,
+                  g_woundsDrawn, g_woundsDrawnRun, ArtReady(), ART_COUNT, Frames,
                   g_obituaries);
   }
 
