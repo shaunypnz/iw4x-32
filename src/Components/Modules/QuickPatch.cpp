@@ -454,6 +454,12 @@ namespace Components
     int mode_width  = 0;
     int mode_height = 0;
 
+    // A scaled desktop (4K at 125% is 3072x1728) has a size the adapter does
+    // not list. Then take the largest mode that fits, or a first launch would
+    // stay at the engine's default of 640x480.
+    //
+    long long best_area = 0;
+
     for (int i = 0; i < r_mode->domain.enumeration.stringCount; i++)
     {
       const char* mode = r_mode->domain.enumeration.strings[i];
@@ -464,6 +470,14 @@ namespace Components
         {
           mode_index = i;
           break;
+        }
+
+        const long long area = static_cast<long long>(mode_width) * mode_height;
+
+        if (mode_width <= monitor_width && mode_height <= monitor_height && area > best_area)
+        {
+          best_area = area;
+          mode_index = i;
         }
       }
     }

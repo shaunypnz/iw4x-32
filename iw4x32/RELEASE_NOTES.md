@@ -10,6 +10,11 @@ You need Call of Duty: Modern Warfare 2 (2009) from Steam.
 
 That file downloads everything else and makes a shortcut. If you'd rather have a zip, take `IW4x-32-@VERSION@.zip`.
 
+### New in v3.6
+- **Sharper ground on Rust and Estate.** The packed earth on Rust and the forest soil on Estate are new, at four times the width and height of
+  the originals. Vulkan only.
+- **A better first start.** If your screen has a size the game does not list, it now starts at the largest one that fits.
+
 ### New in v3.5
 - **Full ray tracing is much faster.** On a Radeon RX 9070 at 1080p, five views on Rust and Estate ran 34 to 73% faster. The heaviest one, a forest view on Estate, went from 78 to 135 fps.
 - **No more ghosting on your gun.** Ray-traced shadows left a crawling pattern on the weapon as you moved. They are now worked out fresh every frame.
@@ -82,18 +87,10 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 <summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v3.5-r5562
+### What's new in v3.6-r5562
 A kit / launcher update on the same official **IW4x r5562**, live-tested on a 32-slot server (31 bots + a real client).
-- Full ray tracing is much faster: 34 to 73% more frames per second at 1080p on an RX 9070, in five views on Rust and Estate
-- No more ghosting on your gun: ray-traced shadows on it no longer trail behind when it moves
-- New sand and the first HD desert bushes for Rust (Vulkan)
-- Boulders, cliffs, dirt and some walls in HD are calmer: they were much harsher than the originals
-- The Detail setting starts on High with Vulkan, so the ground no longer smears when you look along it
-- The renderer, shadow quality and ray tracing you pick are kept after a restart
-- Minimising the game no longer makes Vulkan slow, and a graphics driver crash now closes the game with a message
-- Linux: closing the game no longer closes an IW4x-32 server running on the same PC
-- Bots no longer act on what they saw in their last life
-- Servers: long map rotations from the host menu are no longer dropped; an update that breaks off is finished at the next start
+- New packed earth on Rust and forest soil on Estate, four times the width and height of the originals (Vulkan)
+- A first start on a screen size the game does not list now picks the largest one that fits
 <!-- /whats-new -->
 
 </details>

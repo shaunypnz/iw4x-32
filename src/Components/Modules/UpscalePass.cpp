@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath> // IW4x-32: std::fabs in SsaaWeights
 #include <cstdio>
 #include <intrin.h>
 #include <cstring>
@@ -156,6 +157,7 @@ namespace Components
       IDirect3DPixelShader9* easu = nullptr;
       IDirect3DPixelShader9* rcas = nullptr;
       IDirect3DPixelShader9* bilinear = nullptr;
+      IDirect3DPixelShader9* cubic = nullptr; // IW4x-32: the Catmull-Rom downsample for fractional scales
       IDirect3DStateBlock9* saved = nullptr;
       IDirect3DTexture9* scene = nullptr; // the scaled view, copied out of the frame
       IDirect3DTexture9* full = nullptr;  // EASU's output, RCAS' input
@@ -180,6 +182,7 @@ namespace Components
       Drop(gpu.easu);
       Drop(gpu.rcas);
       Drop(gpu.bilinear);
+      Drop(gpu.cubic); // IW4x-32
       Drop(gpu.saved);
       Drop(gpu.scene);
       Drop(gpu.full);
@@ -221,11 +224,12 @@ namespace Components
 
     bool EnsureShaders(IDirect3DDevice9* device)
     {
-      if (gpu.vs && gpu.easu && gpu.rcas && gpu.bilinear && gpu.saved) return true;
+      if (gpu.vs && gpu.easu && gpu.rcas && gpu.bilinear && gpu.cubic && gpu.saved) return true; // IW4x-32: gpu.cubic
       return SUCCEEDED(device->CreateVertexShader(Fsr1Shaders::Fsr1FullscreenVS, &gpu.vs))
           && SUCCEEDED(device->CreatePixelShader(Fsr1Shaders::Fsr1EasuPS, &gpu.easu))
           && SUCCEEDED(device->CreatePixelShader(Fsr1Shaders::Fsr1RcasPS, &gpu.rcas))
           && SUCCEEDED(device->CreatePixelShader(Fsr1Shaders::Fsr1BilinearPS, &gpu.bilinear))
+          && SUCCEEDED(device->CreatePixelShader(Fsr1Shaders::SsaaDownsamplePS, &gpu.cubic)) // IW4x-32
           && SUCCEEDED(device->CreateStateBlock(D3DSBT_ALL, &gpu.saved));
     }
 
@@ -570,6 +574,8 @@ namespace Components
       ssaa.on = false;
       ssaa.scale = 1.0f;
       if (!Upscale::RenderScale.get<Game::dvar_t*>()) return;
+      // IW4x-32: SceneScale(), not the dvar: every graphics upgrade is the Vulkan renderer's (owner 2026-12-26), so on
+      // D3D9 this reads 1.0 and the big frame stays off - Direct3D 9 keeps the original look and speed.
       float scale = Upscale::SceneScale();
       const bool smaller = scale < 1.0f - 1e-3f && IW4x32Vk::Vulkan() && Enlarges(Upscale::SceneMode());
       if (scale < 1.0f && !smaller) scale = 1.0f;
@@ -596,6 +602,55 @@ namespace Components
       ssaaRefusal = nullptr;
       parms->sceneWidth = parms->displayWidth = bigW;
       parms->sceneHeight = parms->displayHeight = bigH;
+    }
+
+    // IW4x-32: the filter for the downsample. An INTEGER scale needs no work: the D3D9 bilinear ramp is
+    // linear, so one fetch at the centre of a scale x scale block reads its exact mean (the old 2x2 box,
+    // free) - that case stays on gpu.bilinear. A fractional one (1.5) would drop half the source area that
+    // way, so it gets the Catmull-Rom pass: one fetch per tap, weights integrated over each tap's slice
+    // of the footprint. In support-relative units the scale cancels out of those integrals, so one table
+    // serves every scale with the same tap count; the taps go where the shader's note says (stride
+    // 4*scale/taps texels, which at 1.5 means 6 taps standing ON the big frame's texel centres).
+    // 4 * big/out is the support in taps; one number serves both axes (the shader shares one weight
+    // table between them, and the two ratios differ at most by the pixel rounding of bigW/bigH).
+    // IW4x-32: dstW/dstH, not outW/outH - those names are the atomics at the top of this file and
+    // MSVC's C4459 (hides a global) is an error here.
+    int SsaaTaps(const int bigW, const int dstW, const int bigH, const int dstH)
+    {
+      const float r = std::max(static_cast<float>(bigW) / static_cast<float>(dstW),
+                               static_cast<float>(bigH) / static_cast<float>(dstH));
+      const int t = static_cast<int>(4.0f * r + 0.5f);
+      return t < 4 ? 4 : (t > 8 ? 8 : t);
+    }
+
+    // w[0..taps) sums to 1: the cubic integrated over each slice, Simpson over 64 steps (exact for a
+    // piecewise cubic - fxc folds the whole loop). The CR negative lobes stay: sharpening a downsample
+    // is the point of a cubic.
+    void SsaaWeights(const int taps, float* w)
+    {
+      auto cr = [](float x)
+      {
+        x = std::fabs(x);
+        if (x < 1.0f) return 1.5f * x * x * x - 2.5f * x * x + 1.0f;
+        if (x < 2.0f) return -0.5f * x * x * x + 2.5f * x * x - 4.0f * x + 2.0f;
+        return 0.0f;
+      };
+      auto integ = [&cr](float lo, float hi)
+      {
+        constexpr int steps = 64;
+        const float h = (hi - lo) / steps;
+        float s = cr(lo) + cr(hi);
+        for (int k = 1; k < steps; ++k) s += (k & 1 ? 4.0f : 2.0f) * cr(lo + h * static_cast<float>(k));
+        return s * h / 3.0f;
+      };
+      float sum = 0.0f;
+      for (int i = 0; i < taps; ++i)
+      {
+        const float c = static_cast<float>(i) - static_cast<float>(taps - 1) * 0.5f;
+        w[i] = integ(c - 0.5f, c + 0.5f);
+        sum += w[i];
+      }
+      for (int i = 0; i < taps; ++i) w[i] /= sum;
     }
 
     // Render thread, RB_SwapBuffers, before Present: the big frame (multisampled or not) is resolved into
@@ -643,6 +698,9 @@ namespace Components
 
       IDirect3DSurface9* frameSurf = nullptr;
       gpu.ssaaFrame->GetSurfaceLevel(0, &frameSurf);
+      // The MSAA resolve (r_aaSamples > 1): MONO gets the swap chain's resolved backbuffer and ssaaFrame
+      // is single-sample, so this copy is the resolve - the filter below only ever reads one sample per
+      // texel, whatever r_aaSamples did inside the engine's own draws.
       bool ok = SUCCEEDED(device->StretchRect(back, nullptr, frameSurf, nullptr, D3DTEXF_NONE)); // MSAA resolve
       Drop(frameSurf);
 
@@ -661,7 +719,29 @@ namespace Components
         const D3DVIEWPORT9 outVp{0, 0, static_cast<DWORD>(ssaa.outW), static_cast<DWORD>(ssaa.outH), 0.f, 1.f};
         device->SetViewport(&outVp);
         device->SetVertexShader(gpu.vs);
-        device->SetPixelShader(gpu.bilinear);
+        // IW4x-32: an integer scale stays on bilinear (the 2x2 box mean, N taps for one fetch); a
+        // fractional one takes the Catmull-Rom pass: taps fetches per axis, weight table w, strides
+        // that span the support (4*ratio/taps texels each). The constants the shader reads: c0/c1 =
+        // 1/size and size of the source, c3 = taps + strides, c5/c6 = the table (see the hlsl note).
+        const bool box = ssaa.bigW % ssaa.outW == 0 && ssaa.bigH % ssaa.outH == 0;
+        const int taps = box ? 0 : SsaaTaps(ssaa.bigW, ssaa.outW, ssaa.bigH, ssaa.outH);
+        float wts[8] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+        if (taps) SsaaWeights(taps, wts);
+        const float c0c[4] = {1.f / static_cast<float>(ssaa.bigW), 1.f / static_cast<float>(ssaa.bigH), 0.f, 0.f};
+        const float c1c[4] = {static_cast<float>(ssaa.bigW), static_cast<float>(ssaa.bigH), 0.f, 0.f};
+        const float c3c[4] = {static_cast<float>(taps),
+                              4.0f * static_cast<float>(ssaa.bigW) / static_cast<float>(ssaa.outW * taps),
+                              static_cast<float>(taps),
+                              4.0f * static_cast<float>(ssaa.bigH) / static_cast<float>(ssaa.outH * taps)};
+        device->SetPixelShader(box ? gpu.bilinear : gpu.cubic);
+        if (!box)
+        {
+          device->SetPixelShaderConstantF(0, c0c, 1);
+          device->SetPixelShaderConstantF(1, c1c, 1);
+          device->SetPixelShaderConstantF(3, c3c, 1);
+          device->SetPixelShaderConstantF(5, wts, 1);
+          device->SetPixelShaderConstantF(6, wts + 4, 1);
+        }
         device->SetTexture(1, gpu.ssaaFrame);
         DrawQuad(device, static_cast<float>(ssaa.outW), static_cast<float>(ssaa.outH));
         device->SetTexture(1, nullptr);

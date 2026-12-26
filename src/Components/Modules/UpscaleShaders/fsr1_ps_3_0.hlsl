@@ -128,3 +128,64 @@ Fsr1Out Fsr1RcasPS(float2 uv : TEXCOORD0)
   o.color = float4(r, g, b, 1.0);
   return o;
 }
+
+//------------------------------------------------------------------------------------------------------------------------------
+// IW4x-32: the supersampling downsample (r_renderScale above 1, drawn by UpscalePass.cpp at Present).
+//
+// The big frame is a texture, the output the window's rect, so this is one separable filter pass read
+// from s1 (linear-filtered, clamped - PassStates() sets that and this pass runs inside its own state
+// block). The filter per axis is a Catmull-Rom cubic over the footprint the output pixel covers:
+
+//   * taps sit at fixed offsets around the output pixel's source position, stride 4*scale/taps texels,
+//     so they span the cubic's support (2*scale texels each side of the centre) - and at a scale with
+//     a fractional part (1.5 = 6 taps, stride 1.0) they land ON the big frame's texel centres.
+//   * the weights come from UpscalePass.cpp in c5/c6. They depend only on the tap count: the slices
+//     are equal parts of the support and the cubic is evaluated in support-relative units, so the
+//     scale cancels out of the integral and every axis of every scale shares one table.
+//   * the phase is snapped IN the shader: the source position moves to the nearest texel centre
+//     (floor(uv*size)+0.5) before the taps fan out from it. At scale 1.5 the unsnapped positions
+//     alternate between texel centres and texel edges from pixel to pixel; snapped, a LINEAR fetch
+//     reads the exact texel its weight names (position = uv*size - 0.5 is D3D9's half-texel shift,
+//     and it lands identically for every tap, so the taps stay centred while the fetches move by
+//     whole texels). What snapping buys: the weighted sum is an EXACT weighted average of real
+//     texels, so a flat area downsamples to the same flat colour and a 2-pixel checker keeps it -
+//     hardware bilinear at an off-centre phase reads different texel pairs per output pixel and
+//     paints the checker grey (measured on the RX 570 for the 2026-12 SSAA task: a
+//     bilinear-downsampled 2px checker came out flat).
+//   * integer scales (2.0) do not run this filter: they take the one bilinear fetch below, which
+//     lands on the centre of a scale x scale block and so reads its exact mean (the D3D9 bilinear
+//     ramp is linear: at the centre of N texels it returns their average, N taps for nothing).
+
+float4 SsaaFilter : register(c3); // (taps along x, stride in texels, taps along y, stride in texels)
+float4 SsaaWeights0 : register(c5); // the table, taps 0..3
+float4 SsaaWeights1 : register(c6); // and taps 4..7 (zero when the table is the 6-tap one)
+
+Fsr1Out SsaaDownsamplePS(float2 uv : TEXCOORD0)
+{
+  // The phase snap, then the first tap's uv: the taps are centred on the snapped position, one
+  // stride apart, and a stride of 4*scale/taps texels in texel units is step = stride/size in uv.
+  const float2 centre = (floor(uv * Fsr1SceneSize) + 0.5) * Fsr1InvSceneSize;
+  const float2 step = float2(SsaaFilter.y * Fsr1InvSceneSize.x, SsaaFilter.w * Fsr1InvSceneSize.y);
+  const float2 first = centre - float2((SsaaFilter.x - 1.0) * 0.5 * step.x, (SsaaFilter.z - 1.0) * 0.5 * step.y);
+
+  float3 acc = float3(0.0, 0.0, 0.0);
+  for (int j = 0; j < 8; ++j)
+  {
+    if ((float)j < SsaaFilter.z)
+    {
+      const float wj = j < 4 ? SsaaWeights0[j] : SsaaWeights1[j - 4];
+      for (int i = 0; i < 8; ++i)
+      {
+        if ((float)i < SsaaFilter.x)
+        {
+          const float wi = i < 4 ? SsaaWeights0[i] : SsaaWeights1[i - 4];
+          acc += (wi * wj) * tex2Dlod(Fsr1SceneLinear, float4(first + float2(i * step.x, j * step.y), 0.0, 0.0)).rgb;
+        }
+      }
+    }
+  }
+
+  Fsr1Out o;
+  o.color = float4(acc, 1.0);
+  return o;
+}

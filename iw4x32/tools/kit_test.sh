@@ -252,9 +252,10 @@ for IMPL in "${IMPLS[@]}"; do
     P=$(sed -n 's/^PLAYERS = \([0-9]*\).*/\1/p' "$KIT0/files/iw4x32.py")
     Q=$(sed -n 's/^\$Players = \([0-9]*\).*/\1/p' "$KIT0/files/iw4x32.ps1")
     [ -n "$P" ] && [ "$P" = "$Q" ] && ok "host: both launchers host $P players" || bad "host: iw4x32.py PLAYERS=$P but iw4x32.ps1 Players=$Q"
-    # IW4x-32 x64: PLAYERS is the DLL's slot count (Game::MAX_CLIENTS) - the kit must host exactly what the dll holds.
+    # IW4x-32 x64: the DLL's tables have room for up to its PLAYERS (Game::MAX_CLIENTS) and are laid
+    # out for the server's own slot count - the kit hosts 32 and must never offer more than the dll holds.
     D=$(grep -m1 -oE 'PLAYERS = [0-9]+' "$(dirname "$KIT_SRC")/../src/Game/IW4x32X64Engine.hpp" 2>/dev/null | grep -oE '[0-9]+')
-    [ -z "$D" ] || [ "$P" = "$D" ] && ok "host: PLAYERS = $P is the DLL's slot count" || bad "host: PLAYERS=$P but the x64 engine tables hold $D"
+    [ -z "$D" ] || [ "$P" -le "$D" ] && ok "host: PLAYERS = $P fits the DLL's tables ($D)" || bad "host: PLAYERS=$P but the x64 engine tables hold only $D"
     has "$R/4.out" "sv_maxclients $P" "server: $P slots"
     has "$R/4.out" "party_maxplayers $P" "server: party_maxplayers follows the slots"
     has "$R/4.out" "IW4x-32 server - $P players" "server: the label says $P players"

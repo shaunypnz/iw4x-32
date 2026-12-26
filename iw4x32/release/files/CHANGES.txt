@@ -1,3 +1,7 @@
+v3.6-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
+    - New packed earth on Rust and forest soil on Estate, four times the width and height of the originals (Vulkan)
+    - A first start on a screen size the game does not list now picks the largest one that fits
+
 v3.5-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
     - Full ray tracing is much faster: 34 to 73% more frames per second at 1080p on an RX 9070, in five views on Rust and Estate
     - No more ghosting on your gun: ray-traced shadows on it no longer trail behind when it moves

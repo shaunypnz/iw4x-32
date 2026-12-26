@@ -31,6 +31,7 @@ namespace Components
 
     volatile long g_Deaths = 0, g_Started = 0;
     long g_LastDeaths = 0;
+    bool g_Watching = false;
 
     using Obituary_t = void (*)(int localClientNum, const int* death, unsigned int weaponKey);
     using Acquire_t = int (*)(int a1, int a2, int ownerNum, char a4, char a5, int a6, const int* a7);
@@ -79,6 +80,17 @@ namespace Components
 
     void Report()
     {
+      // Once we sit in a live match, say so with the counters at zero. Without this a
+      // run whose bots never score (the Wine harness at few bots: no frag in minutes) is
+      // indistinguishable, from the console alone, from a probe whose hooks never armed.
+      // "watching" never matches a deaths=[1-9] gate: an honest zero is not a pass.
+      if (!g_Watching && Game::CL_GetLocalClientConnectionState(0) == Game::CA_ACTIVE)
+      {
+        g_Watching = true;
+        const auto* enable = Game::Dvar_FindVar("ragdoll_enable");
+        Logger::Print("IW4X32_RAGDOLL;watching;deaths=0;started=0;simulating={};enabled={}\n",
+                      Simulating(), enable ? static_cast<long>(enable->current.enabled) : -1);
+      }
       const long deaths = g_Deaths;
       if (deaths == 0 || deaths == g_LastDeaths)
         return;

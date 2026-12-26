@@ -45,6 +45,13 @@ namespace Components
 
     using ShadowMapCreate_t = void (*)(int index, short edge, short count, void* out);
 
+    // What the game last CREATED (the stub below runs at renderer start and at every vid_restart). -1 until
+    // the first map exists, so the beat says nothing about a renderer that made no sun map; a dvar the page
+    // changed but Apply has not restarted yet must not make the line claim a bigger map than the one live.
+    int CreatedLevel = -1;
+    int CreatedEdge = 0;
+    int CreatedCount = 0;
+
     // The exe this was read off (iw4x_x64.exe): refuse to patch anything else.
     bool PatchSitesLookStock()
     {
@@ -72,6 +79,19 @@ namespace Components
     return edge > 0 ? edge : STOCK_EDGE;
   }
 
+  namespace
+  {
+    // The one line about the sun map that is live right now. Level 3's map is real; its PCSS pass is not
+    // dispatched yet, and the line says so rather than promising a softer shadow the player will not see.
+    void PrintMarker()
+    {
+      Logger::Print("IW4X32_SHADOW;level={};sun_map={}x{};{}\n", CreatedLevel, CreatedEdge,
+                    CreatedEdge * CreatedCount,
+                    CreatedLevel >= 3 ? "pcss=not-dispatched (4096 map, the game's own filter)"
+                                      : (CreatedLevel > 0 ? "filter=game" : "stock"));
+    }
+  }
+
   // Runs where the game creates the sun map, so the level is read when the renderer starts (after the
   // command line and the config were applied) and again at every vid_restart: the map and the per-frame
   // edge always agree, because both are set here, together, before the map exists.
@@ -83,15 +103,34 @@ namespace Components
     Utils::Hook::Set<std::uint32_t>(SUN_SETUP_EDGE + 2, static_cast<std::uint32_t>(want));
     edge = static_cast<short>(want);
 
-    Logger::Print("IW4X32_SHADOW;level={};sun_map={}x{};{}\n", level, want, want * count,
-                  level >= 3 ? "pcss=not-dispatched (4096 map, the game's own filter)"
-                             : (level > 0 ? "filter=game" : "stock"));
+    CreatedLevel = level;
+    CreatedEdge = want;
+    CreatedCount = count;
+    PrintMarker();
 
     reinterpret_cast<ShadowMapCreate_t>(SHADOW_MAP_CREATE)(index, edge, count, out);
   }
 
   void IW4x32SunShadow::DrawSceneStub(const int client, int* scene, void* viewParms, void* lodParms)
   {
+    // Beat the marker again every 30 s. The live test harness judges the client console from its LAST 400 KB
+    // (fetch_console_raw tails it), and the Vulkan renderer's own start-up log runs past that before the first
+    // map finishes loading: measured 2026-12-26 (t1798261396), a level-3 marker printed at byte 9.5 K of a
+    // 1.9 MB log read as "no line matches" for a run whose map was really 4096x8192. A line nobody can read
+    // is a line that did not print - the same cure IW4x32GraphicsMenu.cpp documents for the same window. This
+    // stub runs once per frame whether r_movingShadows is on or off, so it is the beat's clock; it repeats
+    // what was CREATED, not what the dvar now says, so an un-applied change cannot fake the line.
+    if (CreatedEdge > 0)
+    {
+      static auto lastBeat = std::chrono::steady_clock::time_point{};
+      const auto now = std::chrono::steady_clock::now();
+      if (now - lastBeat >= std::chrono::seconds(30))
+      {
+        lastBeat = now;
+        PrintMarker();
+      }
+    }
+
     const auto* world = *reinterpret_cast<const char* const*>(WORLD);
     auto* const frame = *reinterpret_cast<char* const*>(FRAME_DATA);
     if (world && frame && MovingShadows.get<int>() && IW4x32Vk::Vulkan()) // an upgrade: Vulkan only
