@@ -12,6 +12,7 @@
 extern "C"
 {
 #include "vkrender.h"
+int vk_target_device_lost(void); // backend/vk_target.h, whose types stay out of this file
 // IW4x-32: the ray-tracing module's policy door (r_rtEffects, the caps answer) - vk_rt.h is the
 // mirror's plain-C header and vk_rt_vk.h the device probe's; neither pulls a Vulkan type in.
 #include "vk_rt.h"
@@ -89,6 +90,7 @@ namespace Components
                       "{} - using {}\n", RShadowQuality.get<int>(), RShadowQualityCmdLine, RShadowQualityCmdLine);
         RShadowQuality.set(RShadowQualityCmdLine);
       }
+      RShadowQualityCmdLine = -1; // once, at the start: what the player picks in the menu later is theirs
 
       return RShadowQuality.get<int>();
     }
@@ -294,8 +296,11 @@ namespace Components
   // Initializes renderer variables and sets up a loop to check connection state and call rendering functions.
   void IW4x32Vk::Init()
   {
+    // All three are DVAR_ARCHIVE: a config read before this point has already made them with `seta`, and the engine's
+    // Dvar_Reregister (0x140284FC0) puts such a dvar back to its default when it is registered without the flag. The
+    // choice made in the menu then lasted for that one restart and was lost at the next start.
     RBackend = Dvar::Register<const char*>(
-      "r_backend", BACKENDS[0], Game::DVAR_NONE,
+      "r_backend", BACKENDS[0], Game::DVAR_ARCHIVE,
       "Renderer: d3d9, or vulkan for the IW4x-32 Vulkan renderer");
     RBackendUp = true;
 
@@ -303,7 +308,7 @@ namespace Components
     // level is handed to the renderer as a question (vkrender_shadow_quality), not a push: the game
     // applies its own command line after this DLL was loaded, so the renderer must ask, not be told.
     RShadowQuality = Dvar::Register<int>(
-      "r_shadowQuality", 0, 0, 3, Game::DVAR_NONE,
+      "r_shadowQuality", 0, 0, 3, Game::DVAR_ARCHIVE,
       "Sun shadow quality: 0 stock map and hard edge, 1 2048 PCF, 2 4096 PCF, 3 4096 PCSS "
       "(the PCSS pass draws with the Vulkan renderer's shadow step, not before)");
     RShadowQualityUp = true;
@@ -312,7 +317,7 @@ namespace Components
     // ray-traced sun shadows (1), AO (2) and reflections (4). Where the GPU has no ray queries the
     // answer is feat/x64-modern-lighting whatever the bits say - the console line at device
     // creation says which world this start lives in.
-    RRtEffects = Dvar::Register<int>("r_rtEffects", 0, 0, 7, Game::DVAR_NONE, "Ray-traced effects: bit 0 sun shadows, 1 ambient occlusion, 2 reflections; 0 = the modern lighting path (stock look)");
+    RRtEffects = Dvar::Register<int>("r_rtEffects", 0, 0, 7, Game::DVAR_ARCHIVE, "Ray-traced effects: bit 0 sun shadows, 1 ambient occlusion, 2 reflections; 0 = the modern lighting path (stock look)");
     RRtEffectsUp = true;
     IW4x32VkRtAsk(); // IW4x-32: defaults in - asked 0, no device yet: the policy starts stock
 
@@ -341,6 +346,18 @@ namespace Components
 
     Scheduler::Loop([]
     {
+      // The renderer cannot come back from this one, and closing the normal way waits for a renderer that is gone:
+      // the picture would stand still for good, over a game that runs on. So: say what happened, and end.
+      if (vk_target_device_lost())
+      {
+        Logger::Print("r_backend: the graphics driver reset the card - the game has to close\n");
+        MessageBoxA(nullptr, "The graphics driver stopped working and was reset, so the game has to close.\n\n"
+                             "Start it again to go on. If this keeps happening, turn ray tracing down in the graphics "
+                             "menu, or start IW4x-32 with DirectX 9.",
+                    "IW4x-32", MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+        TerminateProcess(GetCurrentProcess(), 1);
+      }
+
       const bool inMatch = Game::CL_GetLocalClientConnectionState(0) == Game::CA_ACTIVE;
 
       vkwin_frame_ingame(inMatch ? 1 : 0);
@@ -419,8 +436,7 @@ namespace Components
       if (level <= 0)
         Logger::Print("r_shadowQuality: 0 - the game's own sun shadow (stock)\n");
       else
-        Logger::Print("r_shadowQuality: {} - sun map {} texels, penumbra clamp {} - the renderer's "
-                      "sun-shadow step does not draw in this build yet, so the frame is the stock one\n",
+        Logger::Print("r_shadowQuality: {} - sun map {} texels, penumbra clamp {} (drawn with r_backend vulkan)\n",
                       level, IW4x32Lighting::ShadowEdgeFor(level), IW4x32Lighting::ShadowMaxTexelsFor(level));
     }
 

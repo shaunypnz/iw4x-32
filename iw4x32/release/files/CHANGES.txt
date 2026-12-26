@@ -1,3 +1,15 @@
+v3.5-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
+    - Full ray tracing is much faster: 34 to 73% more frames per second at 1080p on an RX 9070, in five views on Rust and Estate
+    - No more ghosting on your gun: ray-traced shadows on it no longer trail behind when it moves
+    - New sand and the first HD desert bushes for Rust (Vulkan)
+    - Boulders, cliffs, dirt and some walls in HD are calmer: they were much harsher than the originals
+    - The Detail setting starts on High with Vulkan, so the ground no longer smears when you look along it
+    - The renderer, shadow quality and ray tracing you pick are kept after a restart
+    - Minimising the game no longer makes Vulkan slow, and a graphics driver crash now closes the game with a message
+    - Linux: closing the game no longer closes an IW4x-32 server running on the same PC
+    - Bots no longer act on what they saw in their last life
+    - Servers: long map rotations from the host menu are no longer dropped; an update that breaks off is finished at the next start
+
 v3.4-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
     - 14 more HD textures for Rust: shipping containers inside and out, cliffs, boulders, cracked mud, broken ground, boarded walls (Vulkan, on by default; other maps that use them get them too)
     - Ray tracing is faster: full ray tracing at 3072x1728 on an RX 9070 went from 124 to 153 fps on Rust and from 49 to 63 on Estate

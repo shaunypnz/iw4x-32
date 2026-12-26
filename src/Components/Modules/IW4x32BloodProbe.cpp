@@ -74,12 +74,6 @@ namespace Components
              reinterpret_cast<std::uintptr_t>(p) < 0x7FFFFFFFFFFF;
     }
 
-    // Returns the name of the effect definition if the provided definition is readable.
-    const char* DefName(const void* def)
-    {
-      return Readable(def) ? static_cast<const Game::FxEffectDef*>(def)->name : nullptr;
-    }
-
     // Returns the effect definition's name if it is readable, otherwise it returns a hyphen string.
     const char* SafeName(const Game::FxEffectDef* def)
     {
@@ -220,8 +214,8 @@ namespace Components
           Logger::Print("|{}", SafeName(entry.flesh[col]));
         Logger::Print("\n");
       }
-      Logger::Print("IW4X32_BLOOD;noblood_fx={};gore_fx={}\n", DefName(*reinterpret_cast<void* const*>(NOBLOOD_FX)),
-                    DefName(*reinterpret_cast<void* const*>(GORE_FX)));
+      Logger::Print("IW4X32_BLOOD;noblood_fx={};gore_fx={}\n", SafeName(*reinterpret_cast<const Game::FxEffectDef* const*>(NOBLOOD_FX)),
+                    SafeName(*reinterpret_cast<const Game::FxEffectDef* const*>(GORE_FX)));
     }
 
     // Logs various blood effect statistics if the hit count has changed, and also logs specific no-effect weapon

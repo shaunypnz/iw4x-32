@@ -78,11 +78,9 @@ namespace Components
         }
 
         const std::size_t eq = info.find('=', pos);
-        char delim = '\\';
         if (eq != std::string_view::npos && eq < keyEnd)
         {
           keyEnd = eq; // "key=value": the key ends at the '=', not at a backslash
-          delim = '=';
         }
 
         const std::size_t valueStart = keyEnd + 1; // past the delimiter
@@ -93,8 +91,6 @@ namespace Components
           // engine only pairs a key with a value when a closing backslash or the end follows -
           // accept the tail and stop the scan either way.
           valueEnd = info.size();
-          const bool tail = keyEnd + 1 < delim + info.size() || true;
-          (void)tail;
           if (KeyMatches(info.substr(pos, keyEnd - pos), key))
           {
             out.assign(info.substr(valueStart, valueEnd - valueStart));
@@ -143,11 +139,11 @@ namespace Components
       }
 
       // The certificate must bind the very xuid the client claims. The client writes its SteamID
-      // with %llX (upper case) and the certificate stores 16 lower-case hex (pki.md), so the
-      // compare is case aside - but nothing else: a certificate for another player, or a claim
+      // with %llX (upper case, no leading zeros: a Steam account has 15 digits) and the certificate
+      // stores 16 lower-case hex (pki.md), so the compare is zeros and case aside - but nothing else: a certificate for another player, or a claim
       // that is not an id at all, joins public, never as a stranger's identity.
       std::string claimed;
-      if (!InfoValue(connectInfo, "xuid", claimed) || claimed.size() != 16)
+      if (!InfoValue(connectInfo, "xuid", claimed) || claimed.empty() || claimed.size() > 16)
       {
         join.Why = "xuid";
         return join;
@@ -161,6 +157,7 @@ namespace Components
         }
       }
 
+      claimed.insert(0, 16 - claimed.size(), '0');
       if (ToLowerHex(claimed) != leaf.Xuid)
       {
         join.Why = "xuid";

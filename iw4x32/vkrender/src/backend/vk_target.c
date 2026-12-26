@@ -801,6 +801,23 @@ static int resolve_commands(struct vk_target* t, struct vk_res* res)
   return 1;
 }
 
+// IW4x-32: the driver reset the card, or it was taken away. Nothing this device made can be used again: every later
+// frame is refused, the picture stands still and the game runs on behind it. The game asks and says so (IW4x32Vk.cpp).
+static volatile long g_deviceLost;
+
+static void note_lost(VkResult r)
+{
+  if (r == VK_ERROR_DEVICE_LOST)
+  {
+    g_deviceLost = 1;
+  }
+}
+
+int vk_target_device_lost(void)
+{
+  return g_deviceLost != 0;
+}
+
 // Creates a Vulkan fence object if one is not already provided.
 static int make_fence(struct vk_target* t, VkFence* fence)
 {
@@ -836,6 +853,7 @@ static int fence_done(struct vk_target* t, VkFence fence, int* pending)
   t->cost.waitUs += vk_target_now_us() - from;
   if (r != VK_SUCCESS)
   {
+    note_lost(r);
     refuse("vkWaitForFences answered %d for a frame", (int)r);
     return 0;
   }
@@ -1216,6 +1234,7 @@ static int submit_now(struct vk_target* t, int wait, char* why, size_t whySize)
   if (r != VK_SUCCESS)
   {
     t->c.badSubmits++;
+    note_lost(r);
     refuse("vkQueueSubmit answered %d", (int)r);
     if (why && whySize)
     {
@@ -3182,6 +3201,7 @@ int vk_target_blit_to(VkImage dst, u32 index, u32 dstW, u32 dstH, VkSemaphore* d
     vk_res_queue_unlock();
     t->c.submits++;
     ok = r == VK_SUCCESS;
+    note_lost(r);
     if (ok)
     {
       bs->pending = 1;

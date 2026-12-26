@@ -14,6 +14,8 @@ const SIGHT_RANGE: f32 = 6000.0;
 const FOV_HALF: f32 = 70.0;
 const REACH_XY: f32 = 40.0;
 const STUCK_MS: i32 = 1800;
+/// a bot not asked for this long was dead, or the map started over: nothing it remembers is true any more
+const AWAY_MS: i32 = 500;
 /// A* expansion cap per route: a long map route (~300 waypoints) fits several times over
 const ROUTE_BUDGET: usize = 4096;
 /// sight traces one bot may ask for in one expensive think
@@ -23,7 +25,7 @@ pub type TraceFn = extern "C" fn(start: *const f32, end: *const f32, pass_client
 
 #[derive(Clone, Default)]
 struct Bot {
-    alive_since: i32,
+    last_think: Option<i32>,
     path: Vec<usize>,
     path_i: usize,
     target: Option<i32>,
@@ -86,7 +88,11 @@ impl Brain {
             *b = Bot { rng: b.rng, ..Bot::default() };
             return BotCmd::default();
         }
-        if b.alive_since == 0 { b.alive_since = v.server_time; b.last_pos = v.origin; b.last_pos_at = v.server_time; }
+        // The game does not ask for a dead bot at all, so a new life shows only as a gap (or as a clock that went back).
+        if !b.last_think.is_some_and(|t| (0..=AWAY_MS).contains(&v.server_time.wrapping_sub(t))) {
+            *b = Bot { rng: b.rng, last_pos: v.origin, last_pos_at: v.server_time, ..Bot::default() };
+        }
+        b.last_think = Some(v.server_time);
         let mut cmd = BotCmd::default();
         cmd.angles = v.view_angles;
 
@@ -151,6 +157,7 @@ impl Brain {
             cmd.right = (side * 90) as i8;
             cmd.forward = if dist(v.eye, e.head) > 900.0 { 60 } else { 0 };
             b.last_cmd = cmd;
+            b.last_pos = v.origin; b.last_pos_at = v.server_time; // standing in a fight is not being stuck
             return cmd;
         }
         if v.clip <= 0 && v.stock > 0 { cmd.buttons |= BUTTON_RELOAD; }

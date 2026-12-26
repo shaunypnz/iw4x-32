@@ -960,6 +960,14 @@ static int frame_build(struct vk_frame* f, void* hwnd)
     wsi_count_refusal(f);
     return 0;
   }
+  /* A minimised window has no area on Windows, and no swap chain can be made for it. That is no refusal of this
+   * display: counted as one, five seconds behind another window sent every later frame of the run through GDI. */
+  if (!caps.maxImageExtent.width || !caps.maxImageExtent.height)
+  {
+    refuse(f, "the game's window is minimised");
+    f->attempts = 0; /* asked again next frame, so that the picture is there when the window is */
+    return 0;
+  }
   if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
   {
     refuse(f, "the window's swap chain images cannot be a blit destination");

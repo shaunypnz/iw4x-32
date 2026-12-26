@@ -524,6 +524,70 @@ namespace Components
     // prints where the main thread is. A stalled or spinning server says where it is instead of vanishing.
     volatile LONG g_Frames = 0;
     HANDLE g_MainThread = nullptr;
+    volatile LONG g_MainFrames = 0; // the game's own loop: it turns without a map too
+
+    // The processor time this process has used, in milliseconds.
+    std::uint64_t ProcessCpuMs()
+    {
+      FILETIME a, b, k{}, u{};
+      GetProcessTimes(GetCurrentProcess(), &a, &b, &k, &u);
+      return ((static_cast<std::uint64_t>(k.dwHighDateTime) << 32 | k.dwLowDateTime) +
+              (static_cast<std::uint64_t>(u.dwHighDateTime) << 32 | u.dwLowDateTime)) / 10000;
+    }
+
+    // Where every other thread of this process is.
+    void ReportThreads()
+    {
+      const auto snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+      if (snap == INVALID_HANDLE_VALUE) return;
+      THREADENTRY32 te{sizeof(te)};
+      for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te))
+      {
+        if (te.th32OwnerProcessID != GetCurrentProcessId() || te.th32ThreadID == GetCurrentThreadId()) continue;
+        const auto h = OpenThread(THREAD_GET_CONTEXT | THREAD_SUSPEND_RESUME, FALSE, te.th32ThreadID);
+        if (!h) continue;
+        CONTEXT c{};
+        c.ContextFlags = CONTEXT_FULL;
+        if (SuspendThread(h) != static_cast<DWORD>(-1))
+        {
+          const bool got = GetThreadContext(h, &c) != FALSE;
+          ResumeThread(h); // before printing: the thread may hold a lock the printing needs
+          if (got)
+          {
+            Out("iw4x32: thread %lu rip %llX rsp %llX\n", te.th32ThreadID, c.Rip, c.Rsp);
+            PrintStackCode(reinterpret_cast<const std::uint64_t*>(c.Rsp));
+          }
+        }
+        CloseHandle(h);
+      }
+      CloseHandle(snap);
+    }
+
+    // A dedicated server that stopped before its first frame (one run on 2026-12-26: silent, no processor time, no
+    // map; not seen again in 228 starts, cause not proven) never comes back by itself. A slow start uses the processor and is left alone. After a
+    // minute of nothing it says where every thread is; after another it ends, so that whatever runs it starts it anew.
+    // Returns true while the start is still being watched.
+    bool WatchStart()
+    {
+      static std::uint64_t used = 0;
+      static int idle = 0;
+      if (!Dedicated::IsEnabled() || g_MainFrames) return false;
+
+      const auto now = ProcessCpuMs();
+      idle = now - used < 20 ? idle + 1 : 0; // called once a second
+      used = now;
+      if (idle == 60)
+      {
+        Out("iw4x32: this server stopped while starting, 60 s without a sign of life\n");
+        ReportThreads();
+      }
+      if (idle >= 120)
+      {
+        Out("iw4x32: still nothing - ending, so that it can be started again\n");
+        TerminateProcess(GetCurrentProcess(), 3); // no clean exit: that waits for the threads that are stuck
+      }
+      return true;
+    }
 
     // Periodically checks client connection status and reports thread context when the game appears stalled.
     DWORD WINAPI Watchdog(LPVOID)
@@ -533,6 +597,7 @@ namespace Components
       while (reports < 12)
       {
         Sleep(1000);
+        if (WatchStart()) continue;
         const auto now = g_Frames;
         if (now == 0) continue;           // not running frames yet
         if (++beat % 10 == 0 && Dedicated::IsEnabled())
@@ -947,6 +1012,7 @@ namespace Components
     DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_MainThread, 0, FALSE, DUPLICATE_SAME_ACCESS);
     Scheduler::Loop([] { InterlockedIncrement(&g_Frames); },
                     Dedicated::IsEnabled() ? Scheduler::Pipeline::SERVER : Scheduler::Pipeline::CLIENT);
+    Scheduler::Loop([] { InterlockedIncrement(&g_MainFrames); }, Scheduler::Pipeline::MAIN);
     CreateThread(nullptr, 0, Watchdog, nullptr, 0, nullptr);
     if (const auto* sampler = std::strstr(GetCommandLineA(), "iw4x32_sampler "))
     {
@@ -962,6 +1028,12 @@ namespace Components
       // IW4x-32: the x64 client's console into client.log next to the game (the live test reads it). Under
       // `wine explorer /desktop=` the game's -stdout never reaches the shell, and logfile 1 writes nothing here.
       // a raw handle, no CRT lock: the fault logger writes through it from the exception handler too
+      // One old log is kept: appended to for ever, it grew by megabytes with every match played.
+      WIN32_FILE_ATTRIBUTE_DATA had{};
+      if (GetFileAttributesExA("client.log", GetFileExInfoStandard, &had) && (had.nFileSizeHigh || had.nFileSizeLow > 16u * 1024 * 1024))
+      {
+        MoveFileExA("client.log", "client.old.log", MOVEFILE_REPLACE_EXISTING);
+      }
       g_ClientLog = CreateFileA("client.log", FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                 nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
       if (g_ClientLog == INVALID_HANDLE_VALUE)

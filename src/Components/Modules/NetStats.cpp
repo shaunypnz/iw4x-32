@@ -161,6 +161,18 @@ namespace Components
       return;
     }
 
+    // A new connection counts from the start again: nothing of this sample can be compared with the one before.
+    //
+    if (Data.netchanSequence < SampleSequence || Data.netchanDropped < SampleDropped)
+    {
+      SampleStart = now;
+      SampleDropped = Data.netchanDropped;
+      SampleSequence = Data.netchanSequence;
+      SampleSnapshots = 0;
+      SampleDrops = 0;
+      return;
+    }
+
     if (now - SampleStart < SAMPLE_WINDOW_MS)
     {
       return;
@@ -172,8 +184,7 @@ namespace Components
 
     // The netchan counts a packet lost when the sequence number of the next one is
     // higher than its own successor, so the packets it accounted for are the ones
-    // that arrived plus the ones it missed. The count restarts on connect, which is
-    // what the unsigned difference takes care of.
+    // that arrived plus the ones it missed.
     //
     const auto dropped = static_cast<unsigned int>(Data.netchanDropped - SampleDropped);
     const auto received = static_cast<unsigned int>(Data.netchanSequence - SampleSequence);

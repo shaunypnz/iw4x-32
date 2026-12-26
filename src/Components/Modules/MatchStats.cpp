@@ -1,4 +1,5 @@
 #include "MatchStats.hpp"
+#include "JsonText.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -194,7 +195,9 @@ namespace Components
       return;
     }
 
-    MatchstatsDvar = Dvar::Register<int>(name.c_str(), def, min, max, Game::DVAR_ARCHIVE,
+    // The engine keeps the name's address, not a copy (Dvar_RegisterNew, 0x140284790), so it must be a literal: the
+    // parsed string is gone when this returns, and the config then saved the setting under whatever took its place.
+    MatchstatsDvar = Dvar::Register<int>("iw4x32_matchstats", def, min, max, Game::DVAR_ARCHIVE,
       "Record every match on this server into a JSON file under iw4x32_matchstats_dir "
       "(dedicated only; see iw4x32/tools/matchstats_html.py for the stats page)");
 
@@ -207,7 +210,7 @@ namespace Components
       MatchstatsDvar = Dvar::Var();
       return;
     }
-    MatchstatsDirDvar = Dvar::Register<const char*>(dirName.c_str(), dirDefault.c_str(),
+    MatchstatsDirDvar = Dvar::Register<const char*>("iw4x32_matchstats_dir", dirDefault.c_str(),
       Game::DVAR_ARCHIVE,
       "Folder (under the server homepath) match records are written to");
 
@@ -512,28 +515,7 @@ namespace Components
   void MatchStats::JsonEscape(const std::string& text, std::string& out)
   {
     out.push_back('"');
-    for (const char c : text)
-    {
-      switch (c)
-      {
-        case '"': out += "\\\""; break;
-        case '\\': out += "\\\\"; break;
-        case '\n': out += "\\n"; break;
-        case '\r': out += "\\r"; break;
-        case '\t': out += "\\t"; break;
-        default:
-          if (static_cast<unsigned char>(c) < 0x20)
-          {
-            char buf[8];
-            _snprintf_s(buf, sizeof(buf), _TRUNCATE, "\\u%04x", static_cast<unsigned char>(c));
-            out += buf;
-          }
-          else
-          {
-            out.push_back(c);
-          }
-      }
-    }
+    JsonText::Escape(text, out);
     out.push_back('"');
   }
 

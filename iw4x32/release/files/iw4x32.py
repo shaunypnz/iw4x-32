@@ -690,6 +690,8 @@ def update_kit(m):
     """every file of the release whose SHA-256 differs: download all, check all, then swap them in"""
     skip = set(m.get("legacy") or []) - {"files/iw4x.dll"}   # "legacy" only keeps the 32-bit launchers off the x64 dll
     todo = [p for p, h in m["files"].items() if p not in skip and sha(os.path.join(KIT, p)) != h]
+    todo.sort(key=lambda p: p == "README.txt")           # it says which version this is: last, so that a swap that
+                                                         # breaks off half way is done again at the next start
     say(f"IW4x-32 {m['version']}: downloading {len(todo)} file(s) ...")
     os.makedirs(FILES, exist_ok=True)
     stage = tempfile.mkdtemp(prefix=".update-", dir=FILES)
@@ -1187,7 +1189,8 @@ def is_game_exe(name):
 def leftovers():
     """[(pid, name)] of this game's processes: the game, its crash reporter, wineserver, Proton's container and Steam's
     reaper - all carry MW2's AppId or Proton prefix (environment, or the reaper's command line), or run in this game
-    folder. Never a dedicated server, never Steam itself, never this launcher."""
+    folder. Never a dedicated server or anything in its Wine prefix (its wineserver and Wine's helpers do not say what
+    they serve, and it dies with them), never Steam itself, never this launcher."""
     appid, compat = steam_app() if GAME and "/steamapps/common/" in GAME else (None, None)
     ids = {"10190", appid or "10190"}
     envs = {f"{k}={i}".encode() for k in ("SteamAppId", "SteamGameId") for i in ids}
@@ -1201,7 +1204,7 @@ def leftovers():
         except (OSError, ValueError, IndexError):
             break
     game = os.path.realpath(GAME) if GAME else None
-    out = []
+    out, hosted = [], set()
     for d in os.listdir("/proc"):
         if not d.isdigit() or int(d) in skip:
             continue
@@ -1214,11 +1217,16 @@ def leftovers():
             here = game and os.path.realpath(f"/proc/{d}/cwd") == game
         except OSError:
             continue
+        prefix = next((e for e in env if e.startswith(b"WINEPREFIX=")), b"")   # b"": ~/.wine
+        if "-dedicated" in cmd:
+            hosted.add(prefix)
         if not cmd or "-dedicated" in cmd or name in ("steam", "steamwebhelper"):
             continue
         if env & envs or re.search(r"\bAppId=(%s)\b" % "|".join(ids), cmd) or (here and name.lower().endswith((".exe", ".ex"))):
-            out.append((int(d), name))
-    return out
+            out.append((int(d), name, prefix))
+    helper = re.compile(r"wineserver|.*\.exe?$", re.I)
+    return [(pid, name) for pid, name, prefix in out
+            if prefix not in hosted or is_game_exe(name) or not helper.match(name)]
 
 
 def kill_procs(procs):
@@ -1709,6 +1717,45 @@ def self_test():
     # ---- uninstall ---------------------------------------------------------------------------------------------
     out, rc = run_kit("--uninstall", k=gk)
     gate(rc == 0 and rd(os.path.join(game, "iw4x.dll")) == OFF, "uninstall: the official x64 dll is back", out)
+
+    # ---- an update that breaks off half way: the version marker is not in yet, so the next start does it again --------
+    ver_tree("rel106", "v9.106-" + REV, wrong=True)
+    stuck, kept = os.path.join(gk, "files", "CHANGES.txt"), os.path.join(t, "changes-kept.txt")
+    os.replace(stuck, kept)
+    os.makedirs(os.path.join(stuck, "in-the-way"))        # a folder of that name: this one file cannot be swapped in
+    out, rc = pub(gen("rel106", "v9.106-" + REV))
+    half = installed_version(gk)
+    shutil.rmtree(stuck)
+    os.replace(kept, stuck)
+    out2, rc = pub(gen("rel106", "v9.106-" + REV))
+    gate(half == "v9.104-" + REV and installed_version(gk) == "v9.106-" + REV and rd(stuck).endswith(b"changed\r\n"),
+         "update: one that breaks off half way does not count as installed, the next start finishes it",
+         f"after the broken one: {half}\n" + out + out2)
+
+    # ---- closing what a crash left behind: never a server hosted on this PC, nor Wine's helpers it needs -------------
+    global GAME
+    old, GAME, procs = GAME, game, {}
+    def stand_in(who, name, prefix, script="read x"):     # a shell under another name, waiting for its input to end
+        exe = os.path.join(t, "ps-" + who, name)
+        os.makedirs(os.path.dirname(exe))
+        shutil.copy2(os.path.realpath("/bin/sh"), exe)
+        procs[who] = subprocess.Popen([exe, "-c", script], stdin=subprocess.PIPE,
+                                      env={"WINEPREFIX": os.path.join(t, prefix), "SteamAppId": "10190"})
+    try:
+        stand_in("wineserver of the game", "wineserver", "pfx-game")
+        stand_in("wineserver of the server", "wineserver", "pfx-server")
+        stand_in("helper of the server", "services.exe", "pfx-server")
+        stand_in("server", "iw4x.exe", "pfx-server", "read x; : -dedicated")
+        time.sleep(0.3)
+        seen = {pid for pid, _ in leftovers()}
+        hit = sorted(w for w, p in procs.items() if p.pid in seen)
+        gate(hit == ["wineserver of the game"],
+             "leftovers: the game's own wineserver is closed, a hosted server and its Wine helpers are not", str(hit))
+    finally:
+        GAME = old
+        for p in procs.values():
+            p.kill()
+            p.wait()
 
     print(f"\nself-test: {won[0]} passed, {won[1]} failed  (tree: {t})")
     srv.shutdown()

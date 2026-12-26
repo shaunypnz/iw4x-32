@@ -70,11 +70,11 @@ namespace Components
       }
       if (DroppedInWindow)
       {
-        Logger::Print(Game::CON_CHANNEL_NETWORK, "Oob: dropped %d queries in the last second\n", DroppedInWindow);
+        Logger::Print(Game::CON_CHANNEL_NETWORK, "Oob: dropped {} queries in the last second\n", DroppedInWindow);
       }
       if (AnsweredInWindow)
       {
-        Logger::Print(Game::CON_CHANNEL_NETWORK, "Oob: answered %d playlist requests in the last second\n", AnsweredInWindow);
+        Logger::Print(Game::CON_CHANNEL_NETWORK, "Oob: answered {} playlist requests in the last second\n", AnsweredInWindow);
       }
       NoteWindowStart = static_cast<int>(nowMs);
       DroppedInWindow = 0;
@@ -126,7 +126,7 @@ namespace Components
     //   0x1464EA290  the 1024-entry table (the walk CMP EBX,0x400 / ADD RDI,0x40 at
     //                0x140236B98/0x140236B85), stride 0x40 (the slot scale shl 6 at 0x140236C18
     //                and 0x140235DFB). Entry layout as SV_GetChallenge itself writes it:
-    //                +0x00 netadr (its 4 IPv4 bytes first), +0x14 the challenge
+    //                +0x00 netadr (its type, the 4 IPv4 bytes at +0x04), +0x14 the challenge
     //                (two rand()s XORed, 0x140236BDA), +0x1c the serverTime the challenge was
     //                handed out at - written on EVERY issue path, new slot and reused slot, at
     //                0x140236C3D - , +0x24 0 at issue (0x140236BF5) and the elapsed serverTime of
@@ -263,7 +263,7 @@ namespace Components
     for (auto slot = 0; slot < ChallengeSlots; ++slot)
     {
       const auto* entry = ChallengeTable + static_cast<std::ptrdiff_t>(slot) * ChallengeStride;
-      const auto entryIp = *reinterpret_cast<const volatile std::uint32_t*>(entry);
+      const auto entryIp = *reinterpret_cast<const volatile std::uint32_t*>(entry + 4); // netadr: type, then ip
       if (entryIp != ip)
       {
         continue;

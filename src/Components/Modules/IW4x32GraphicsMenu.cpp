@@ -306,6 +306,23 @@ namespace Components
   // Archives settings variables and prints status messages periodically for testing and logging purposes.
   void IW4x32GraphicsMenu::Frame()
   {
+    // "Original" filters the ground at an angle as in 2009, which smears it, HD textures or not. The first start with
+    // Vulkan turns that up to High - once, and only from the untouched 0: what the player picks later stays.
+    if (static bool asked = false; !asked && IW4x32Vk::Vulkan())
+    {
+      asked = true;
+      Dvar::Var lifted("r_vkDetailLifted");
+      if (Dvar::Var detail("r_detailQuality"); !lifted.get<bool>() && !std::strstr(GetCommandLineA(), "r_detailQuality"))
+      {
+        lifted.set(true);
+        if (detail.get<int>() == 0)
+        {
+          detail.set(1);
+          Logger::Print("IW4X32_GFX;detail Original -> High (Options > IW4X-32 GRAPHICS changes it)\n");
+        }
+      }
+    }
+
     ApplyDetail();
 
     // Archive what the page sets, once each dvar exists (the renderer's are registered at dvar init,
@@ -367,6 +384,7 @@ namespace Components
     {
       Dvar::Register<int>("r_detailQuality", 0, 0, 2, Game::DVAR_ARCHIVE,
                           "Texture filtering and model detail distance (0: the game's own, 1: high, 2: ultra)");
+      Dvar::Register<bool>("r_vkDetailLifted", false, Game::DVAR_ARCHIVE, "The first Vulkan start raised r_detailQuality to High");
     });
 
     // "Apply now": a different renderer needs a new start of the game, the rest a renderer restart.

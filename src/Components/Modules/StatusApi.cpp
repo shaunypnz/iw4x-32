@@ -1,4 +1,5 @@
 #include "StatusApi.hpp"
+#include "JsonText.hpp"
 #include "Dvar.hpp"
 #include "Events.hpp"
 #include "Scheduler.hpp"
@@ -140,32 +141,6 @@ namespace Components
     volatile uint32_t* const GSCR_ALLOCS_FIRST = reinterpret_cast<volatile uint32_t*>(0x141F277B4);
     volatile uint32_t* const GSCR_ALLOCS_SECOND = reinterpret_cast<volatile uint32_t*>(0x141F277B8);
 
-    void JsonEscape(const char* raw, std::string& out)
-    {
-      for (const unsigned char* p = reinterpret_cast<const unsigned char*>(raw); *p; ++p)
-      {
-        switch (*p)
-        {
-        case '"': out += "\\\""; break;
-        case '\\': out += "\\\\"; break;
-        case '\n': out += "\\n"; break;
-        case '\r': out += "\\r"; break;
-        case '\t': out += "\\t"; break;
-        default:
-          if (*p < 0x20)
-          {
-            char u[8];
-            std::snprintf(u, sizeof(u), "\\u%04x", *p);
-            out += u;
-          }
-          else
-          {
-            out += static_cast<char>(*p); // bytes >= 0x20 (and any UTF-8 the name carries) pass through
-          }
-        }
-      }
-    }
-
     void AppendNumber(std::string& out, long long v)
     {
       char n[24];
@@ -183,7 +158,7 @@ namespace Components
     void AppendJsonString(std::string& out, const char* s)
     {
       out += '"';
-      JsonEscape(s ? s : "", out);
+      JsonText::Escape(s ? s : "", out);
       out += '"';
     }
 
@@ -365,10 +340,11 @@ namespace Components
       const auto deadline = ::GetTickCount64() + REQUEST_DEADLINE_MS;
       while (total < REQUEST_CAP - 1)
       {
-        const auto left = deadline - ::GetTickCount64();
-        if (left <= 0)
+        // compared first: the ticks are unsigned, so "deadline - now" past the deadline is a huge number, never <= 0
+        const auto now = ::GetTickCount64();
+        if (now >= deadline)
           break;
-        const auto leftMs = static_cast<DWORD>(left < REQUEST_DEADLINE_MS ? left : REQUEST_DEADLINE_MS);
+        const auto leftMs = static_cast<DWORD>(deadline - now);
         ::setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&leftMs), sizeof(leftMs));
         const auto n = ::recv(client, buf + total, REQUEST_CAP - 1 - total, 0);
         if (n <= 0)

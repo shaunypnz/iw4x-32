@@ -423,7 +423,9 @@ namespace Components
     //
     void CountFrame(const Clock::time_point now)
     {
-      if (state.frameCount == 0)
+      // The first call only sets the clock. Told by the clock and not by frameCount, which is 0 again after every
+      // report and stayed 0 for good: no frame was ever counted.
+      if (state.lastFrame == Clock::time_point{})
       {
         state.lastFrame = now;
         return;
@@ -673,6 +675,23 @@ namespace Components
     // both of them sites the client pipeline already has, so this adds no patch site of its
     // own and nothing a server could see.
     //
+    // The queries belong to the device that is going away, and the next one can sit at the same address.
+    //
+    Renderer::OnDeviceRecoveryBegin([]
+    {
+      for (auto& query : state.queries)
+      {
+        if (query != nullptr)
+        {
+          query->Release();
+          query = nullptr;
+        }
+      }
+
+      state.ring = false;
+      state.device = nullptr;
+    });
+
     Renderer::OnBackendFrame([](IDirect3DDevice9* device)
     {
       BackendFrame(device);

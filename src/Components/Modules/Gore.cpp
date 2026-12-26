@@ -44,7 +44,8 @@ namespace Components
     //
     const Game::dvar_t* StockBlood()
     {
-      static const Game::dvar_t* cached = Game::Dvar_FindVar("cg_blood");
+      static const Game::dvar_t* cached = nullptr;
+      if (cached == nullptr) cached = Game::Dvar_FindVar("cg_blood"); // asked before the game made it: ask again
       return cached;
     }
 
@@ -60,6 +61,7 @@ namespace Components
     struct Slot
     {
       const unsigned char* pixels; // 64*64 BGRA, GoreArt.hpp
+      Game::GfxImage* image;       // likewise; its texture goes with the device at a vid_restart
       Game::Material* material;    // created once, kept for the life of the process
       int made;                    // 0 never tried, 1 got a material, 2 the device said no
     };
@@ -67,15 +69,15 @@ namespace Components
     constexpr int TEX = 64;
 
     Slot g_art[] = {
-        {GoreArtWoundSmall, nullptr, 0},
-        {GoreArtWoundLarge, nullptr, 0},
-        {GoreArtWoundHead, nullptr, 0},
-        {GoreArtGibArm, nullptr, 0},
-        {GoreArtGibLeg, nullptr, 0},
-        {GoreArtGibHead, nullptr, 0},
-        {GoreArtStump, nullptr, 0},
-        {GoreArtBloodSpray, nullptr, 0},
-        {GoreArtBloodMist, nullptr, 0},
+        {GoreArtWoundSmall, nullptr, nullptr, 0},
+        {GoreArtWoundLarge, nullptr, nullptr, 0},
+        {GoreArtWoundHead, nullptr, nullptr, 0},
+        {GoreArtGibArm, nullptr, nullptr, 0},
+        {GoreArtGibLeg, nullptr, nullptr, 0},
+        {GoreArtGibHead, nullptr, nullptr, 0},
+        {GoreArtStump, nullptr, nullptr, 0},
+        {GoreArtBloodSpray, nullptr, nullptr, 0},
+        {GoreArtBloodMist, nullptr, nullptr, 0},
     };
     constexpr int ART_COUNT = static_cast<int>(sizeof(g_art) / sizeof(g_art[0]));
     static_assert(ART_COUNT == 9, "GoreArt.hpp must carry one array per slot");
@@ -85,7 +87,15 @@ namespace Components
       slot.made = 1;
       try
       {
-        auto* image = Materials::CreateImage(name, TEX, TEX, 1, 0x1000003, D3DFMT_A8R8G8B8);
+        auto* image = slot.image;
+        if (image == nullptr)
+        {
+          image = slot.image = Materials::CreateImage(name, TEX, TEX, 1, 0x1000003, D3DFMT_A8R8G8B8);
+        }
+        else
+        {
+          Game::Image_Setup(image, TEX, TEX, 1, 0x1000003, D3DFMT_A8R8G8B8);
+        }
         if (image != nullptr && image->texture.map != nullptr)
         {
           D3DLOCKED_RECT locked{};
@@ -99,7 +109,10 @@ namespace Components
                           src + static_cast<size_t>(row) * TEX * 4, TEX * 4);
             }
             image->texture.map->UnlockRect(0);
-            slot.material = Materials::Create(name, image);
+            if (slot.material == nullptr)
+            {
+              slot.material = Materials::Create(name, image);
+            }
           }
         }
       }
@@ -107,7 +120,7 @@ namespace Components
       {
         slot.material = nullptr;
       }
-      if (slot.material == nullptr)
+      if (slot.material == nullptr || !Materials::IsValid(slot.material))
       {
         slot.made = 2;
         Logger::Print("gore: the art {} could not be made this session - the sprites that "
@@ -118,11 +131,12 @@ namespace Components
     Game::Material* ArtGet(const int index, const char* name)
     {
       auto& slot = g_art[index];
-      if (slot.made == 0)
+      // made, but a vid_restart took the texture away (Materials drops it with the old device): fill it again
+      if (slot.made == 0 || (slot.made == 1 && !Materials::IsValid(slot.material)))
       {
         ArtMake(slot, name);
       }
-      return slot.material;
+      return slot.made == 1 ? slot.material : nullptr;
     }
 
     int ArtReady()

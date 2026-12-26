@@ -51,7 +51,9 @@ namespace Components
       std::error_code ec;
       for (std::filesystem::directory_iterator i (d, ec), e; !ec && i != e; i.increment (ec))
       {
-        const std::string f (lower (i->path ().filename ().string ()));
+        // u8string: string() throws on a name this system's own character set can't hold
+        const auto u (i->path ().filename ().u8string ());
+        const std::string f (lower (std::string (u.begin (), u.end ())));
 
         if (f.size () > 4 && f.ends_with (".iwi"))
           pack.insert (f.substr (0, f.size () - 4));

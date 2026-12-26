@@ -263,3 +263,29 @@ fn ffi_embedded_load_drives_a_bot() {
     assert_eq!(crate::iw4x32_bots_load_map_embedded(none.as_ptr()), 0);
     crate::iw4x32_bots_reset();
 }
+
+#[test]
+/// A bot that was dead (the game does not ask for it then) starts its new life from where it stands, not along the
+/// old route, and a clock that went back (a new map) does not leave it with what it saw in the future.
+fn a_new_life_forgets_the_old_one() {
+    let mut b = Brain::new();
+    b.graph = Some(Graph::parse(&csv("mp_rust")).unwrap());
+    let wps: Vec<[f32; 3]> = b.graph.as_ref().unwrap().wps.iter().map(|w| w.origin).collect();
+    let far = |p: [f32; 3]| wps.iter().copied().max_by(|a, c| dist(*a, p).total_cmp(&dist(*c, p))).unwrap();
+    for back in [false, true] {
+        let mut v = BotView { client: 3, server_time: 100_000, origin: wps[0], eye: wps[0], ..Default::default() };
+        for _ in 0..40 { let c = b.think(&v); step(&mut v, &c, 50); }
+        v.origin = far(v.origin);
+        v.eye = v.origin;
+        v.server_time = if back { 1_000 } else { v.server_time + 3_000 };
+        let near = b.graph.as_ref().unwrap().nearest(v.origin).unwrap();
+        let c = b.think(&v);
+        assert!(c.forward == 127, "the new life has a route of its own at once");
+        let routes = b.stats.routes;
+        let at = wps[near];
+        assert!(dist(at, v.origin) < 200.0);
+        for _ in 0..20 { let c = b.think(&v); step(&mut v, &c, 50); }
+        assert!(b.stats.routes <= routes + 1, "it does not wander between routes");
+        assert!(c.buttons & BUTTON_UP == 0, "and it is not stuck");
+    }
+}

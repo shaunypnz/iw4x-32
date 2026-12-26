@@ -31,7 +31,9 @@ layout(set = 0, binding = 1) uniform RtPs { vec4 rtC[256]; };
 #define C_AO rtC[248]    // ambient rays, strength, reflection strength, noise phase
 
 #define C_PREV(r) rtC[249 + (r)] // the last frame's clip x, y, w from a place relative to its eye
-#define C_PREVEYE rtC[252]       // that eye; .w: 0 = no history, 1 = the map's view, 2 = held by the viewer
+#define C_PREVEYE rtC[252]       // that eye; .w: 0 = no history, 1 = the map's view, 2 = held by the viewer (rt_held)
+
+#define C_TUNE rtC[253]          // ambient light fades from .x to .y away; leaves get one ray beyond .z; .w: frames to settle
 
 #define DYNAMIC 0xFFFFFFu // the custom index of whatever moves; the map's own carry their alpha base
 
@@ -40,6 +42,14 @@ vec3 rtAt;            // the surface itself
 float rtDist, rtNoise;
 vec4 rtOld, rtNew; // as in rtBefore; negative = not known
 ivec2 rtPixel;
+
+// The weapon in hand. It sways on the screen, so no pixel of the last frame shows the same piece of it: averaged over
+// frames, its light trailed behind it. It takes none of the past, and the same few rays at every pixel instead of
+// noise. The weapon is not in the scene it is traced against, so what falls on it is broad, and that shows no grain.
+bool rt_held()
+{
+  return C_PREVEYE.w > 1.5;
+}
 
 float traced(const vec3 from, const vec3 dir, const float tmin, const float tmax, const uint flags,
              out uint custom)
@@ -82,7 +92,7 @@ void rt_setup(const vec4 frag)
   rtDist = length(p);
   rtAt = p + C_EYE.xyz;
   rtPos = rtAt + rtNormal * (0.1 + rtDist * 0.001);
-  rtNoise = fract(52.9829189 * fract(dot(frag.xy + C_AO.w * 5.588238, vec2(0.06711056, 0.00583715))));
+  rtNoise = rt_held() ? 0.0 : fract(52.9829189 * fract(dot(frag.xy + C_AO.w * 5.588238, vec2(0.06711056, 0.00583715))));
   rtOld = rtNew = vec4(-1.0, -1.0, rtDist, 0.0);
   rtPixel = ivec2(frag.xy);
 }
@@ -97,11 +107,10 @@ void rt_history(const vec4 frag)
   vec4 sum = vec4(0.0);
   vec2 known = vec2(0.0); // how much of the weight knew the sun, and the ambient
 
-  if (C_PREVEYE.w < 0.5)
+  if (C_PREVEYE.w < 0.5 || rt_held())
   {
     return;
   }
-  if (C_PREVEYE.w < 1.5)
   {
     vec3 p = rtAt - C_PREVEYE.xyz; // not rtPos: that light crept a fraction of a pixel every frame
     vec3 clip = vec3(dot(C_PREV(0), vec4(p, 1.0)), dot(C_PREV(1), vec4(p, 1.0)), dot(C_PREV(2), vec4(p, 1.0)));
@@ -182,7 +191,7 @@ bool rt_rest()
   {
     return rtOld.w > 2.5;
   }
-  return every > 1 && rtOld.w > 7.5 && (turn + int(C_AO.w)) % every != 0;
+  return every > 1 && rtOld.w > C_TUNE.w && (turn + int(C_AO.w)) % every != 0;
 }
 
 // Can this draw lean on the frames before it at all? What has holes or blends (leaves, glass) cannot, and
@@ -213,9 +222,14 @@ float sun_rays(const vec3 a, const vec3 b, const int rays, const float turn)
 float rt_sun()
 {
   vec3 a, b;
-  int rays = max(int(C_SUN.w), 1) * (rtOld.w < 2.5 && rt_averages() ? 2 : 1); // a new place has no past to lean on
+  // a new place has no past to lean on
+  int rays = rt_held() ? 4 : max(int(C_SUN.w), 1) * (rtOld.w < 2.5 && rt_averages() ? 2 : 1);
   float lit;
 
+  if (!rt_averages() && !rt_held() && rtDist > C_TUNE.z)
+  {
+    rays = 1;
+  }
   if (rtOld.x >= 0.0 && rt_rest())
   {
     rtNew.x = rtOld.x;
@@ -236,9 +250,15 @@ float rt_sun()
 float rt_ao()
 {
   vec3 a, b;
-  int rays = max(int(C_AO.x), 1) * (rtOld.w < 2.5 && rt_averages() ? 2 : 1);
-  float open = 0.0;
+  int rays = rt_held() ? 5 : max(int(C_AO.x), 1) * (rtOld.w < 2.5 && rt_averages() ? 2 : 1);
+  float open = 0.0, far = smoothstep(C_TUNE.x, C_TUNE.y, rtDist);
   uint custom;
+
+  if (far >= 1.0 || (!rt_averages() && !rt_held() && rtDist > C_TUNE.z))
+  {
+    rtNew.y = 1.0;
+    return 1.0;
+  }
 
   if (rtOld.y >= 0.0 && rt_rest())
   {
@@ -254,7 +274,7 @@ float rt_ao()
 
     open += t < 0.0 ? 1.0 : smoothstep(0.0, 1.0, t / C_EYE.w);
   }
-  rtNew.y = settle(rtOld.y, open / float(rays));
+  rtNew.y = settle(rtOld.y, mix(open / float(rays), 1.0, far));
   return sqrt(mix(1.0, rtNew.y, C_AO.y)); // the shader squares the light it scales
 }
 

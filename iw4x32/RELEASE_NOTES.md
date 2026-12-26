@@ -10,6 +10,18 @@ You need Call of Duty: Modern Warfare 2 (2009) from Steam.
 
 That file downloads everything else and makes a shortcut. If you'd rather have a zip, take `IW4x-32-@VERSION@.zip`.
 
+### New in v3.5
+- **Full ray tracing is much faster.** On a Radeon RX 9070 at 1080p, five views on Rust and Estate ran 34 to 73% faster. The heaviest one, a forest view on Estate, went from 78 to 135 fps.
+- **No more ghosting on your gun.** Ray-traced shadows left a crawling pattern on the weapon as you moved. They are now worked out fresh every frame.
+- **Sharper ground and bushes on Rust.** The sand is new, with real pebbles and grain, and the desert bushes have an HD version. Vulkan only.
+- **Calmer HD textures.** Boulders, cliffs, dirt, sand and some walls were much harsher than the originals and looked blotchy in the sun.
+- **Detail now starts on High with Vulkan.** The ground no longer smears when you look along it. You can turn it back under Options > IW4X-32 GRAPHICS.
+- **Your graphics choices are kept.** The renderer, shadow quality and ray tracing you picked could be forgotten after a restart.
+- **Alt-tabbing is safe.** Leaving the game minimised for a few seconds could make Vulkan slow until you restarted. If your graphics driver crashes, the game now tells you and closes, where it used to freeze.
+- **Closing the game leaves your server alone.** On Linux, closing it also closed an IW4x-32 server running on the same PC.
+- **Smarter bots.** After respawning, they no longer act on what they saw in their last life.
+- **For server owners:** long map rotations started from the host menu are no longer dropped, and an update that breaks off half way is finished at the next start.
+
 ### New in v3.4
 - **Rust has 14 more HD textures.** Shipping containers inside and out, cliffs, boulders, cracked mud, broken ground and boarded walls are
   now four times as wide and high. Other maps that use them get them too. Vulkan only, on by default.
@@ -70,10 +82,18 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 <summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v3.4-r5562
+### What's new in v3.5-r5562
 A kit / launcher update on the same official **IW4x r5562**, live-tested on a 32-slot server (31 bots + a real client).
-- 14 more HD textures for Rust: shipping containers inside and out, cliffs, boulders, cracked mud, broken ground, boarded walls (Vulkan, on by default; other maps that use them get them too)
-- Ray tracing is faster: full ray tracing at 3072x1728 on an RX 9070 went from 124 to 153 fps on Rust and from 49 to 63 on Estate
+- Full ray tracing is much faster: 34 to 73% more frames per second at 1080p on an RX 9070, in five views on Rust and Estate
+- No more ghosting on your gun: ray-traced shadows on it no longer trail behind when it moves
+- New sand and the first HD desert bushes for Rust (Vulkan)
+- Boulders, cliffs, dirt and some walls in HD are calmer: they were much harsher than the originals
+- The Detail setting starts on High with Vulkan, so the ground no longer smears when you look along it
+- The renderer, shadow quality and ray tracing you pick are kept after a restart
+- Minimising the game no longer makes Vulkan slow, and a graphics driver crash now closes the game with a message
+- Linux: closing the game no longer closes an IW4x-32 server running on the same PC
+- Bots no longer act on what they saw in their last life
+- Servers: long map rotations from the host menu are no longer dropped; an update that breaks off is finished at the next start
 <!-- /whats-new -->
 
 </details>

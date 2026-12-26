@@ -504,6 +504,8 @@ function Update-Kit($m) {
     # every file of the release whose SHA-256 differs: download all, check all, then swap them in
     $skip = @(@($m.legacy) | Where-Object { $_ -ne 'files/iw4x.dll' })   # "legacy" only keeps the 32-bit launchers off the x64 dll
     $todo = @($m.files.PSObject.Properties | Where-Object { $skip -notcontains $_.Name -and (Sha (P $Kit $_.Name)) -ne $_.Value })
+    # README.txt says which version this is: last, so that a swap that breaks off half way is done again at the next start
+    $todo = @($todo | Where-Object { $_.Name -ne 'README.txt' }) + @($todo | Where-Object { $_.Name -eq 'README.txt' })
     Say "IW4x-32 $($m.version): downloading $($todo.Count) file(s) ..."
     $stage = P $Files ('.update-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     try {

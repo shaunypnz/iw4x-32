@@ -498,7 +498,7 @@ namespace Components
     {
       const char* line = EntInfoLine(static_cast<int>(i));
       assert(line);
-      Logger::Print(channel, "%s", line);
+      Logger::Print(channel, "{}", line);
     }
 
     Logger::Print(channel, "(end entity dump)============\n");

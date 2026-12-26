@@ -89,6 +89,7 @@ u32 vk_target_occ_pixels(u32 id);
 int vk_target_open(u32 width, u32 height, char* why, size_t whySize);
 int vk_target_ready(void);
 const char* vk_target_why(void);
+int vk_target_device_lost(void); // IW4x-32: the driver reset the card; nothing can be drawn any more
 u32 vk_target_width(void);
 u32 vk_target_height(void);
 

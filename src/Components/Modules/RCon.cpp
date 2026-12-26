@@ -316,7 +316,7 @@ namespace Components
     {
       if (params->size() < 2)
       {
-        Logger::Print("Usage: %s <ip-address>\n", params->get(0));
+        Logger::Print("Usage: {} <ip-address>\n", params->get(0));
         return;
       }
 

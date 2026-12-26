@@ -75,9 +75,9 @@ namespace Components
     // itself passes); a value with spaces goes out quoted, for the CRT argv parser the game
     // reads its command line through. A value that is not CleanValue is refused, so nothing
     // here has to escape anything.
-    void AppendSet(std::string& line, const char* dvar, const std::string& value)
+    void AppendSet(std::string& line, const char* dvar, const std::string& value, const std::size_t max = 128)
     {
-      if (!CleanValue(value, 128))
+      if (!CleanValue(value, max))
       {
         return; // the caller validated; belt and braces before a value reaches a command line
       }
@@ -118,6 +118,31 @@ namespace Components
       return slash == std::string::npos ? std::string() : exe.substr(0, slash);
     }
 
+    // The map rotation as the engine reads it. Its console token holds 1024 bytes, so Validate refuses a longer one.
+    constexpr std::size_t MAX_ROTATION = 1000;
+
+    std::string Rotation(const CommanderHost::Config& config)
+    {
+      std::string rotation;
+
+      for (const auto& map : config.maps)
+      {
+        if (!rotation.empty())
+        {
+          rotation += " ";
+        }
+
+        rotation += "map " + map;
+
+        if (!config.gametype.empty())
+        {
+          rotation += " gametype " + config.gametype;
+        }
+      }
+
+      return rotation;
+    }
+
     // The command line for one hosted server: -dedicated is the flag IW4x's Dedicated module
     // already reads; the +sets follow Commander's config. The bots do NOT ride the command
     // line - they come after the level starts, through iw4x32_host_bots (see BotsAfterLevel).
@@ -151,24 +176,7 @@ namespace Components
 
       if (!config.maps.empty())
       {
-        std::string rotation;
-
-        for (const auto& map : config.maps)
-        {
-          if (!rotation.empty())
-          {
-            rotation += " ";
-          }
-
-          rotation += "map " + map;
-
-          if (!config.gametype.empty())
-          {
-            rotation += " gametype " + config.gametype;
-          }
-        }
-
-        AppendSet(line, "sv_maprotation", rotation);
+        AppendSet(line, "sv_maprotation", Rotation(config), MAX_ROTATION);
       }
 
       if (!config.bots.empty())
@@ -266,6 +274,12 @@ namespace Components
       if (!config.gametype.empty() && !CleanMapName(config.gametype))
       {
         why = Utils::String::Format("\"{}\" is not a gametype name", config.gametype);
+        return false;
+      }
+
+      if (Rotation(config).size() > MAX_ROTATION)
+      {
+        why = "the map rotation is too long for one command line - take some maps out";
         return false;
       }
 
@@ -565,7 +579,7 @@ namespace Components
 
       if (params->size() >= 4)
       {
-        const int bots = std::atoi(params->get(3));
+        const int bots = std::min(std::atoi(params->get(3)), static_cast<int>(Game::MAX_CLIENTS)); // Validate refuses too many
 
         for (auto i = 0; i < bots; ++i)
         {

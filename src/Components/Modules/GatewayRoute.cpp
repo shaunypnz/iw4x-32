@@ -88,6 +88,13 @@ namespace Components
           .count();
     }
 
+    // The game keeps an address as its four bytes in a row (network order); GatewayCore counts in host order,
+    // as its text parser gives them.
+    uint32_t HostOrder(const Game::netIP_t& ip)
+    {
+      return ntohl(ip.full);
+    }
+
     std::string BackendOwnAddress()
     {
       // The address the signature is tied to: our own listening endpoint, spelled like the relay
@@ -195,7 +202,7 @@ namespace Components
     void OnPeerPacket(const Network::Address& address, const std::string& data)
     {
       const auto addrs = AddrsText();
-      if (addrs.empty() || !Gateway::AddrAllowed(address.getIP().full, address.getPort(), addrs))
+      if (addrs.empty() || !Gateway::AddrAllowed(HostOrder(address.getIP()), address.getPort(), addrs))
       {
         ++DroppedPeers;
         return;
@@ -214,7 +221,7 @@ namespace Components
 
       {
         std::lock_guard lock(ProbeLock);
-        Gateway::PeerStore().Put(address.getIP().full, address.getPort(), verdict.ip, verdict.port, UnixNow());
+        Gateway::PeerStore().Put(HostOrder(address.getIP()), address.getPort(), verdict.ip, verdict.port, UnixNow());
       }
       ++AcceptedPeers;
     }
@@ -330,13 +337,13 @@ namespace Components
     unsigned short port = 0;
     {
       std::lock_guard lock(ProbeLock);
-      if (!Gateway::PeerStore().Get(relay.ip.full, ntohs(relay.port), UnixNow(), ip, port))
+      if (!Gateway::PeerStore().Get(HostOrder(relay.ip), ntohs(relay.port), UnixNow(), ip, port))
       {
         return false;
       }
     }
     real = relay;
-    real.ip.full = ip;
+    real.ip.full = htonl(ip);
     real.port = htons(port);
     return true;
   }

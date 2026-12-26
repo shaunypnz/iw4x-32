@@ -68,7 +68,7 @@ namespace Components
         const char c = i < host.size() ? host[i] : '.'; // the virtual dot closes the last part
         if (c == '.')
         {
-          if (digits == 0 || digits > 3 || value > 255) return false;
+          if (digits == 0 || value > 255) return false;
           ++parts;
           digits = 0;
           value = 0;
@@ -76,7 +76,7 @@ namespace Components
         else if (c >= '0' && c <= '9')
         {
           value = value * 10 + (c - '0');
-          ++digits;
+          if (++digits > 3) return false;
         }
         else
         {

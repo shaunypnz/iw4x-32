@@ -123,6 +123,7 @@ struct view // the map as one frame saw it
 static struct
 {
   int asked, open; // the features went in; the entry points answered
+  int refused;     // this map's scene did not fit: no rays until the next map
   int tried;
   u32 effects;
   struct vk_res* res;
@@ -151,7 +152,7 @@ static struct
   struct history hist, histDead[4];
   u32 histFrame;                  // the frame that wrote it last, + 1
   struct view now, before;
-  u32 lateEye, dropped, oddCaster, saidFrame;
+  u32 lateEye, heldDraws, dropped, oddCaster, saidFrame;
   u32 oddShape, still, saidOdd; // casters turned away: not a triangle list of plain positions; the map's own
   RTX_COMMANDS(RTX_FIELD)
 } g;
@@ -672,6 +673,7 @@ static void world_take(void) // the draw thread, between frames
   {
     world_retire(g.world);
     g.world = g.next;
+    g.refused = 0;
     g.next = NULL;
     g.nextSet = 0;
   }
@@ -805,7 +807,7 @@ VkDescriptorSetLayout vk_rtx_set_layout(void)
 // Returns the ray traced effects that can be drawn now, or 0 when something they need is missing.
 u32 vk_rtx_live(void)
 {
-  return g.open && g.layout && g.world && g.effects ? g.effects | (g.stores ? VK_RTX_HISTORY : 0u) : 0u;
+  return g.open && !g.refused && g.layout && g.world && g.effects ? g.effects | (g.stores ? VK_RTX_HISTORY : 0u) : 0u;
 }
 
 // Returns the value of the global variable g.built, indicating if the RTX backend was successfully built.
@@ -1640,9 +1642,9 @@ void vk_rtx_build(VkCommandBuffer cmd, u32 width, u32 height)
   {
     g.saidFrame = g.frame ? g.frame : 1u;
     printf("vkdev rt: frame %u effects %u instances %u moving %u draw(s) in %u group(s), dropped %u, without a "
-           "matrix %u, of another shape %u, the map's own %u, late eye %u, eye %.0f %.0f %.0f sun %.2f %.2f %.2f, shadow eye %s\n",
+           "matrix %u, of another shape %u, the map's own %u, late eye %u, in hand %u, eye %.0f %.0f %.0f sun %.2f %.2f %.2f, shadow eye %s\n",
            g.frame, g.effects, n, g.casters, r->blasCount, g.dropped, g.oddCaster, g.oddShape,
-           g.still, g.lateEye, g.eye[0], g.eye[1],
+           g.still, g.lateEye, g.heldDraws, g.eye[0], g.eye[1],
            g.eye[2], g.sun[0], g.sun[1], g.sun[2], g.shadowEyeIsOurs ? "ours" : "its own");
     fflush(stdout);
   }
@@ -1651,7 +1653,7 @@ void vk_rtx_build(VkCommandBuffer cmd, u32 width, u32 height)
 refused:
   printf("vkdev rt: off for this map, its scene did not fit on the device\n");
   fflush(stdout);
-  g.open = 0; // vk_rtx_live answers 0 from here on
+  g.refused = 1; // vk_rtx_live answers 0 until another map comes
 }
 
 // Where the pixels of a draw are, and what its rays need: rows 240.. of the pixel constants.
@@ -1709,8 +1711,13 @@ void vk_rtx_constants(const struct vk_draw_bind* b, const VkViewport* vp)
   }
   else if (g.now.seen || g.before.seen)
   {
-    held = !same_lens(r[0], g.now.seen ? &g.now : &g.before); // the weapon in hand has a lens of its own
+    held = !same_lens(r[0], g.now.seen ? &g.now : &g.before); // the weapon in hand has a lens of its own ...
   }
+  if (vp->maxDepth < 0.1f) // ... but not at a field of view of 65. Always its own: the front 1/64 of the depth range
+  {
+    held = 1;
+  }
+  g.heldDraws += held;
   if (!g.eyeSeen && g.shadowEyeSeen && g.shadowEyeIsOurs)
   {
     memcpy(g.eye, g.passEye, sizeof(g.eye)); // a model before any of the map: the shadow maps know the eye
@@ -1734,7 +1741,7 @@ void vk_rtx_constants(const struct vk_draw_bind* b, const VkViewport* vp)
   c[11] = 16384.0f; // how far a sun ray goes
   c[15] = 0.012f;   // the sun's disc: a little wider than the real one, soft at ten steps
   c[19] = 72.0f;    // how far an ambient ray goes: six feet
-  c[23] = 2.0f;     // sun rays: a new place takes twice as many, a known one has its past frames too
+  c[23] = 1.0f;     // sun rays: a new place takes twice as many, a known one has its past frames too
   for (k = 0; k < 3u; k++)
   {
     c[16 + k] = g.eye[k];
@@ -1760,21 +1767,28 @@ void vk_rtx_constants(const struct vk_draw_bind* b, const VkViewport* vp)
       }
     }
   }
-  c[32] = 2.0f;  // ambient rays, likewise
+  c[32] = 1.0f;  // ambient rays, likewise
+  // Measured on an RX 9070 at 1080p, Estate from five places and Rust: twice the speed of two rays each everywhere, and
+  // a still picture that changes less from frame to frame.
+  c[52] = 1500.0f; // the ambient dimming, an effect of inches, fades out from here ...
+  c[53] = 2500.0f; // ... to here
+  c[54] = 800.0f;  // leaves and glass beyond this get the plain light
+  c[55] = 7.5f;    // so many frames, and a pixel's light has settled
   c[33] = 0.9f;  // how much of the ambient light they may take
   c[34] = 1.0f;  // reflections
   c[35] = 0.0f;  // the noise stands still, unless something averages it over frames
   memset(&c[36], 0, 16u * sizeof(*c));
+  c[51] = held ? 2.0f : 0.0f;
   if (b->rt & (VK_RTX_HISTORY | VK_RTX_READS))
   {
     c[35] = b->rt & VK_RTX_HISTORY ? (float)(g.frame % 64u) : 0.0f;
-    c[3] = 4.0f;
+    c[3] = 8.0f; // a settled pixel traces every eighth frame
     for (i = 0; i < 3u; i++)
     {
       memcpy(&c[36 + i * 4u], g.before.clip[i], sizeof(g.before.clip[i]));
     }
     memcpy(&c[48], g.before.eye, sizeof(g.before.eye));
-    c[51] = g.before.seen && g.histFrame == g.frame ? (held ? 2.0f : 1.0f) : 0.0f;
+    c[51] = held ? 2.0f : g.before.seen && g.histFrame == g.frame ? 1.0f : 0.0f;
   }
 }
 
