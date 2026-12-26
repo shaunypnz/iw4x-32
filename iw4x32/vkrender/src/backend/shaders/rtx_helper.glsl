@@ -173,7 +173,10 @@ void basis(const vec3 n, out vec3 a, out vec3 b)
 bool rt_rest()
 {
   int every = int(C_DX.w);
-  int turn = (rtPixel.x & 1) + ((rtPixel.x ^ rtPixel.y) & 1) * 2; // every 2x2 pixels hold every turn
+  // 8x8 pixels at a time, and every 2x2 of those hold every turn: a graphics card runs pixels in such blocks, and
+  // one that traces for a quarter of them takes about as long as one that traces for all.
+  ivec2 block = rtPixel >> 3;
+  int turn = (block.x & 1) + ((block.x ^ block.y) & 1) * 2;
 
   if ((int(C_DY.w) & 16) != 0) // a blended layer: the ground below it does the averaging
   {
@@ -267,7 +270,9 @@ vec4 rt_reflect(const vec3 dir)
   {
     uint custom;
 
-    t = traced(rtPos, d, 0.5 + rtDist * 0.002, 8192.0, 0u, custom);
+    // Leaves count as solid here: the answer only moves the place a blurry cube is read at, and asking every leaf
+    // on the way for its holes is slow.
+    t = traced(rtPos, d, 0.5 + rtDist * 0.002, 4096.0, gl_RayFlagsOpaqueEXT, custom);
     t = t < 0.0 ? 0.0 : custom == DYNAMIC ? -t : t;
   }
   t -= (rtPixel.x & 1) != 0 ? dFdxFine(t) : 0.0;

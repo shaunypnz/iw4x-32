@@ -1,3 +1,7 @@
+v3.4-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
+    - 14 more HD textures for Rust: shipping containers inside and out, cliffs, boulders, cracked mud, broken ground, boarded walls (Vulkan, on by default; other maps that use them get them too)
+    - Ray tracing is faster: full ray tracing at 3072x1728 on an RX 9070 went from 124 to 153 fps on Rust and from 49 to 63 on Estate
+
 v3.2-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
 v3.3-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
     - 45 new HD textures for ground, grass, walls, wood, metal and concrete, used on all 16 stock maps (Vulkan, on by default)

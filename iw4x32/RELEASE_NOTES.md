@@ -10,6 +10,11 @@ You need Call of Duty: Modern Warfare 2 (2009) from Steam.
 
 That file downloads everything else and makes a shortcut. If you'd rather have a zip, take `IW4x-32-@VERSION@.zip`.
 
+### New in v3.4
+- **Rust has 14 more HD textures.** Shipping containers inside and out, cliffs, boulders, cracked mud, broken ground and boarded walls are
+  now four times as wide and high. Other maps that use them get them too. Vulkan only, on by default.
+- **Ray tracing is faster.** With full ray tracing at 3072x1728 on a Radeon RX 9070, Rust went from 124 to 153 fps and Estate from 49 to 63.
+
 ### New in v3.3
 - **45 new HD textures** for ground, grass, walls, wood, metal and concrete, on all 16 stock maps. We made them ourselves, at four times the
   width and height of the originals. They're on when you use Vulkan, and you can switch them off.
@@ -65,18 +70,10 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 <summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v3.3-r5562
+### What's new in v3.4-r5562
 A kit / launcher update on the same official **IW4x r5562**, live-tested on a 32-slot server (31 bots + a real client).
-- 45 new HD textures for ground, grass, walls, wood, metal and concrete, used on all 16 stock maps (Vulkan, on by default)
-- Detail setting: cleaner textures at an angle, grass and props keep their shape further away (Vulkan)
-- Graphics upgrades are Vulkan only now; Direct3D 9 is the original look
-- Vulkan: textures share big blocks of video memory
-- Vulkan picture is sharper: it was drawn half a pixel off, which blurred it
-- Blood: new pictures (Vulkan); stumps and headshots pump, body parts splash where they land, heavier weapons hit harder
-- Vulkan draws about 20% more frames (RX 570, 17 bots, same view); FSR and render scale also work on windows Vulkan cannot present to
-- The Sharpening setting was labelled backwards (Off sharpened the most, Max the least); it now says what it does
-- Ray tracing: no more grain on sand and dirt; chain-link fences cast a shadow
-- Vulkan: the default frame limit is 333, not 85
+- 14 more HD textures for Rust: shipping containers inside and out, cliffs, boulders, cracked mud, broken ground, boarded walls (Vulkan, on by default; other maps that use them get them too)
+- Ray tracing is faster: full ray tracing at 3072x1728 on an RX 9070 went from 124 to 153 fps on Rust and from 49 to 63 on Estate
 <!-- /whats-new -->
 
 </details>

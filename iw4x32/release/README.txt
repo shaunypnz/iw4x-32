@@ -1,4 +1,4 @@
-IW4x-32 v3.3-r5562 - Modern Warfare 2 (2009) multiplayer with up to 32 players instead of 18
+IW4x-32 v3.4-r5562 - Modern Warfare 2 (2009) multiplayer with up to 32 players instead of 18
 ==================================================================================
 
   WINDOWS:  double-click  IW4x-32.bat

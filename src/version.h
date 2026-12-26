@@ -10,5 +10,5 @@
 #define REVISION_STR "r5562"
 
 // IW4x-32 build definition
-#define IW4X32_BUILD 241
-#define IW4X32_VERSION_STR "IW4x-32 r5562-241"
+#define IW4X32_BUILD 243
+#define IW4X32_VERSION_STR "IW4x-32 r5562-243"
