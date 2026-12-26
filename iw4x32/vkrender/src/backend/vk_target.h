@@ -166,6 +166,8 @@ VkFormat vk_target_depth_format(void);
 // The render target's bytes out to the host. `dst` gets min(dstBytes, w*h*4) bytes in B8G8R8A8 order
 // - which is what D3D9's A8R8G8B8 looks like in memory - and `*got` counts them.
 int vk_target_pixels(void* dst, u32 dstBytes, u32* got, char* why, size_t whySize);
+// IW4x-32: the finished picture at the window's size, w*h*4 bytes, scaled as a presented frame is
+int vk_target_window_pixels(void* dst, u32 w, u32 h, char* why, size_t whySize);
 
 // A draw. `b` is the state resolved by vk_draw_resolve (the pipeline AND its bindings); the geometry
 // arguments are the D3D9 draw's own. The UP variants first hand their host bytes to

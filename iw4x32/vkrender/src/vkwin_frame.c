@@ -469,7 +469,7 @@ static int frame_show_gdi(struct vk_frame* f)
   BITMAPINFO bi;
   HDC dc;
   RECT area;
-  int blits;
+  int blits, scaled = 0;
 
   if (!hwnd)
   {
@@ -481,6 +481,14 @@ static int frame_show_gdi(struct vk_frame* f)
   {
     refuse(f, "there is no frame to show (no target was ever opened)");
     return 0;
+  }
+  /* IW4x-32: a frame of another size than the window is scaled here, by the step a presented frame gets */
+  if (GetClientRect(hwnd, &area) && area.right > 0 && area.bottom > 0 && area.right <= 16384 && area.bottom <= 16384 &&
+      ((u32)area.right != w || (u32)area.bottom != h))
+  {
+    w = (u32)area.right;
+    h = (u32)area.bottom;
+    scaled = 1;
   }
   if (f->gdiBytes < w * h * 4u)
   {
@@ -494,7 +502,8 @@ static int frame_show_gdi(struct vk_frame* f)
     f->gdiBits = bigger;
     f->gdiBytes = w * h * 4u;
   }
-  if (!vk_target_pixels(f->gdiBits, f->gdiBytes, &got, why, sizeof(why)) || !got)
+  if (scaled ? !vk_target_window_pixels(f->gdiBits, w, h, why, sizeof(why))
+             : (!vk_target_pixels(f->gdiBits, f->gdiBytes, &got, why, sizeof(why)) || !got))
   {
     f->presentRefusals++;
     snprintf(f->why, sizeof(f->why), "the frame was not read back: %s", why[0] ? why : "no reason");
@@ -1574,12 +1583,12 @@ static void vkwin_frame_perf_line(u32 window)
     upWait = rc.upWaitUs - upWaitWas;
     upWaitWas = rc.upWaitUs;
     printf("IW4X32_VK_COST;frames=%u;gpu_wait_us=%u;draw_us=%u;upload_us=%u;uploads=%u;upload_kb=%u;"
-           "sets=%u;splits=%u;srgb_turns=%u;overwrites=%u;ring_full=%u;show_us=%u;show_read_us=%u\n",
+           "sets=%u;splits=%u;srgb_turns=%u;overwrites=%u;ring_full=%u;show_us=%u;show_read_us=%u;mem_blocks=%u;mem_own=%u;objects=%u\n",
            c.frames - was.frames, (u32)((c.waitUs - was.waitUs + upWait) / n), (u32)((c.drawUs - was.drawUs) / n),
            (u32)((d.uploadUs - dwas.uploadUs > upWait ? d.uploadUs - dwas.uploadUs - upWait : 0u) / n), (d.uploads - dwas.uploads) / n,
            (u32)((d.uploadBytes - dwas.uploadBytes) / n / 1024u), (c.setsMade - was.setsMade) / n,
            c.splits - was.splits, (c.srgbTurns - was.srgbTurns) / n, rc.upOverlaps, rc.upRingWraps, (u32)((g_showUs - showWas) / n),
-           (u32)((g_showReadUs - readWas) / n));
+           (u32)((g_showReadUs - readWas) / n), rc.memBlocks, rc.memOwn, rc.images + rc.buffers);
     showWas = g_showUs;
     readWas = g_showReadUs;
     was = c;

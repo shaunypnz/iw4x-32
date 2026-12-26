@@ -52,7 +52,7 @@
 #include "Modules/HudElemStrings.hpp"
 #include "Modules/Huffman.hpp"
 // IW4x-32: the HD texture cache, part 1: it owns no patch site and does nothing at
-// texture-upload time - one dvar (r_hdTextures, off), registered at dvar-init.
+// texture-upload time - one dvar (r_texturePack, on; Vulkan only), registered at dvar-init.
 #include "Modules/HdTextures.hpp"
 // IW4x-32: the r_backend switch. It lives with the renderer it switches (iw4x32/vkrender)
 // rather than with the modules, and this is all the modules list carries of it.

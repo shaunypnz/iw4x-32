@@ -69,8 +69,8 @@ IW4X32_GFX_UNUSED static const struct iw4x32_gfx_quality_row iw4x32_gfx_quality_
   { 2, "high", "r_texFilterAnisoMax", "16" },
   { 2, "high", "r_texFilterMipBias", "0" },
   { 2, "high", "r_applyPicmip", "1" },
-  { 2, "high", "r_lodBiasRigid", "100" },
-  { 2, "high", "r_lodBiasSkinned", "100" },
+  { 2, "high", "r_lodBiasRigid", "-300" },
+  { 2, "high", "r_lodBiasSkinned", "-300" },
   { -1, "", NULL, NULL },
 };
 #define IW4X32_GFX_QUALITY_ROW_COUNT 14

@@ -2,8 +2,11 @@
 
 #include <csignal>
 #include <psapi.h>
+#include <tlhelp32.h>
+#include <timeapi.h>
 #include <cstdarg>
 #include <exception>
+#include <unordered_map>
 #include <vector>
 #include "Dedicated.hpp"
 #include "Scheduler.hpp"
@@ -559,6 +562,93 @@ namespace Components
       return 0;
     }
 
+    // A test aid, off unless the command line says `iw4x32_sampler N`: from N seconds after the start it looks 30 s
+    // long, about 700 times a second, at where the four busiest threads are, and prints the addresses it met. Code
+    // outside the game and this DLL (the driver, Windows) counts for the DLL or game function that called it.
+    DWORD WINAPI Sampler(LPVOID delay)
+    {
+      struct Thread { HANDLE handle; DWORD id; std::uint64_t cpu; std::unordered_map<std::uint64_t, int> self, below; int seen; };
+      const auto threads = []
+      {
+        std::vector<Thread> list;
+        const auto snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        THREADENTRY32 te{sizeof(te)};
+        for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te))
+        {
+          if (te.th32OwnerProcessID != GetCurrentProcessId() || te.th32ThreadID == GetCurrentThreadId()) continue;
+          const auto h = OpenThread(THREAD_GET_CONTEXT | THREAD_SUSPEND_RESUME | THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID);
+          if (h) list.push_back({h, te.th32ThreadID, 0, {}, {}, 0});
+        }
+        CloseHandle(snap);
+        return list;
+      };
+      const auto cpu = [](const HANDLE h)
+      {
+        FILETIME a, b, k{}, u{};
+        GetThreadTimes(h, &a, &b, &k, &u);
+        return (static_cast<std::uint64_t>(k.dwHighDateTime) << 32 | k.dwLowDateTime) +
+               (static_cast<std::uint64_t>(u.dwHighDateTime) << 32 | u.dwLowDateTime);
+      };
+      Sleep(static_cast<DWORD>(reinterpret_cast<std::uintptr_t>(delay)) * 1000);
+      auto list = threads();
+      for (auto& t : list) t.cpu = cpu(t.handle);
+      Sleep(3000);
+      for (auto& t : list) t.cpu = cpu(t.handle) - t.cpu;
+      std::sort(list.begin(), list.end(), [](const Thread& a, const Thread& b) { return a.cpu > b.cpu; });
+      if (list.size() > 4) list.resize(4);
+      for (auto& t : list) { t.self.reserve(20000); t.below.reserve(20000); }
+
+      const auto game = reinterpret_cast<std::uint64_t>(GetModuleHandleA(nullptr));
+      const auto ours = [game](const std::uint64_t a)
+      {
+        return (a >= DllBase() + 0x1000 && a < DllBase() + DllSize()) || (a >= game + 0x1000 && a < game + 0x380000);
+      };
+      const auto begin = GetTickCount64(), first = static_cast<std::uint64_t>(g_Frames);
+      timeBeginPeriod(1);
+      while (GetTickCount64() - begin < 30000)
+      {
+        for (auto& t : list)
+        {
+          CONTEXT c{};
+          c.ContextFlags = CONTEXT_CONTROL;
+          std::uint64_t at = 0, stack[96];
+          SIZE_T got = 0;
+          if (SuspendThread(t.handle) == static_cast<DWORD>(-1)) continue;
+          if (GetThreadContext(t.handle, &c))
+          {
+            at = c.Rip;      // nothing between here and ResumeThread may take a lock the thread could hold
+            if (!ours(at)) ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(c.Rsp), stack, sizeof(stack), &got);
+          }
+          ResumeThread(t.handle);
+          if (!at) continue;
+          ++t.seen;
+          if (ours(at)) { ++t.self[at]; continue; }
+          for (std::size_t i = 0; i < got / 8; ++i)
+          {
+            if (ours(stack[i])) { ++t.below[stack[i]]; break; }
+          }
+        }
+        Sleep(1);
+      }
+      timeEndPeriod(1);
+      Out("IW4X32_SAMPLER;frames=%llu;dll=%llX\n", static_cast<std::uint64_t>(g_Frames) - first, DllBase());
+      for (std::size_t n = 0; n < list.size(); ++n)
+      {
+        const auto& t = list[n];
+        Out("IW4X32_SAMPLER_THREAD;%u;cpu=%u%%;samples=%d\n", static_cast<unsigned>(n), static_cast<unsigned>(t.cpu / 300000), t.seen);
+        for (int kind = 0; kind < 2; ++kind)
+        {
+          for (const auto& [at, count] : kind ? t.below : t.self)
+          {
+            const bool dll = at >= DllBase() && at < DllBase() + DllSize();
+            Out("IW4X32_SAMPLER_AT;%u;%s;%s%llX;%d\n", static_cast<unsigned>(n), kind ? "below" : "self", dll ? "dll+" : "", dll ? at - DllBase() : at, count);
+          }
+        }
+      }
+      Out("IW4X32_SAMPLER_END\n");
+      return 0;
+    }
+
     // the image's other __fastfail reporters (security / range-check failures) and the DLL's own abort paths
     void ReportSecurityFailure_Hk(unsigned code)
     {
@@ -858,6 +948,10 @@ namespace Components
     Scheduler::Loop([] { InterlockedIncrement(&g_Frames); },
                     Dedicated::IsEnabled() ? Scheduler::Pipeline::SERVER : Scheduler::Pipeline::CLIENT);
     CreateThread(nullptr, 0, Watchdog, nullptr, 0, nullptr);
+    if (const auto* sampler = std::strstr(GetCommandLineA(), "iw4x32_sampler "))
+    {
+      CreateThread(nullptr, 0, Sampler, reinterpret_cast<void*>(static_cast<std::uintptr_t>(std::clamp(std::atoi(sampler + 15), 1, 3600))), 0, nullptr);
+    }
 
     // IW4x-32: the client takes the layout of the server it joins once the gamestate is in, before the cgame
     // starts (as the x86 client does from CG_ParseServerinfo): its own arrays have 32 rows either way, the dual

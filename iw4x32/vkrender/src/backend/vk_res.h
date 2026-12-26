@@ -36,6 +36,7 @@ struct vk_res_slot
   int isImage; // 1 = VkImage (a texture), 0 = VkBuffer (a vertex/index buffer)
   VkImage image;
   VkDeviceMemory memory;
+  u64 memAt, memSize; // IW4x-32: its place in a shared block (vk_pool.h); memSize 0 = the memory is its own
   VkBuffer buffer;
   u32 w, h, depth;   // an image's extent in texels; depth 0 = 2D or cube
   u32 levels;        // mip levels the image really has
@@ -173,6 +174,9 @@ int vk_res_pick_memory(struct vk_res* res, const VkMemoryRequirements* req,
 // frame's own command buffer, so it announces the change here: the slot's record stays the truth the
 // next upload starts from.
 void vk_res_note_layout(struct vk_res* res, struct vk_res_slot* slot, VkImageLayout to);
+// IW4x-32: moved whenever an image is made, destroyed or put in another layout: textures looked at while this
+// stands still are as they were
+u32 vk_res_image_epoch(void);
 
 // One "vkdev res layer ..." line: the device it runs on, what it made, refused, uploaded and read
 // back. The gate's numbers come from the run, so the layer has to report its own worst case too.
@@ -202,6 +206,7 @@ struct vk_res_counts
   u64 upWaitUs;    // IW4x-32: waiting for the GPU to finish an older batch - GPU time, not copying
   u32 upRingWraps; // ring wraps that had to wait for the batch still reading the bytes ahead
   u32 objectBytes; // the bytes of every live object (the mip chains included)
+  u32 memBlocks, memOwn; // IW4x-32: driver allocations live now: shared blocks, and objects with memory of their own
   u32 memStalls;  // times the device said "out of memory" and this layer stopped making objects
   u32 threads;    // distinct threads that called through this layer (the run has more than one)
   u32 crossThread; // calls from any thread but the first one to get here

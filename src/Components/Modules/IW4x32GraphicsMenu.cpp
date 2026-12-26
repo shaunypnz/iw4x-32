@@ -3,6 +3,7 @@
 #include "IW4x32GraphicsMenu.hpp"
 #include "Dedicated.hpp"
 #include "Events.hpp"
+#include "HdTextures.hpp"
 #include "Logger.hpp"
 #include "Menus.hpp"
 #include "Command.hpp"
@@ -17,7 +18,7 @@ namespace Components
   const char* const IW4x32GraphicsMenu::SETTINGS_ROW =
       // in page order - check_graphics_menu.py's row gate wants the row equal to the order the
       // controls appear on the page
-      "IW4X32-GFX r_backend r_aa r_shadowQuality r_movingShadows r_rtEffects r_upscaler r_renderScale r_sharpness r_framegen r_hdr r_hdrPaperWhite r_hdrPeak cg_goreLevel cg_blood";
+      "IW4X32-GFX r_backend r_aa r_texturePack r_detailQuality r_shadowQuality r_movingShadows r_rtEffects r_upscaler r_renderScale r_sharpness r_framegen r_hdr r_hdrPaperWhite r_hdrPeak cg_goreLevel cg_blood";
 
   namespace
   {
@@ -37,6 +38,8 @@ namespace Components
 
     constexpr Setting SETTINGS[] = {
         {"r_backend", "backend", true},
+        {"r_texturePack", "textures", true},
+        {"r_detailQuality", "detail", true},
         {"r_shadowQuality", "shadow", true},
         {"r_movingShadows", "moving", true},
         {"r_rtEffects", "rays", true},
@@ -100,6 +103,7 @@ namespace Components
 	open "main_options"; \
 	setLocalVarString								ui_hint_text "@NULL_EMPTY";
 
+#define NEEDS_VULKAN								when(dvarString("r_backend") != "vulkan")
 #define NEEDS_APPLY									setLocalVarBool "ui_showApply" (1);
 #define NEEDS_RESTART								setLocalVarBool "ui_iw4x32Restart" (1);
 
@@ -124,32 +128,34 @@ namespace Components
 
 		PC_OPTIONS_SECTION_TITLE(MENU_TITLE)
 
-		PC_OPTIONS_STRLIST_RAW(0, "Renderer", "r_backend", {"Direct3D 9" "d3d9" "Vulkan (IW4x-32)" "vulkan"}, NEEDS_RESTART, "Apply now closes the game and starts it again with this renderer.", when(0), 1)
-		PC_OPTIONS_FLOATLIST_RAW(1, "Anti-aliasing", "r_aa", {"Off" 0 "SMAA" 1}, ;, "Smooths jagged edges, the HUD stays sharp. Needs the Vulkan renderer.", when(0), 1)
-		PC_OPTIONS_FLOATLIST_RAW(2, "Sun shadows", "r_shadowQuality", {"Stock" 0 "High (2048)" 1 "Ultra (4096)" 2 "Ultra + soft (4096)" 3}, NEEDS_APPLY, "Sharper sun shadows from a bigger shadow map. Applies when the renderer restarts.", when(0), 1)
+		PC_OPTIONS_STRLIST_RAW(0, "Renderer", "r_backend", {"Direct3D 9 (original)" "d3d9" "Vulkan (IW4x-32)" "vulkan"}, NEEDS_RESTART, "The graphics upgrades below need Vulkan; Direct3D 9 is the original look. Apply now restarts the game.", when(0), 1)
+		PC_OPTIONS_FLOATLIST_RAW(1, "Anti-aliasing", "r_aa", {"Off" 0 "SMAA" 1}, ;, "Smooths jagged edges, the HUD stays sharp.", NEEDS_VULKAN, 1)
+		PC_OPTIONS_FLOATLIST_RAW(2, "Textures", "r_texturePack", {"Original" 0 "HD" 1}, NEEDS_RESTART, "Sharper ground, grass, walls, wood, concrete and metal on every stock map.", NEEDS_VULKAN, 1)
+		PC_OPTIONS_FLOATLIST_RAW(3, "Detail", "r_detailQuality", {"Original" 0 "High" 1 "Ultra" 2}, ;, "Sharper floors and walls at an angle, and grass, props and players keep their full shape further away.", NEEDS_VULKAN, 1)
+		PC_OPTIONS_FLOATLIST_RAW(4, "Sun shadows", "r_shadowQuality", {"Stock" 0 "High (2048)" 1 "Ultra (4096)" 2 "Ultra + soft (4096)" 3}, NEEDS_APPLY, "Sharper sun shadows from a bigger shadow map. Applies when the renderer restarts.", NEEDS_VULKAN, 1)
 
-		PC_OPTIONS_FLOATLIST_RAW(3, "Moving shadows", "r_movingShadows", {"Off" 0 "On" 1}, ;, "The sun drifts slowly back and forth, and every shadow near you moves with it.", when(0), 1)
-		PC_OPTIONS_FLOATLIST_RAW(4, "Ray tracing", "r_rtEffects", {"Off" 0 "Shadows" 1 "Shadows + ambient" 3 "Full" 7}, ;, "Full adds reflections. Needs the Vulkan renderer and a graphics card with ray tracing; does nothing otherwise. Costs frame rate.", when(0), 1)
+		PC_OPTIONS_FLOATLIST_RAW(5, "Moving shadows", "r_movingShadows", {"Off" 0 "On" 1}, ;, "The sun drifts slowly back and forth, and every shadow near you moves with it.", NEEDS_VULKAN, 1)
+		PC_OPTIONS_FLOATLIST_RAW(6, "Ray tracing", "r_rtEffects", {"Off" 0 "Shadows" 1 "Shadows + ambient" 3 "Full" 7}, ;, "Full adds reflections. Needs a graphics card with ray tracing; does nothing otherwise. Costs frame rate.", NEEDS_VULKAN, 1)
 
-		PC_OPTIONS_SEPERATOR(4)
+		PC_OPTIONS_SEPERATOR(6)
 
-		PC_OPTIONS_STRLIST_RAW(5, "Upscaler", "r_upscaler", {"Off" "off" "Bilinear" "bilinear" "FSR 1" "fsr1"}, NEEDS_APPLY, "How the screen is filled when render scale is below 100% - at 100% this does nothing. FSR 2/3, DLSS and XeSS are not built yet.", when(0), 1)
-		PC_OPTIONS_FLOATLIST_RAW(6, "Render scale", "r_renderScale", {"50%" 0.5 "67%" 0.67 "75%" 0.75 "85%" 0.85 "100%" 1 "125%" 1.25 "150%" 1.5 "200%" 2}, NEEDS_APPLY, "Below 100% renders fewer pixels and upscales; above 100% supersamples.", when(0), 1)
-		PC_OPTIONS_FLOATLIST_RAW(7, "Sharpening", "r_sharpness", {"Off" 0 "Low" 0.2 "Medium" 0.5 "High" 1 "Max" 2}, ;, "Sharpening after upscaling.", when(0), 1)
-		PC_OPTIONS_STRLIST_RAW(8, "Frame generation", "r_framegen", {"Off" "off" "MVFG" "mvfg"}, NEEDS_APPLY, "Generated frames between rendered ones (Vulkan renderer).", when(0), 1)
+		PC_OPTIONS_STRLIST_RAW(7, "Upscaler", "r_upscaler", {"Off" "off" "Bilinear" "bilinear" "FSR 1" "fsr1"}, NEEDS_APPLY, "How the screen is filled when render scale is below 100% - at 100% this does nothing. FSR 2/3, DLSS and XeSS are not built yet.", NEEDS_VULKAN, 1)
+		PC_OPTIONS_FLOATLIST_RAW(8, "Render scale", "r_renderScale", {"50%" 0.5 "67%" 0.67 "75%" 0.75 "85%" 0.85 "100%" 1 "125%" 1.25 "150%" 1.5 "200%" 2}, NEEDS_APPLY, "Below 100% renders fewer pixels and upscales; above 100% supersamples.", NEEDS_VULKAN, 1)
+		PC_OPTIONS_FLOATLIST_RAW(9, "Sharpening", "r_sharpness", {"Lowest" 2 "Low" 1 "Medium" 0.5 "High" 0.2 "Max" 0}, ;, "How much FSR 1 sharpens the picture it enlarges. Does nothing without FSR 1.", NEEDS_VULKAN, 1)
+		PC_OPTIONS_STRLIST_RAW(10, "Frame generation", "r_framegen", {"Off" "off" "MVFG" "mvfg"}, NEEDS_APPLY, "Generated frames between rendered ones.", NEEDS_VULKAN, 1)
 
-		PC_OPTIONS_SEPERATOR(8)
+		PC_OPTIONS_SEPERATOR(10)
 
-		PC_OPTIONS_FLOATLIST_RAW(9, "HDR", "r_hdr", {"Off" 0 "On" 1}, ;, "Needs the Vulkan renderer, an HDR screen, and HDR turned on in the system's display settings. Off with frame generation.", when(0), 1)
-		PC_OPTIONS_FLOATLIST_RAW(10, "HDR white", "r_hdrPaperWhite", {"100 nits" 100 "150 nits" 150 "200 nits" 200 "250 nits" 250 "300 nits" 300 "400 nits" 400}, ;, "How bright the HUD and plain white are.", when(0), 1)
-		PC_OPTIONS_FLOATLIST_RAW(11, "HDR peak", "r_hdrPeak", {"400 nits" 400 "600 nits" 600 "800 nits" 800 "1000 nits" 1000 "1500 nits" 1500 "2000 nits" 2000 "4000 nits" 4000}, ;, "The brightest your screen goes. Its box or manual says.", when(0), 1)
+		PC_OPTIONS_FLOATLIST_RAW(11, "HDR", "r_hdr", {"Off" 0 "On" 1}, ;, "Needs an HDR screen and HDR turned on in the system's display settings. Off with frame generation.", NEEDS_VULKAN, 1)
+		PC_OPTIONS_FLOATLIST_RAW(12, "HDR white", "r_hdrPaperWhite", {"100 nits" 100 "150 nits" 150 "200 nits" 200 "250 nits" 250 "300 nits" 300 "400 nits" 400}, ;, "How bright the HUD and plain white are.", NEEDS_VULKAN, 1)
+		PC_OPTIONS_FLOATLIST_RAW(13, "HDR peak", "r_hdrPeak", {"400 nits" 400 "600 nits" 600 "800 nits" 800 "1000 nits" 1000 "1500 nits" 1500 "2000 nits" 2000 "4000 nits" 4000}, ;, "The brightest your screen goes. Its box or manual says.", NEEDS_VULKAN, 1)
 
-		PC_OPTIONS_SEPERATOR(11)
+		PC_OPTIONS_SEPERATOR(13)
 
-		PC_OPTIONS_FLOATLIST_RAW(12, "Gore", "cg_goreLevel", {"Off" 0 "Wounds" 1 "Wounds + dismemberment" 2}, ;, "Wounds on dead players; at full, explosions also take limbs off.", when(0), 1)
-		PC_OPTIONS_DVARYESNO_RAW(13, "@MENU_SHOW_BLOOD", "cg_blood", ;, "Blood off also turns gore off.", when(0), 1)
+		PC_OPTIONS_FLOATLIST_RAW(14, "Gore", "cg_goreLevel", {"Off" 0 "Wounds" 1 "Wounds + dismemberment" 2}, ;, "Wounds on dead players; at full, explosions also take limbs off.", when(0), 1)
+		PC_OPTIONS_DVARYESNO_RAW(15, "@MENU_SHOW_BLOOD", "cg_blood", ;, "Blood off also turns gore off.", when(0), 1)
 
-		PC_OPTIONS_BUTTON_RIGHT_RAW(14, "buttonIw4x32Apply", "Apply now", setLocalVarBool "ui_showApply" (0); setLocalVarBool "ui_iw4x32Restart" (0); uiScript iw4x32ApplyGraphics;, "Makes the changes above take effect. A new renderer restarts the whole game.", when(0), when(localVarBool("ui_showApply") || localVarBool("ui_iw4x32Restart")))
+		PC_OPTIONS_BUTTON_RIGHT_RAW(16, "buttonIw4x32Apply", "Apply now", setLocalVarBool "ui_showApply" (0); setLocalVarBool "ui_iw4x32Restart" (0); uiScript iw4x32ApplyGraphics;, "Makes the changes above take effect. A new renderer restarts the whole game.", when(0), when(localVarBool("ui_showApply") || localVarBool("ui_iw4x32Restart")))
 
 		PC_OPTIONS_BUTTON_BACK(ON_MENU_ESC)
 	}
@@ -254,9 +260,54 @@ namespace Components
     return line;
   }
 
+  namespace
+  {
+    // r_detailQuality: one choice for the game's own settings that a 2009 default keeps low. Textures are at
+    // full size already (r_picmip 0); what is low is how they are filtered at an angle (4x) and how early models
+    // swap to a simpler shape. The bias is a distance in inches and only goes down: lower = later swap.
+    struct DetailLevel
+    {
+      int anisotropy; // r_texFilterAnisoMin, so that every texture gets it; the game's default is 1
+      int mipMode;    // r_texFilterMipMode: 0 = as each texture asks, 1 = always blend between sizes
+      float lodBias;  // r_lodBiasRigid (grass, props) and r_lodBiasSkinned (players)
+    };
+
+    constexpr DetailLevel DETAIL[] = {{1, 0, 0.0f}, {16, 1, -300.0f}, {16, 1, -1000.0f}};
+
+    // Hands the chosen level to the game when it changes. "Original" at start-up touches nothing, so a player's
+    // own config stays as it is.
+    void ApplyDetail()
+    {
+      static int applied = -1;
+      const auto* choice = Game::Dvar_FindVar("r_detailQuality");
+      if (!choice) return;
+
+      // The game writes these settings to its config, so a start on Direct3D 9 after one on Vulkan finds the
+      // upgraded values there and has to put the original ones back.
+      const int chosen = std::clamp(choice->current.integer, 0, static_cast<int>(std::size(DETAIL)) - 1);
+      const int level = IW4x32Vk::Vulkan() ? chosen : 0;
+      if (applied < 0 && chosen == 0) applied = 0;
+      if (level == applied) return;
+
+      for (const char* name : {"r_texFilterAnisoMin", "r_texFilterAnisoMax", "r_texFilterMipMode", "r_lodBiasRigid", "r_lodBiasSkinned"})
+        if (!Game::Dvar_FindVar(name)) return; // the renderer has not registered them yet, next pass
+
+      applied = level;
+      const auto& d = DETAIL[level];
+      Dvar::Var("r_texFilterAnisoMin").set(d.anisotropy);
+      const int most = Game::Dvar_FindVar("r_texFilterAnisoMax")->reset.integer; // the game's own
+      Dvar::Var("r_texFilterAnisoMax").set(level ? 16 : most);
+      Dvar::Var("r_texFilterMipMode").setRaw(d.mipMode);
+      Dvar::Var("r_lodBiasRigid").set(d.lodBias);
+      Dvar::Var("r_lodBiasSkinned").set(d.lodBias);
+    }
+  }
+
   // Archives settings variables and prints status messages periodically for testing and logging purposes.
   void IW4x32GraphicsMenu::Frame()
   {
+    ApplyDetail();
+
     // Archive what the page sets, once each dvar exists (the renderer's are registered at dvar init,
     // the upscaler's again when the client game comes up - asking every pass covers both).
     for (const auto& s : SETTINGS)
@@ -312,11 +363,16 @@ namespace Components
       return IW4x32GraphicsMenu::FilterMenuFile(file, std::move(text));
     });
     Menus::Add(MENU_FILE);
+    Events::OnDvarInit([]
+    {
+      Dvar::Register<int>("r_detailQuality", 0, 0, 2, Game::DVAR_ARCHIVE,
+                          "Texture filtering and model detail distance (0: the game's own, 1: high, 2: ultra)");
+    });
 
     // "Apply now": a different renderer needs a new start of the game, the rest a renderer restart.
     const auto apply = []
     {
-      if (IW4x32Vk::RestartNeeded())
+      if (IW4x32Vk::RestartNeeded() || HdTextures::RestartNeeded())
       {
         std::vector<std::pair<std::string, std::string>> settings;
         for (const auto& s : SETTINGS)

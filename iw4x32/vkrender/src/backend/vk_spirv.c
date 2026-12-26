@@ -2120,7 +2120,7 @@ int vk_spirv_translate_shadow(u32 stage, const u32* code, u32 words, u32 shadowM
   if (!t->bad)
   {
     epilogue(t);
-    if (t->rtOn && t->rt.history)
+    if (t->rtOn && t->rt.stores)
     {
       INS(t, &t->body, SpvOpFunctionCall, t->tVoid, id(t), RTX_FN_STORE);
     }
@@ -2182,7 +2182,7 @@ int vk_spirv_translate_shadow(u32 stage, const u32* code, u32 words, u32 shadowM
   if (stage == VK_SPIRV_PS)
   {
     INS(t, &head, SpvOpExecutionMode, main, 7); // OriginUpperLeft
-    if (t->rtOn && t->rt.history)
+    if (t->rtOn && t->rt.stores)
     {
       INS(t, &head, SpvOpExecutionMode, main, 9); // EarlyFragmentTests: what is hidden must not store
     }

@@ -78,8 +78,8 @@ namespace Components
     // (a dedicated server registers no dvar; a null policy on the renderer side answers 0 there).
     int IW4x32VkShadowQuality()
     {
-      if (!RShadowQualityUp)
-        return 0;
+      if (!RShadowQualityUp || !IW4x32Vk::Vulkan())
+        return 0; // an upgrade: Direct3D 9 keeps the game's own shadow map
 
       if (RShadowQualityCmdLine >= 0 && RShadowQuality.get<int>() != RShadowQualityCmdLine)
       {
@@ -321,6 +321,24 @@ namespace Components
     // menu - and the renderer's IW4X32_VK_PERF line counts its seconds only while it is on. The
     // MAIN pipeline runs once a frame with everything else, the menu included, so a disconnect
     // clears the flag as surely as a join sets it; the frame layer itself never asks the engine.
+    // IW4x-32: the game limits itself to 85 frames a second out of the box, far below what this renderer does. The
+    // first start with Vulkan lifts that to 333 - once, and only from the untouched 85: a limit the player chose,
+    // then or later (85 again included), stays.
+    static Dvar::Var limitLifted;
+    limitLifted = Dvar::Register<bool>("r_vkLimitLifted", false, Game::DVAR_ARCHIVE, "The first Vulkan start raised the stock limit of 85 fps");
+    Scheduler::Loop([]
+    {
+      static bool done = false;
+      if (done || vkrender_answered() != 1) return;
+      done = true;
+      Dvar::Var limit("com_maxfps");
+      if (limitLifted.get<bool>() || std::strstr(GetCommandLineA(), "com_maxfps")) return;
+      limitLifted.set(true);
+      if (limit.get<int>() != 85) return;
+      limit.set(333);
+      Logger::Print("IW4X32_FPS;limit 85 -> 333 (change it with com_maxfps)\n");
+    }, Scheduler::Pipeline::MAIN, std::chrono::milliseconds(250));
+
     Scheduler::Loop([]
     {
       const bool inMatch = Game::CL_GetLocalClientConnectionState(0) == Game::CA_ACTIVE;

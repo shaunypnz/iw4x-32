@@ -283,6 +283,7 @@ namespace Components
 
   void FileSystem::RegisterFolders()
   {
+    RegisterFolder("IW4x-32/files"); // IW4x-32: the HD texture pack, images_hd/ in the player kit (see HdTextures)
     RegisterFolder("userraw");
   }
 

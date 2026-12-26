@@ -5,7 +5,7 @@ Modern Warfare 2 (2009) multiplayer with up to <!--iw4x32:slots-->32<!--/iw4x32:
 It's a modified version of [IW4x](https://github.com/iw4x/iw4x-client) for the 64-bit Steam game. The maps, guns and killstreaks are the ones you know, and
 you can still join normal IW4x servers with it.
 
-Current version: <!--iw4x32:version-->v3.2-r5562<!--/iw4x32:version-->, built on IW4x <!--iw4x32:iw4x-->r5562<!--/iw4x32:iw4x-->. [Release notes](https://github.com/shaunypnz/iw4x-32/releases/latest)
+Current version: <!--iw4x32:version-->v3.3-r5562<!--/iw4x32:version-->, built on IW4x <!--iw4x32:iw4x-->r5562<!--/iw4x32:iw4x-->. [Release notes](https://github.com/shaunypnz/iw4x-32/releases/latest)
 
 ## Install
 
@@ -23,14 +23,18 @@ press anything it starts IW4x-32 after 5 seconds.
 
 ## Graphics
 
-Look under Options > IW4X-32 GRAPHICS. The game starts with Direct3D 9, like it always has. From that menu you can:
+The game starts with Direct3D 9, which looks the way Modern Warfare 2 always has. The graphics upgrades come with our
+Vulkan renderer. Pick it under Options > IW4X-32 GRAPHICS and press "Apply now", or choose it in the start menu. With
+Vulkan you get:
 
-- switch to our Vulkan renderer ("Apply now" restarts the game for you; the start menu has the choice too)
-- turn on ray traced shadows, ambient light and reflections, if you use Vulkan and your graphics card supports it
-- use FSR 1 for more frames, or raise the render scale for a sharper picture
-- turn on SMAA for smooth edges, and HDR if your screen has it (both with Vulkan)
-- turn on moving shadows, where the sun drifts slowly and the shadows move with it
-- change or turn off blood and gore
+- sharper ground, grass and metal textures, starting with Rust and Estate (made by us, on by default)
+- a Detail setting for cleaner textures at an angle, and grass and props that keep their shape further away
+- ray traced shadows, ambient light and reflections, if your graphics card supports it
+- FSR 1 for more frames, or a higher render scale for a sharper picture
+- SMAA for smooth edges, and HDR if your screen has it
+- sharper sun shadows, and moving shadows, where the sun drifts slowly and the shadows move with it
+
+Blood and gore can be changed or turned off with either renderer.
 
 Vulkan and ray tracing are new. If something looks wrong, switch back to Direct3D 9 and
 [tell us about it](https://github.com/shaunypnz/iw4x-32/issues).

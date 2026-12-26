@@ -525,6 +525,91 @@ namespace Components
       cross(axis[0], axis[1], axis[2]);
       Game::FX_PlayOrientedEffect(0, def, time, pos, axis);
     }
+
+    // A wound that goes on bleeding: a torn limb's stump, or a head that was hit. It pumps with a heart that is
+    // giving out - quick, heavy beats first, then slower and thinner ones - out of the bone, wherever the falling
+    // body has it by then.
+    //
+    struct Bleed
+    {
+      bool used;
+      int clientNum;
+      int bone;
+      int start;
+      int next;      // cg time of the next beat
+      int lasts;     // ms
+      float died[3]; // tells his corpses apart
+      unsigned seed;
+    };
+
+    constexpr int BLEEDS_TOTAL = 32;
+    constexpr int BEATS_PER_FRAME = 4; // an airstrike's worth of stumps is spread over a few frames
+    Bleed g_bleeds[BLEEDS_TOTAL]{};
+    int g_beats; // since the level loaded, for goreStats
+
+    void StartBleed(const int clientNum, const int bone, const float* died, const int time, const int lasts)
+    {
+      Bleed* slot = &g_bleeds[0];
+      for (auto& b : g_bleeds)
+      {
+        if (!b.used)
+        {
+          slot = &b;
+          break;
+        }
+        if (b.start < slot->start)
+        {
+          slot = &b; // full: the oldest has bled longest
+        }
+      }
+      *slot = {true, clientNum, bone, time, time + 120, lasts, {died[0], died[1], died[2]},
+               static_cast<unsigned>(time) * 2654435761u + static_cast<unsigned>(clientNum * 8 + bone)};
+    }
+
+    void PumpBleeds(const int now)
+    {
+      int beats = 0;
+      for (auto& b : g_bleeds)
+      {
+        if (!b.used || now < b.next)
+        {
+          continue;
+        }
+        const int age = now - b.start;
+        if (age < 0 || age >= b.lasts)
+        {
+          b.used = false;
+          continue;
+        }
+        if (++beats > BEATS_PER_FRAME)
+        {
+          break;
+        }
+        const float t = static_cast<float>(age) / static_cast<float>(b.lasts);
+        b.next = now + 260 + static_cast<int>(700.0f * t + 90.0f * Seed01(b.seed));
+
+        const auto* corpse = FindCorpse(b.clientNum, b.died);
+        const auto& cent = corpse != nullptr ? *corpse : Game::cg_entitiesArray[b.clientNum].entity;
+        float at[3];
+        float chest[3];
+        if ((corpse == nullptr && age > 1500) || !cent.nextValid || !BodyPoint(cent, b.bone, at) ||
+            !BodyPoint(cent, 5, chest))
+        {
+          b.used = corpse == nullptr && age <= 1500; // he is back on his feet, or his body is gone
+          continue;
+        }
+        // away from the chest, a little up while there is pressure behind it, never twice the same way
+        float dir[3] = {at[0] - chest[0], at[1] - chest[1], at[2] - chest[2]};
+        const float len = sqrtf(Dot(dir, dir));
+        for (float& v : dir)
+        {
+          v = v / (len > 1.0f ? len : 1.0f) + (Seed01(b.seed) - 0.5f) * 0.5f;
+        }
+        dir[2] += 0.7f * (1.0f - t);
+        PlayBlood(at, dir, t < 0.35f, now);
+        ++g_beats;
+      }
+    }
   }
 
   // ---------------------------------------------------------------- the obituary door
@@ -683,6 +768,29 @@ namespace Components
         //
         Components::Gore::RecordHit(victim, head ? Gore::LIMB_HEAD : Gore::BONE_CHEST,
                                     head ? Gore::WOUND_SIZE_HEAD : Gore::WOUND_SIZE_LARGE);
+
+        // What hit him shows: a head goes on bleeding, a sniper rifle or a shotgun drives a second, heavier
+        // burst out of his far side.
+        //
+        const auto& body = Game::cg_entitiesArray[victim].entity;
+        if (head)
+        {
+          StartBleed(victim, Gore::LIMB_HEAD, body.pose.origin, cg->time, 2200);
+        }
+        const auto* const hitter = weaponKey < DEATH_MOD_BASE ? Game::BG_GetWeaponDef(weaponKey) : nullptr;
+        const int killer = death[OBIT_KILLER];
+        if (!blast && hitter != nullptr && killer >= 0 && killer < Game::MAX_CLIENTS && killer != victim &&
+            (hitter->weapClass == Game::WEAPCLASS_SNIPER || hitter->weapClass == Game::WEAPCLASS_SPREAD))
+        {
+          const auto& from = Game::cg_entitiesArray[killer].entity;
+          float at[3];
+          if (from.nextValid && body.nextValid && BodyPoint(body, Gore::BONE_CHEST, at))
+          {
+            const float through[3] = {at[0] - from.pose.origin[0], at[1] - from.pose.origin[1],
+                                      (at[2] - from.pose.origin[2]) * 0.5f};
+            PlayBlood(at, through, true, cg->time);
+          }
+        }
 
         if (blast)
         {
@@ -931,6 +1039,7 @@ namespace Components
       const float rise[3] = {(Seed01(seed) - 0.5f) * 0.8f, (Seed01(seed) - 0.5f) * 0.8f, 1.0f};
       PlayBlood(at, dir, true, time);
       PlayBlood(at, rise, true, time);
+      StartBleed(clientNum, limb, origin, time, 5000);
     }
 
     ++g_limbsCut;
@@ -981,6 +1090,10 @@ namespace Components
           gib.pos[i] += (moved[i] - gib.pos[i]) * trace.fraction;
         }
         const float into = Dot(gib.vel, trace.normal);
+        if (into < -1.6f * INCHES)
+        {
+          PlayBlood(gib.pos, trace.normal, into < -4.0f * INCHES, now); // it lands wet
+        }
         for (int i = 0; i < 3; ++i)
         {
           gib.vel[i] = (gib.vel[i] - trace.normal[i] * into) * 0.45f - trace.normal[i] * into * 0.3f;
@@ -1048,6 +1161,11 @@ namespace Components
     {
       gib.used = false;
     }
+    for (auto& bleed : g_bleeds)
+    {
+      bleed.used = false;
+    }
+    g_beats = 0;
     Stamp = 0;
     Dropped = 0;
     g_limbsCut = 0;
@@ -1079,6 +1197,10 @@ namespace Components
     }
 
     AdvanceGibs(cg->time, g_lastTime);
+    if (WoundsActive())
+    {
+      PumpBleeds(cg->time);
+    }
     g_lastTime = cg->time;
 
     // The one status line every 30 s while a level is live (review 2026-12-20: IW4X32_GORE,
@@ -1103,8 +1225,8 @@ namespace Components
       return;
     }
     g_statusAt = cg->time;
-    Logger::Print("IW4X32_GORE;level={};wounds={};drawn={};limbs={}\n", CgGoreLevel.get<int>(),
-                  ActiveWounds(), g_woundsDrawnRun, ActiveLimbs());
+    Logger::Print("IW4X32_GORE;level={};wounds={};drawn={};limbs={};beats={}\n", CgGoreLevel.get<int>(),
+                  ActiveWounds(), g_woundsDrawnRun, ActiveLimbs(), g_beats);
   }
 
   namespace
@@ -1271,9 +1393,9 @@ namespace Components
                   ActiveWounds(), WOUNDS_TOTAL, WOUNDS_PER_BODY, Dropped, g_limbsCut,
                   ActiveLimbs(), GIBS_TOTAL);
     Logger::Print("gore: drawn last frame {} ({} since the level load), art "
-                  "ready {}/{}, frames {}, obituaries seen {}\n",
+                  "ready {}/{}, frames {}, obituaries seen {}, beats {}\n",
                   g_woundsDrawn, g_woundsDrawnRun, ArtReady(), ART_COUNT, Frames,
-                  g_obituaries);
+                  g_obituaries, g_beats);
   }
 
   Gore::Gore()

@@ -79,8 +79,10 @@ struct state
   const void* indices;
   int autoDepth;
   u32 colorFormat, depthFormat; // IW4x-32: vk_draw_targets
-  u32 constsEpoch; // every constant write bumps it: the target layer re-uploads its uniform blocks
-                   // when the number it last drew with is not this one
+  u32 constsEpoch[2]; // every constant write of a stage bumps its count: the target layer looks at that
+                      // uniform block again only when the number it last drew with is not this one
+  u32 pipeEpoch;      // IW4x-32: moved by every change a pipeline can see (but the textures' and the shaders')
+  u32 texEpoch, ssEpoch[VK_DRAW_MAX_SAMPLERS]; // moved by a texture or a sampler state that really changed
 };
 
 // What a VkPipeline bakes in. Fields a disabled stage does not read are left 0, so a change the
@@ -118,6 +120,13 @@ struct entry
 static struct state g_st;
 static struct entry* g_bucket[BUCKETS];
 static struct entry* g_last;
+// IW4x-32: what the last draw's pipeline was found with. A draw that differs in nothing here has the same key.
+static struct
+{
+  u64 vs, ps;
+  u32 epoch, prim, upStride, shadowMask, rtx;
+  struct entry* e;
+} g_same;
 static u32 g_states, g_built, g_failed, g_draws, g_drawsRefused, g_stateCalls, g_resolves;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -168,6 +177,12 @@ static void defaults_locked(int autoDepth)
   }
   g_st.autoDepth = autoDepth;
   g_st.colorFormat = g_st.depthFormat = 0;
+  g_st.pipeEpoch++;
+  g_st.texEpoch++;
+  for (i = 0; i < VK_DRAW_MAX_SAMPLERS; i++)
+  {
+    g_st.ssEpoch[i]++;
+  }
 }
 
 // Resets every D3D9 state to its default for a new device, with or without an automatic depth buffer.
@@ -183,9 +198,11 @@ void vk_draw_render_state(u32 state, u32 value)
 {
   pthread_mutex_lock(&g_lock);
   g_stateCalls++;
-  if (state < RS_COUNT)
+  if (state < RS_COUNT && g_st.rs[state] != value)
   {
     g_st.rs[state] = value;
+    // these three reach the draw beside the pipeline
+    g_st.pipeEpoch += state != RS_STENCILREF && state != RS_BLENDFACTOR && state != RS_SCISSORTESTENABLE;
   }
   pthread_mutex_unlock(&g_lock);
 }
@@ -211,9 +228,11 @@ void vk_draw_sampler_state(u32 sampler, u32 type, u32 value)
 
   pthread_mutex_lock(&g_lock);
   g_stateCalls++;
-  if (s >= 0 && type < 14u)
+  if (s >= 0 && type < 14u && g_st.ss[s][type] != value)
   {
     g_st.ss[s][type] = value;
+    g_st.ssEpoch[s]++;
+    g_st.texEpoch++;
   }
   pthread_mutex_unlock(&g_lock);
 }
@@ -225,9 +244,10 @@ void vk_draw_texture(u32 stage, const void* texture)
 
   pthread_mutex_lock(&g_lock);
   g_stateCalls++;
-  if (s >= 0)
+  if (s >= 0 && g_st.tex[s] != texture)
   {
     g_st.tex[s] = texture;
+    g_st.texEpoch++;
   }
   pthread_mutex_unlock(&g_lock);
 }
@@ -236,6 +256,9 @@ void vk_draw_texture(u32 stage, const void* texture)
 void vk_draw_vertex_declaration(const void* decl, const void* elements, u32 count)
 {
   pthread_mutex_lock(&g_lock);
+  const u32 had = g_st.declCount;
+  int moved = 0;
+
   g_stateCalls++;
   g_st.declObj = decl;
   g_st.declCount = 0;
@@ -253,10 +276,15 @@ void vk_draw_vertex_declaration(const void* decl, const void* elements, u32 coun
       {
         break;
       }
-      memcpy(g_st.decl + i * 8u, e + i * 8u, 8);
+      if (memcmp(g_st.decl + i * 8u, e + i * 8u, 8) != 0)
+      {
+        memcpy(g_st.decl + i * 8u, e + i * 8u, 8);
+        moved = 1;
+      }
       g_st.declCount++;
     }
   }
+  g_st.pipeEpoch += moved || had != g_st.declCount;
   pthread_mutex_unlock(&g_lock);
 }
 
@@ -292,7 +320,7 @@ void vk_draw_constants(u32 stage, u32 start, const float* values, u32 vec4Count)
       n = VK_SPIRV_CONSTS - start;
     }
     memcpy(g_st.consts[stage][start], values, (size_t)n * 16u);
-    g_st.constsEpoch++;
+    g_st.constsEpoch[stage]++;
   }
   pthread_mutex_unlock(&g_lock);
 }
@@ -306,6 +334,7 @@ void vk_draw_stream(u32 stream, const void* buffer, u32 offset, u32 stride)
   {
     g_st.stream[stream].buffer = buffer;
     g_st.stream[stream].offset = offset;
+    g_st.pipeEpoch += g_st.stream[stream].stride != stride;
     g_st.stream[stream].stride = stride;
   }
   pthread_mutex_unlock(&g_lock);
@@ -675,8 +704,11 @@ VkRenderPass vk_draw_pass(VkFormat color, VkFormat depth, int keepDepth)
 void vk_draw_targets(VkFormat color, VkFormat depth)
 {
   pthread_mutex_lock(&g_lock);
-  g_st.colorFormat = color == VK_FORMAT_B8G8R8A8_UNORM ? 0u : (u32)color;
-  g_st.depthFormat = depth == g_depthFormat ? 0u : (u32)depth;
+  const u32 c = color == VK_FORMAT_B8G8R8A8_UNORM ? 0u : (u32)color, d = depth == g_depthFormat ? 0u : (u32)depth;
+
+  g_st.pipeEpoch += c != g_st.colorFormat || d != g_st.depthFormat;
+  g_st.colorFormat = c;
+  g_st.depthFormat = d;
   pthread_mutex_unlock(&g_lock);
 }
 
@@ -702,8 +734,28 @@ static u8 stencil_op(u32 v)
 }
 
 // Collects everything a pipeline depends on (shaders, formats, blend, depth, stencil, vertex layout) into one key.
+// The samplers of this pixel shader that have a depth texture bound: they read it with a compare.
+static u32 shadow_mask(const struct vk_shader_prog* ps)
+{
+  u32 i, m, mask = 0;
+
+  for (i = 0, m = ps->info.samplerMask & 0xFFFFu; m; i++, m >>= 1)
+  {
+    if ((m & 1u) && ps->info.samplerDim[i] == 2u && g_st.tex[i])
+    {
+      const struct vk_res_slot* s = vk_d3d9_res_of(g_st.tex[i]);
+
+      if (s && s->made && s->isImage && vk_res_depth_format(s->vkformat))
+      {
+        mask |= 1u << i;
+      }
+    }
+  }
+  return mask;
+}
+
 static void build_key(struct key* k, const struct vk_shader_prog* vs, const struct vk_shader_prog* ps,
-                      u32 primType, u32 upStride, u32* unfedOut)
+                      u32 primType, u32 upStride, u32 shadowMask, u32* unfedOut)
 {
   const u32* rs = g_st.rs;
   u32 i, used = 0, unfed;
@@ -719,18 +771,7 @@ static void build_key(struct key* k, const struct vk_shader_prog* vs, const stru
     k->colorFormat = twin ? (u32)twin : k->colorFormat;
   }
   k->depthFormat = g_st.depthFormat;
-  for (i = 0; i < 16u; i++)
-  {
-    if ((ps->info.samplerMask & (1u << i)) && ps->info.samplerDim[i] == 2u && g_st.tex[i])
-    {
-      const struct vk_res_slot* s = vk_d3d9_res_of(g_st.tex[i]);
-
-      if (s && s->made && s->isImage && vk_res_depth_format(s->vkformat))
-      {
-        k->shadowMask |= 1u << i;
-      }
-    }
-  }
+  k->shadowMask = shadowMask;
   if (vs->roles.viewProj >= 0 && g_st.depthFormat != (u32)VK_DRAW_FORMAT_NONE)
   {
     k->rt = vk_rtx_live(); // only what this program has light for, so an effect it lacks is no new state
@@ -800,6 +841,13 @@ static void build_key(struct key* k, const struct vk_shader_prog* vs, const stru
       !ps->info.writesDepth)
   {
     k->rt |= VK_RTX_HISTORY;
+  }
+  // Sand and dirt are painted over the ground in blended layers. The ground below has the light of this very
+  // place already, averaged; traced on their own they showed the raw rays of one frame.
+  else if ((k->rt & (VK_RTX_SUN | VK_RTX_AO)) && (vk_rtx_live() & VK_RTX_HISTORY) && k->zenable && k->blend &&
+           !ps->info.writesDepth)
+  {
+    k->rt |= VK_RTX_READS;
   }
   k->depthBias = (rs[RS_DEPTHBIAS] || rs[RS_SLOPESCALEDEPTHBIAS]) ? 1 : 0;
 
@@ -1184,7 +1232,23 @@ static struct entry* resolve_locked(u32 primitiveType, u32 upStride, int* refuse
     *refusedOut = 1;
     return NULL;
   }
-  build_key(&k, vs, ps, primitiveType, upStride, &unfed);
+  const u32 shadowMask = shadow_mask(ps), rtx = vk_rtx_live();
+
+  if (g_same.e && g_same.epoch == g_st.pipeEpoch && g_same.vs == vs->hash && g_same.ps == ps->hash &&
+      g_same.prim == primitiveType && g_same.upStride == upStride && g_same.shadowMask == shadowMask &&
+      g_same.rtx == rtx)
+  {
+    return g_same.e;
+  }
+  g_same.vs = vs->hash;
+  g_same.ps = ps->hash;
+  g_same.epoch = g_st.pipeEpoch;
+  g_same.prim = primitiveType;
+  g_same.upStride = upStride;
+  g_same.shadowMask = shadowMask;
+  g_same.rtx = rtx;
+  g_same.e = NULL;
+  build_key(&k, vs, ps, primitiveType, upStride, shadowMask, &unfed);
   h = key_hash(&k);
   if (g_last && g_last->hash == h && memcmp(&g_last->key, &k, sizeof(k)) == 0)
   {
@@ -1202,7 +1266,7 @@ static struct entry* resolve_locked(u32 primitiveType, u32 upStride, int* refuse
   }
   if (e)
   {
-    g_last = e;
+    g_last = g_same.e = e;
     return e;
   }
 
@@ -1337,14 +1401,16 @@ int vk_draw_resolve(u32 primitiveType, u32 primitiveCount, int indexed, u32 upSt
     // named, which the device layer keeps on the object.
     out->indexFormat = vk_d3d9_object_format(g_st.indices);
   }
-  for (i = 0; i < VK_DRAW_MAX_SAMPLERS; i++)
-  {
-    out->tex[i] = g_st.tex[i];
-    memcpy(out->ss[i], g_st.ss[i], sizeof(out->ss[i]));
-  }
+  out->tex = g_st.tex;
+  out->ss = (const u32 (*)[14])g_st.ss;
+  out->ssEpoch = g_st.ssEpoch;
+  out->texEpoch = g_st.texEpoch;
+  out->samplerMask = ((g_st.psObj ? vk_shader_of(g_st.psObj) : vk_shader_null_ps())->info.samplerMask & 0xFFFFu) |
+                     ((vk_shader_of(g_st.vsObj)->info.samplerMask & 0xFu) << 16);
   out->vsConsts = g_st.consts[0][0];
   out->psConsts = g_st.consts[1][0];
-  out->constsEpoch = g_st.constsEpoch;
+  out->constsEpoch[0] = g_st.constsEpoch[0];
+  out->constsEpoch[1] = g_st.constsEpoch[1];
   out->constCount[0] = vk_shader_of(g_st.vsObj)->info.constCount;
   out->constCount[1] = VK_SPIRV_CONSTS; // a traced draw has the light's own values at the end of the block
   if (!e->key.rt)

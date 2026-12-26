@@ -10,6 +10,7 @@
 //
 
 #include "vk_res.h"
+#include "vk_pool.h"
 #include "vk_rtx.h"
 #include "vk_target.h" // IW4x-32: vk_target_now_us
 
@@ -486,11 +487,13 @@ struct vk_dead
   VkImage image;
   VkBuffer buffer;
   VkDeviceMemory memory;
+  u64 memAt, memSize;
   u64 serial; // the submission that was open when the engine let go of it
 };
 
 struct vk_res
 {
+  struct vk_pool memPool; // IW4x-32: the shared memory blocks
   void* lib;
   char libName[64];
   PFN_vkGetInstanceProcAddr gipa;
@@ -666,6 +669,13 @@ void vk_res_queue_idle(struct vk_res* res)
     res->vkQueueWaitIdle(res->queue);
     vk_res_queue_unlock();
   }
+}
+
+static volatile LONG g_imageEpoch; // see vk_res_image_epoch
+
+u32 vk_res_image_epoch(void)
+{
+  return (u32)g_imageEpoch;
 }
 
 // Increments collision counters and marks the resource as busy, using a mutex if the resource is not in a no-lock
@@ -1469,6 +1479,7 @@ void vk_res_note_layout(struct vk_res* res, struct vk_res_slot* slot, VkImageLay
     return;
   }
   res_enter();
+  InterlockedIncrement(&g_imageEpoch);
   slot->layout = to;
   res_leave();
 }
@@ -2075,6 +2086,7 @@ static int transition_image(struct vk_res* res, VkCommandBuffer cmd, struct vk_r
   b.subresourceRange.layerCount = slot->arraySize;
   res->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+  InterlockedIncrement(&g_imageEpoch);
   slot->layout = to;
   return 1;
 }
@@ -2098,6 +2110,82 @@ int vk_res_make_image(struct vk_res* res, struct vk_res_slot* slot, u32 w, u32 h
                      whySize);
   res_leave();
   return r;
+}
+
+// IW4x-32: memory for one object: a place in a shared block, or memory of its own when it is big, when it is a
+// picture the card draws into (drivers want those apart), or when no block can be had. `kind` 0 = image, 1 = buffer.
+static VkResult mem_take(struct vk_res* res, struct vk_res_slot* slot, const VkMemoryRequirements* req,
+                         const VkMemoryAllocateInfo* own, u32 kind, int apart)
+{
+  VkDeviceSize block = res->memory.memoryHeaps[res->memory.memoryTypes[own->memoryTypeIndex].heapIndex].size / 32u;
+  VkResult r;
+
+  block = block >= VK_POOL_BLOCK ? VK_POOL_BLOCK : 16ull << 20; // a small card gets small blocks
+  if (own->pNext)
+  {
+    kind |= 2u; // a block made for ray tracing addresses holds only objects that asked for them
+  }
+  slot->memAt = 0;
+  slot->memSize = 0;
+  if (!apart && req->size <= block / 4u)
+  {
+    int tried;
+
+    for (tried = 0; tried < 2; tried++)
+    {
+      unsigned long long memory = 0, at = 0;
+      VkMemoryAllocateInfo mai = *own;
+      VkDeviceMemory made = VK_NULL_HANDLE;
+
+      if (vk_pool_take(&res->memPool, req->size, req->alignment, own->memoryTypeIndex, kind, &memory, &at))
+      {
+        slot->memory = (VkDeviceMemory)(uintptr_t)memory;
+        slot->memAt = at;
+        slot->memSize = req->size;
+        return VK_SUCCESS;
+      }
+      mai.allocationSize = block;
+      if (tried || res->vkAllocateMemory(res->device, &mai, VK_NULL_HANDLE, &made) != VK_SUCCESS)
+      {
+        break;
+      }
+      if (!vk_pool_add(&res->memPool, (unsigned long long)(uintptr_t)made, block, own->memoryTypeIndex, kind))
+      {
+        res->vkFreeMemory(res->device, made, VK_NULL_HANDLE);
+        break;
+      }
+      res->counts.memBlocks++;
+    }
+  }
+  r = res->vkAllocateMemory(res->device, own, VK_NULL_HANDLE, &slot->memory);
+  if (r == VK_SUCCESS)
+  {
+    res->counts.memOwn++;
+  }
+  return r;
+}
+
+// The memory of an object whose image or buffer is already gone.
+static void mem_give(struct vk_res* res, VkDeviceMemory memory, u64 at, u64 size)
+{
+  if (!memory)
+  {
+    return;
+  }
+  if (size)
+  {
+    int known = 0;
+    unsigned long long back = vk_pool_give(&res->memPool, (unsigned long long)(uintptr_t)memory, at, size, &known);
+
+    if (back)
+    {
+      res->vkFreeMemory(res->device, memory, VK_NULL_HANDLE);
+      res->counts.memBlocks--;
+    }
+    return;
+  }
+  res->vkFreeMemory(res->device, memory, VK_NULL_HANDLE);
+  res->counts.memOwn--;
 }
 
 // Creates and allocates memory for a Vulkan image, checking various constraints to ensure validity.
@@ -2203,7 +2291,8 @@ static int res_make_image(struct vk_res* res, struct vk_res_slot* slot, u32 w, u
     snprintf(why, whySize, "no memory type for a %u byte image", (u32)req.size);
     return 0;
   }
-  if (res->vkAllocateMemory(res->device, &mai, VK_NULL_HANDLE, &slot->memory) != VK_SUCCESS)
+  if (mem_take(res, slot, &req, &mai, 0u,
+               !!(usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))) != VK_SUCCESS)
   {
     res->vkDestroyImage(res->device, slot->image, VK_NULL_HANDLE);
     slot->image = VK_NULL_HANDLE;
@@ -2211,10 +2300,10 @@ static int res_make_image(struct vk_res* res, struct vk_res_slot* slot, u32 w, u
     snprintf(why, whySize, "vkAllocateMemory for a %u byte image failed", (u32)req.size);
     return 0;
   }
-  if (res->vkBindImageMemory(res->device, slot->image, slot->memory, 0) != VK_SUCCESS)
+  if (res->vkBindImageMemory(res->device, slot->image, slot->memory, slot->memAt) != VK_SUCCESS)
   {
-    res->vkFreeMemory(res->device, slot->memory, VK_NULL_HANDLE);
     res->vkDestroyImage(res->device, slot->image, VK_NULL_HANDLE);
+    mem_give(res, slot->memory, slot->memAt, slot->memSize);
     slot->image = VK_NULL_HANDLE;
     slot->memory = VK_NULL_HANDLE;
     res->counts.memStalls++;
@@ -2230,6 +2319,7 @@ static int res_make_image(struct vk_res* res, struct vk_res_slot* slot, u32 w, u
   slot->arraySize = depth ? 1u : (arraySize ? arraySize : 1u);
   slot->format = d3d9format;
   slot->vkformat = format;
+  InterlockedIncrement(&g_imageEpoch);
   slot->layout = VK_IMAGE_LAYOUT_UNDEFINED; // nothing has touched it yet; the first copy says so
   res->counts.images++;
   res->counts.made++;
@@ -2291,7 +2381,7 @@ static int res_make_buffer(struct vk_res* res, struct vk_res_slot* slot, u32 byt
     snprintf(why, whySize, "no memory type for a %u byte buffer", (u32)req.size);
     return 0;
   }
-  if (res->vkAllocateMemory(res->device, &mai, VK_NULL_HANDLE, &slot->memory) != VK_SUCCESS)
+  if (mem_take(res, slot, &req, &mai, 1u, 0) != VK_SUCCESS)
   {
     res->vkDestroyBuffer(res->device, slot->buffer, VK_NULL_HANDLE);
     slot->buffer = VK_NULL_HANDLE;
@@ -2299,10 +2389,10 @@ static int res_make_buffer(struct vk_res* res, struct vk_res_slot* slot, u32 byt
     snprintf(why, whySize, "vkAllocateMemory for a %u byte buffer failed", (u32)req.size);
     return 0;
   }
-  if (res->vkBindBufferMemory(res->device, slot->buffer, slot->memory, 0) != VK_SUCCESS)
+  if (res->vkBindBufferMemory(res->device, slot->buffer, slot->memory, slot->memAt) != VK_SUCCESS)
   {
-    res->vkFreeMemory(res->device, slot->memory, VK_NULL_HANDLE);
     res->vkDestroyBuffer(res->device, slot->buffer, VK_NULL_HANDLE);
+    mem_give(res, slot->memory, slot->memAt, slot->memSize);
     slot->buffer = VK_NULL_HANDLE;
     slot->memory = VK_NULL_HANDLE;
     snprintf(why, whySize, "vkBindBufferMemory failed");
@@ -2377,6 +2467,8 @@ static void res_destroy(struct vk_res* res, struct vk_res_slot* slot)
       d->image = slot->isImage ? slot->image : VK_NULL_HANDLE;
       d->buffer = slot->isImage ? VK_NULL_HANDLE : slot->buffer;
       d->memory = slot->memory;
+      d->memAt = slot->memAt;
+      d->memSize = slot->memSize;
       d->serial = res->openSerial;
     }
     // no room for the record (out of host memory): the object leaks, which is the safe answer
@@ -2394,13 +2486,14 @@ static void res_destroy(struct vk_res* res, struct vk_res_slot* slot)
     }
     res->vkDestroyImage(res->device, slot->isImage ? slot->image : VK_NULL_HANDLE, VK_NULL_HANDLE);
     res->vkDestroyBuffer(res->device, slot->isImage ? VK_NULL_HANDLE : slot->buffer, VK_NULL_HANDLE);
-    res->vkFreeMemory(res->device, slot->memory, VK_NULL_HANDLE);
+    mem_give(res, slot->memory, slot->memAt, slot->memSize);
   }
   slot->image = VK_NULL_HANDLE;
   slot->buffer = VK_NULL_HANDLE;
   slot->memory = VK_NULL_HANDLE;
   slot->upSerial = 0;
   slot->made = 0;
+  InterlockedIncrement(&g_imageEpoch);
   slot->layout = VK_IMAGE_LAYOUT_UNDEFINED;
 }
 
@@ -2451,10 +2544,7 @@ void vk_res_collect(struct vk_res* res, u64 done, void (*gone)(void* ctx, VkImag
     {
       res->vkDestroyBuffer(res->device, d->buffer, VK_NULL_HANDLE);
     }
-    if (d->memory)
-    {
-      res->vkFreeMemory(res->device, d->memory, VK_NULL_HANDLE);
-    }
+    mem_give(res, d->memory, d->memAt, d->memSize);
   }
   res->deadCount = kept;
   res_leave();
@@ -3179,12 +3269,12 @@ void vk_res_report(void)
   // about the game.
   printf("vkdev res layer device \"%s\" live images %u buffers %u made %u refused %u uploads %u "
          "bytes %u peak_upload %u uploads_skipped %u readbacks %u empty %u partial %u bytes %u "
-         "peak_readback %u staging %u object_bytes %u mem_stalls %u bad_commands %u validation %d "
+         "peak_readback %u staging %u object_bytes %u mem_blocks %u mem_own %u mem_stalls %u bad_commands %u validation %d "
          "threads %u cross_thread %u collisions %u%s%s%s\n",
          g_res.deviceName, c.images, c.buffers, c.made, c.refused, c.uploads, c.uploadBytes,
          c.uploadPeak, c.uploadsSkipped, c.readbacks, c.readbacksEmpty, c.readbackPartial,
          c.readbackBytes, c.readPeak, c.arenaBytes,
-         c.objectBytes, c.memStalls, g_res.refusedCmd, g_res.validation,
+         c.objectBytes, c.memBlocks, c.memOwn, c.memStalls, g_res.refusedCmd, g_res.validation,
          threads, cross, collisions,
          g_resWhy[0] ? " why \"" : "", g_resWhy[0] ? g_resWhy : "", g_resWhy[0] ? "\"" : "");
   fflush(stdout);

@@ -1,4 +1,16 @@
 v3.2-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
+v3.3-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
+    - 45 new HD textures for ground, grass, walls, wood, metal and concrete, used on all 16 stock maps (Vulkan, on by default)
+    - Detail setting: cleaner textures at an angle, grass and props keep their shape further away (Vulkan)
+    - Graphics upgrades are Vulkan only now; Direct3D 9 is the original look
+    - Vulkan: textures share big blocks of video memory
+    - Vulkan picture is sharper: it was drawn half a pixel off, which blurred it
+    - Blood: new pictures (Vulkan); stumps and headshots pump, body parts splash where they land, heavier weapons hit harder
+    - Vulkan draws about 20% more frames (RX 570, 17 bots, same view); FSR and render scale also work on windows Vulkan cannot present to
+    - The Sharpening setting was labelled backwards (Off sharpened the most, Max the least); it now says what it does
+    - Ray tracing: no more grain on sand and dirt; chain-link fences cast a shadow
+    - Vulkan: the default frame limit is 333, not 85
+
 
 v3.0-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
 v3.1-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.

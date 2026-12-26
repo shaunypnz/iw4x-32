@@ -2976,12 +2976,12 @@ static void* vk_d3d9_resource_write(struct vk_d3d9_obj* o, int isCube)
     g_cost.uploadBytes += upLen;
     g_resWrites++;
     o->fillBytes = len;
-    vk_res_hex((char*)o->bits + off, len < VK_RES_PROOF_BYTES ? len : VK_RES_PROOF_BYTES, hex,
-               sizeof(hex));
-    if (VK_D3D9_SAMPLE(g_sayWrote))
-      printf("vkdev res wrote %s obj %p level 0 bytes %u first %s\n", vk_d3d9_iface_names[o->iface],
-           (void*)o, len, hex);
-    fflush(stdout);
+    if (VK_D3D9_SAMPLE(g_sayWrote)) // the text is made only when it is printed: this runs ~200 times a frame
+    {
+      vk_res_hex((char*)o->bits + off, len < VK_RES_PROOF_BYTES ? len : VK_RES_PROOF_BYTES, hex, sizeof(hex));
+      printf("vkdev res wrote %s obj %p level 0 bytes %u first %s\n", vk_d3d9_iface_names[o->iface], (void*)o, len, hex);
+      fflush(stdout);
+    }
     vk_d3d9_wrote_link(o);
     vk_d3d9_prove(o); // the copy back, now, on this thread
     return NULL;
@@ -3004,11 +3004,12 @@ static void* vk_d3d9_resource_write(struct vk_d3d9_obj* o, int isCube)
   g_uploadBytes += asked;
   g_resWrites++;
   o->fillBytes = asked;
-  vk_res_hex(bits, asked < VK_RES_PROOF_BYTES ? asked : VK_RES_PROOF_BYTES, hex, sizeof(hex));
   if (VK_D3D9_SAMPLE(g_sayWrote))
-      printf("vkdev res wrote %s obj %p level %u bytes %u first %s\n", vk_d3d9_iface_names[o->iface],
-         (void*)o, level, asked, hex);
-  fflush(stdout);
+  {
+    vk_res_hex(bits, asked < VK_RES_PROOF_BYTES ? asked : VK_RES_PROOF_BYTES, hex, sizeof(hex));
+    printf("vkdev res wrote %s obj %p level %u bytes %u first %s\n", vk_d3d9_iface_names[o->iface], (void*)o, level, asked, hex);
+    fflush(stdout);
+  }
   vk_d3d9_wrote_link(o);
   vk_d3d9_prove(o); // the copy back, now, on this thread
   return NULL;

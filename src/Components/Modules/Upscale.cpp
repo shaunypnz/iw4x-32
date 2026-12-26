@@ -324,13 +324,21 @@ namespace Components
     }
   }
 
+  // IW4x-32: every graphics upgrade is the Vulkan renderer's (owner, 2026-12-26). Direct3D 9 draws the game as it
+  // came: these two answers are what every pass and hook asks, so nothing of ours is entered there.
   float Upscale::SceneScale()
   {
+    if (!IW4x32Vk::Vulkan())
+      return 1.0f;
+
     return RenderScale.get<float>();
   }
 
   Upscale::Mode Upscale::SceneMode()
   {
+    if (!IW4x32Vk::Vulkan())
+      return MODE_OFF;
+
     const auto* value = Upscaler.get<const char*>();
 
     for (auto i = 0; i < Upscale::MODE_COUNT; ++i)
@@ -353,7 +361,7 @@ namespace Components
   {
     // Zero cost when off: nothing below 1.0 means no extra target, and MODE_OFF means no extra
     // pass. The frame path is not entered at all, which is the whole point of the two switches.
-    return RenderScale.get<float>() < 1.0f || SceneMode() != MODE_OFF;
+    return SceneScale() < 1.0f || SceneMode() != MODE_OFF;
   }
 
   Upscale::FrameGenerator Upscale::FrameGenMode()

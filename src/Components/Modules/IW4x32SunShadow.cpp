@@ -2,6 +2,7 @@
 
 #include "Events.hpp"
 #include "IW4x32SunShadow.hpp"
+#include "IW4x32Vk.hpp"
 #include "LightingShaders/lighting_math.h"
 
 namespace Components
@@ -93,7 +94,7 @@ namespace Components
   {
     const auto* world = *reinterpret_cast<const char* const*>(WORLD);
     auto* const frame = *reinterpret_cast<char* const*>(FRAME_DATA);
-    if (world && frame && MovingShadows.get<int>())
+    if (world && frame && MovingShadows.get<int>() && IW4x32Vk::Vulkan()) // an upgrade: Vulkan only
     {
       const std::uint32_t sun = reinterpret_cast<const std::uint8_t*>(scene)[SCENE_SUN_LIGHT];
       const auto count = *reinterpret_cast<const std::uint32_t*>(world + WORLD_LIGHT_COUNT);

@@ -3,6 +3,7 @@
 #include "AssetHandler.hpp"
 #include "Events.hpp"
 #include "FileSystem.hpp"
+#include "HdTextures.hpp"
 #include "Renderer.hpp"
 #include "Scheduler.hpp"
 
@@ -321,7 +322,7 @@ namespace Components
     string
     image_path (const Game::GfxImage& i)
     {
-      return string ("images/") + i.name + ".iwi";
+      return HdTextures::Path (i.name); // IW4x-32: the HD pack's file, when it has one
     }
 
     // Return true if we stream this image, provided its file agrees

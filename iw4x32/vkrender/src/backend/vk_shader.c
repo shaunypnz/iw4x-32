@@ -447,7 +447,8 @@ VkShaderModule vk_shader_convert_shadow(struct vk_shader_prog* p, u32 mask, u32 
   traced.sun = (rt & VK_RTX_SUN) ? p->roles.rt.sun : 0u;
   traced.ambient = (rt & VK_RTX_AO) ? p->roles.rt.ambient : 0u;
   traced.reflect = (rt & VK_RTX_REFLECT) ? p->roles.rt.reflect : 0u;
-  traced.history = (rt & VK_RTX_HISTORY) != 0;
+  traced.history = (rt & (VK_RTX_HISTORY | VK_RTX_READS)) != 0;
+  traced.stores = (rt & VK_RTX_HISTORY) != 0;
   res = vk_res_get();
   dev = res ? vk_res_device_handle(res) : VK_NULL_HANDLE;
   gdpa = res ? vk_res_device_proc_addr(res) : NULL;

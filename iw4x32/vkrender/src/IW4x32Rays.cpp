@@ -45,12 +45,19 @@ namespace Components::IW4x32Rays
     }
 
     // Whether light is stopped by this material: the opaque ones, and the ones with holes, whose texture
-    // decides. Glass, decals, water and the sky let it through.
+    // decides. Glass, decals, water and the sky let it through. A chain-link fence is drawn blended, beside the
+    // decals; what tells it from them is that the game itself draws it into its shadow map, through its texture.
     bool Blocks(Collected& out, const Game::Material* material, unsigned int& texture)
     {
       texture = NOT_CUT;
 
-      if (!material || material->cameraRegion != 0)
+      if (!material)
+        return false;
+
+      const bool blended = material->cameraRegion != 0;
+
+      if (blended && (!material->techniqueSet ||
+                      !material->techniqueSet->techniques[Game::TECHNIQUE_BUILD_SHADOWMAP_COLOR]))
         return false;
 
       const auto* image = ColorMap(material);
@@ -61,7 +68,10 @@ namespace Components::IW4x32Rays
       if (material->info.name && std::strstr(material->info.name, "sky"))
         return false;
 
-      bool tested = false;
+      if (blended && (!image || !image->texture.basemap))
+        return false;
+
+      bool tested = blended;
 
       for (unsigned int i = 0; material->stateBitsTable && i < material->stateBitsCount; i++)
       {
@@ -85,6 +95,9 @@ namespace Components::IW4x32Rays
         out.textures.push_back(reinterpret_cast<const void* const*>(&image->texture.basemap));
         out.textureOf[key] = texture;
       }
+
+      if (blended && texture == NOT_CUT) // no room for its holes: no shadow is better than a wall's
+        return false;
 
       return true;
     }

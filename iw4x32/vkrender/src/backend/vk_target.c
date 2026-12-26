@@ -127,6 +127,13 @@ struct view_ent
 };
 
 // IW4x-32: one frame's worth of everything the GPU reads while it draws it.
+// What a descriptor set holds: draws with the same textures and samplers share it.
+struct set_ent
+{
+  VkImageView view[VK_DRAW_MAX_SAMPLERS];
+  VkSampler sampler[VK_DRAW_MAX_SAMPLERS];
+};
+
 struct frame_slot
 {
   VkCommandBuffer cmd;
@@ -138,6 +145,11 @@ struct frame_slot
   void* upMap;
   u32 upBytes, upUsed;
   VkDescriptorSet sets[VK_TARGET_DRAW_SLOTS];
+  // The sets stay written from one frame of this slot to the next (two frames look at nearly the same textures) until
+  // a texture view was destroyed since, or half of them are used: see ensure_cmd.
+  u32 setsUsed, setsGone;
+  u32 setBucket[VK_TARGET_DRAW_SLOTS * 2u]; // hash -> set index + 1, probed linearly
+  struct set_ent setKey[VK_TARGET_DRAW_SLOTS];
   VkQueryPool occ;
   u32 occUsed;                       // queries of the pool this frame recorded
   u8 occOf[VK_TARGET_OCC_DRAWS];     // which engine query each belongs to
@@ -151,12 +163,6 @@ struct blit_slot // the copy onto the window, a submission of its own
   int pending;
 };
 
-// What a descriptor set of this frame holds: draws with the same textures and samplers share it.
-struct set_ent
-{
-  VkImageView view[VK_DRAW_MAX_SAMPLERS];
-  VkSampler sampler[VK_DRAW_MAX_SAMPLERS];
-};
 
 // A VkSampler per distinct D3D9 sampler state: a frame with 717 SetSamplerState calls must not build
 // a sampler per draw. The key is every field of the state that has a Vulkan answer.
@@ -236,6 +242,16 @@ struct vk_target
   // what the open command buffer has bound already: a draw only records what changed
   VkPipeline boundPipe;
   VkDescriptorSet boundSet, boundScene;
+  // IW4x-32: the last draw's set and what it was made from, so a draw with the same textures looks nothing up
+  VkDescriptorSet sameSet;
+  u32 sameTex, sameMask, sameShadow, sameImages, sameCur;
+  const void *sameRt, *sameDs;
+  u32 samplerSeen[VK_DRAW_MAX_SAMPLERS]; // the sampler's state count its last VkSampler was looked up at
+  int samplerCompare[VK_DRAW_MAX_SAMPLERS];
+  u32 constSeen[2], constSeenBytes[2]; // the count the last copy was compared at, and how much of it was
+  u32 boundVb; // how many of these are bound (0 = none known)
+  VkBuffer boundBuf[VK_DRAW_MAX_STREAMS];
+  VkDeviceSize boundBufAt[VK_DRAW_MAX_STREAMS];
   u32 boundOff[2];
   VkBuffer boundIndex;
   u32 boundIndexOffset;
@@ -264,10 +280,6 @@ struct vk_target
   u32 constCopies[2]; // copies of each stage's block taken
   float constLast[2][VK_SPIRV_CONSTS * 4u]; // the last copy, to tell a draw that changed nothing
   u32 constLastBytes[2];                    // how much of the block that copy holds
-  u32 setsUsed;
-  u32 setBucket[VK_TARGET_DRAW_SLOTS * 2u]; // hash -> set index + 1, probed linearly
-  struct set_ent setKey[VK_TARGET_DRAW_SLOTS];
-  u64 samplerLastKey[VK_DRAW_MAX_SAMPLERS];
   VkSampler samplerLast[VK_DRAW_MAX_SAMPLERS];
   struct vk_target_cost cost;
 
@@ -451,6 +463,38 @@ static void fsr1_drop(struct vk_target* t)
   g_fsr1.w = g_fsr1.h = 0;
 }
 
+// IW4x-32: the finished picture at the window's size, for a window Vulkan cannot present to (vk_target_window_pixels).
+static struct
+{
+  VkImage img;
+  VkDeviceMemory mem, bufMem;
+  VkImageView view;
+  VkBuffer buf;
+  void* map;
+  u32 w, h;
+} g_win;
+
+static void free_host_buffer(struct vk_target* t, VkBuffer* buf, VkDeviceMemory* mem, void** map);
+
+// Destroys it. The queue is idle here.
+static void window_drop(struct vk_target* t)
+{
+  if (g_win.view)
+  {
+    t->vkDestroyImageView(t->dev, g_win.view, NULL);
+  }
+  if (g_win.img)
+  {
+    t->vkDestroyImage(t->dev, g_win.img, NULL);
+  }
+  if (g_win.mem)
+  {
+    t->vkFreeMemory(t->dev, g_win.mem, NULL);
+  }
+  free_host_buffer(t, &g_win.buf, &g_win.bufMem, &g_win.map);
+  memset(&g_win, 0, sizeof(g_win));
+}
+
 // Inserts a pipeline barrier to transition an image between specified layouts when necessary.
 static void barrier_image(struct vk_target* t, VkImage img, VkImageAspectFlags aspects,
                           VkImageLayout from, VkImageLayout to)
@@ -548,7 +592,7 @@ static int make_host_buffer(struct vk_target* t, VkBuffer* buf, VkDeviceMemory* 
   mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
   mai.allocationSize = req.size;
   // The CPU reads the frame back out of `stage`: from memory that is not cached that takes tens of ms.
-  if ((buf != &t->stage ||
+  if (((buf != &t->stage && buf != &g_win.buf) ||
        !vk_res_pick_memory(t->res, &req,
                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
                              VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
@@ -876,6 +920,7 @@ static void forget_bound(struct vk_target* t)
   t->boundSet = t->boundScene = VK_NULL_HANDLE;
   t->boundIndex = VK_NULL_HANDLE;
   t->boundDyn = 0;
+  t->boundVb = 0;
 }
 
 // Calculates a view bucket index using a hash of the provided object pointer.
@@ -921,6 +966,14 @@ static void attach_views_gone(struct vk_target* t, VkImage image)
   }
 }
 
+static u32 g_viewsGone; // moves when a texture's view is destroyed: what a kept descriptor set names may be gone
+
+// No room for one more draw in this frame slot: out of constant copies, or of descriptor sets.
+static int slot_full(const struct vk_target* t)
+{
+  return t->constUsed >= VK_TARGET_DRAW_SLOTS || t->slot[t->cur].setsUsed >= VK_TARGET_DRAW_SLOTS;
+}
+
 // Cleans up resources associated with a given image by calling platform-specific and internal cleanup routines.
 static void view_gone(void* ctx, VkImage image)
 {
@@ -948,6 +1001,7 @@ static void view_gone(void* ctx, VkImage image)
     }
     if (e->view)
     {
+      g_viewsGone++; // a new view may get the same handle: no set written before this one may be found again
       t->vkDestroyImageView(t->dev, e->view, NULL);
     }
     memset(e, 0, sizeof(*e));
@@ -1064,8 +1118,13 @@ static int ensure_cmd(struct vk_target* t, char* why, size_t whySize)
   // The slot's sets, constant copies and staging bytes are free again: the GPU is done with them.
   t->constUsed = 0u;
   t->constCopies[0] = t->constCopies[1] = 0u;
-  t->setsUsed = 0u;
-  memset(t->setBucket, 0, sizeof(t->setBucket));
+  t->sameSet = VK_NULL_HANDLE;
+  if (f->setsGone != g_viewsGone || f->setsUsed > VK_TARGET_DRAW_SLOTS / 2u)
+  {
+    f->setsGone = g_viewsGone;
+    f->setsUsed = 0u;
+    memset(f->setBucket, 0, sizeof(f->setBucket));
+  }
   f->upUsed = 0u;
   if (t->occCount && !f->occ)
   {
@@ -1180,8 +1239,8 @@ static int submit_now(struct vk_target* t, int wait, char* why, size_t whySize)
 }
 
 // ---- the target ----
-static int make_attachment(struct vk_target* t, VkImage* img, VkDeviceMemory* mem,
-                           VkImageView* view, VkFormat format, VkImageUsageFlags usage)
+static int make_image(struct vk_target* t, u32 w, u32 h, VkImage* img, VkDeviceMemory* mem,
+                      VkImageView* view, VkFormat format, VkImageUsageFlags usage)
 {
   VkImageCreateInfo ii;
   VkImageViewCreateInfo vi;
@@ -1198,8 +1257,8 @@ static int make_attachment(struct vk_target* t, VkImage* img, VkDeviceMemory* me
   ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
   ii.imageType = VK_IMAGE_TYPE_2D;
   ii.format = format;
-  ii.extent.width = t->w;
-  ii.extent.height = t->h;
+  ii.extent.width = w;
+  ii.extent.height = h;
   ii.extent.depth = 1u;
   ii.mipLevels = 1u;
   ii.arrayLayers = 1u;
@@ -1210,7 +1269,7 @@ static int make_attachment(struct vk_target* t, VkImage* img, VkDeviceMemory* me
   vk_res_allow_srgb(t->res, &ii, &formats, pair);
   if (t->vkCreateImage(t->dev, &ii, NULL, img) != VK_SUCCESS)
   {
-    refuse("vkCreateImage %ux%u format %d usage 0x%x failed", t->w, t->h, (int)format,
+    refuse("vkCreateImage %ux%u format %d usage 0x%x failed", w, h, (int)format,
            (unsigned)usage);
     return 0;
   }
@@ -1220,7 +1279,7 @@ static int make_attachment(struct vk_target* t, VkImage* img, VkDeviceMemory* me
   mai.allocationSize = req.size;
   if (!vk_res_pick_memory(t->res, &req, 0u, &type))
   {
-    refuse("the device offers no memory type for a %ux%u target image (%llu byte(s))", t->w, t->h,
+    refuse("the device offers no memory type for a %ux%u target image (%llu byte(s))", w, h,
            (unsigned long long)req.size);
     t->vkDestroyImage(t->dev, *img, NULL);
     *img = VK_NULL_HANDLE;
@@ -1230,7 +1289,7 @@ static int make_attachment(struct vk_target* t, VkImage* img, VkDeviceMemory* me
   if (t->vkAllocateMemory(t->dev, &mai, NULL, mem) != VK_SUCCESS ||
       t->vkBindImageMemory(t->dev, *img, *mem, 0) != VK_SUCCESS)
   {
-    refuse("the device has no memory for a %ux%u target image (%llu byte(s))", t->w, t->h,
+    refuse("the device has no memory for a %ux%u target image (%llu byte(s))", w, h,
            (unsigned long long)req.size);
     if (*mem)
     {
@@ -1251,10 +1310,17 @@ static int make_attachment(struct vk_target* t, VkImage* img, VkDeviceMemory* me
   vi.subresourceRange.layerCount = 1;
   if (t->vkCreateImageView(t->dev, &vi, NULL, view) != VK_SUCCESS)
   {
-    refuse("vkCreateImageView of a %ux%u target failed", t->w, t->h);
+    refuse("vkCreateImageView of a %ux%u target failed", w, h);
     return 0;
   }
   return 1;
+}
+
+// An image of the frame's own size.
+static int make_attachment(struct vk_target* t, VkImage* img, VkDeviceMemory* mem,
+                           VkImageView* view, VkFormat format, VkImageUsageFlags usage)
+{
+  return make_image(t, t->w, t->h, img, mem, view, format, usage);
 }
 
 // The stand-ins: a 1x1 white image (a texture the state names but the loader has no VkImage for) and
@@ -1376,6 +1442,7 @@ static int make_stand_ins(struct vk_target* t)
 // Releases all Vulkan resources associated with a target structure to prevent leaks.
 static void free_target(struct vk_target* t)
 {
+  g_viewsGone++;
   // IW4x-32: the frames on the queue still draw into these images
   if (t->serial)
   {
@@ -1383,6 +1450,7 @@ static void free_target(struct vk_target* t)
     vk_res_queue_idle(t->res);
   }
   fsr1_drop(t);
+  window_drop(t);
   scenefx_drop();
   fb_gone(t, VK_NULL_HANDLE); // the ones made with the attachments that go below
   if (t->fb)
@@ -1543,6 +1611,7 @@ int vk_target_open(u32 width, u32 height, char* why, size_t whySize)
   t->h = height;
   t->c.opens++;
   t->constUsed = 0u; // a new extent starts the draw slots again
+  g_viewsGone++;
 
   if (!t->stage && !make_stand_ins(t))
   {
@@ -1707,12 +1776,26 @@ static VkRect2D scissor_now(const struct vk_target* t)
   return all;
 }
 
+// IW4x-32: the viewport as Vulkan wants it. Direct3D 9 has the centre of a pixel on its whole number, Vulkan half a
+// pixel further on, and the game's full-screen draws are made for the first: without the shift each of them read
+// between four texels, and the whole scene came out softer than Direct3D 9's and up to a pixel away from it. The
+// 1/128 keeps an edge that lies on a pixel's centre on the side Direct3D 9 gives it.
+static VkViewport shifted_viewport(const struct vk_target* t)
+{
+  VkViewport vp = t->vp;
+
+  vp.x += 0.5f - 1.0f / 128.0f;
+  vp.y += 0.5f - 1.0f / 128.0f;
+  return vp;
+}
+
 // Sets the viewport and scissor rectangles for the current rendering command.
 static void push_viewport_scissor(struct vk_target* t)
 {
   const VkRect2D sc = scissor_now(t);
+  const VkViewport vp = shifted_viewport(t);
 
-  t->vkCmdSetViewport(t->cmd, 0, 1, &t->vp);
+  t->vkCmdSetViewport(t->cmd, 0, 1, &vp);
   t->vkCmdSetScissor(t->cmd, 0, 1, &sc);
 }
 
@@ -2490,7 +2573,9 @@ void vk_target_viewport(float x, float y, float w, float h, float zNear, float z
   }
   if (t->inPass)
   {
-    t->vkCmdSetViewport(t->cmd, 0, 1, &t->vp);
+    const VkViewport vp = shifted_viewport(t);
+
+    t->vkCmdSetViewport(t->cmd, 0, 1, &vp);
   }
   pthread_mutex_unlock(&g_lock);
 }
@@ -3217,6 +3302,19 @@ static VkImageView view_of_object(struct vk_target* t, struct vk_res_slot* s, co
   return view;
 }
 
+// The next draw's shortcut: valid while the textures, their images, the target and the frame slot stay.
+static void remember_set(struct vk_target* t, const struct vk_draw_bind* b, VkDescriptorSet set)
+{
+  t->sameSet = set;
+  t->sameTex = b->texEpoch;
+  t->sameMask = b->samplerMask;
+  t->sameShadow = b->shadowMask;
+  t->sameImages = vk_res_image_epoch();
+  t->sameCur = t->cur;
+  t->sameRt = t->rt.slot;
+  t->sameDs = t->ds.slot;
+}
+
 // The bindings are 5.1c's: 0 = the VS float constants, 1 = the PS's, 2..17 = the pixel shader's
 // samplers, 18..21 = the vertex shader's.
 //
@@ -3235,8 +3333,9 @@ static int write_set(struct vk_target* t, const struct vk_draw_bind* b, VkDescri
   u64 h = 0xCBF29CE484222325ull;
   u32 n = 0, i, at;
   int missingHere = 0;
+  struct frame_slot* f = &t->slot[t->cur];
 
-  if (t->constUsed >= VK_TARGET_DRAW_SLOTS)
+  if (slot_full(t))
   {
     t->c.noSlots++;
     refuse("a frame of more than %u draw(s) outgrew this layer's sets and constant slots",
@@ -3252,6 +3351,14 @@ static int write_set(struct vk_target* t, const struct vk_draw_bind* b, VkDescri
     const float* src = i ? b->psConsts : b->vsConsts;
     const u32 bytes = (b->constCount[i] < VK_SPIRV_CONSTS ? b->constCount[i] : VK_SPIRV_CONSTS) * 16u;
 
+    // Nothing written since the last copy (a traced draw's own values go in without a count): the same bytes.
+    if (t->constCopies[i] && bytes <= t->constSeenBytes[i] && t->constSeen[i] == b->constsEpoch[i] && !b->rt)
+    {
+      off[i] = (t->cur * VK_TARGET_DRAW_SLOTS + t->constCopies[i] - 1u) * VK_TARGET_CONST_BYTES;
+      continue;
+    }
+    t->constSeen[i] = b->constsEpoch[i];
+    t->constSeenBytes[i] = bytes; // past these the copy may hold values from before the write
     if (!t->constCopies[i] || bytes > t->constLastBytes[i] ||
         (src && bytes && memcmp(t->constLast[i], src, bytes) != 0))
     {
@@ -3271,16 +3378,30 @@ static int write_set(struct vk_target* t, const struct vk_draw_bind* b, VkDescri
     }
     off[i] = (t->cur * VK_TARGET_DRAW_SLOTS + t->constCopies[i] - 1u) * VK_TARGET_CONST_BYTES;
   }
+  if (t->sameSet && t->inPass && t->sameTex == b->texEpoch && t->sameMask == b->samplerMask &&
+      t->sameShadow == b->shadowMask && t->sameImages == vk_res_image_epoch() && t->sameCur == t->cur &&
+      t->sameRt == t->rt.slot && t->sameDs == t->ds.slot)
+  {
+    *setOut = t->sameSet;
+    return 1;
+  }
+  t->sameSet = VK_NULL_HANDLE;
   memset(&key, 0, sizeof(key));
   for (i = 0; i < VK_DRAW_MAX_SAMPLERS; i++)
   {
     int compare = i < 16u && (b->shadowMask & (1u << i)) != 0;
-    u64 sk = sampler_key(b->ss[i], compare);
 
-    if (!t->samplerLast[i] || t->samplerLastKey[i] != sk)
+    if (!(b->samplerMask & (1u << i))) // no shader of this draw reads it
+    {
+      key.sampler[i] = t->whiteSampler;
+      key.view[i] = t->whiteView;
+      continue;
+    }
+    if (!t->samplerLast[i] || t->samplerSeen[i] != b->ssEpoch[i] || t->samplerCompare[i] != compare)
     {
       t->samplerLast[i] = get_sampler(t, b->ss[i], compare);
-      t->samplerLastKey[i] = sk;
+      t->samplerSeen[i] = b->ssEpoch[i];
+      t->samplerCompare[i] = compare;
     }
     key.sampler[i] = b->tex[i] ? t->samplerLast[i] : t->whiteSampler;
     key.view[i] = t->whiteView; // nothing bound: the honest picture of that is white
@@ -3331,18 +3452,26 @@ static int write_set(struct vk_target* t, const struct vk_draw_bind* b, VkDescri
     return 0;
   }
   h ^= h >> 32;
-  for (at = (u32)h % (VK_TARGET_DRAW_SLOTS * 2u); t->setBucket[at];
+  f = &t->slot[t->cur];
+  if (f->setsGone != g_viewsGone) // not while a frame is recorded, but a wrong texture is worse than a slow draw
+  {
+    f->setsGone = g_viewsGone;
+    memset(f->setBucket, 0, sizeof(f->setBucket)); // the sets themselves stay: this frame may use them
+  }
+  for (at = (u32)h % (VK_TARGET_DRAW_SLOTS * 2u); f->setBucket[at];
        at = (at + 1u) % (VK_TARGET_DRAW_SLOTS * 2u))
   {
-    if (memcmp(&t->setKey[t->setBucket[at] - 1u], &key, sizeof(key)) == 0)
+    if (memcmp(&f->setKey[f->setBucket[at] - 1u], &key, sizeof(key)) == 0)
     {
-      *setOut = t->slot[t->cur].sets[t->setBucket[at] - 1u];
+      *setOut = f->sets[f->setBucket[at] - 1u];
+      remember_set(t, b, missingHere ? VK_NULL_HANDLE : *setOut);
       return 1;
     }
   }
-  t->setKey[t->setsUsed] = key;
-  *setOut = t->slot[t->cur].sets[t->setsUsed];
-  t->setBucket[at] = ++t->setsUsed; // never more sets than draws, so the table is at most half full
+  f->setKey[f->setsUsed] = key;
+  *setOut = f->sets[f->setsUsed];
+  f->setBucket[at] = ++f->setsUsed; // never more than sets, so the table is at most half full
+  remember_set(t, b, missingHere ? VK_NULL_HANDLE : *setOut);
   memset(buf, 0, sizeof(buf));
   memset(w, 0, sizeof(w));
   for (i = 0; i < 2u; i++)
@@ -3396,7 +3525,7 @@ static int stage_up_room(struct vk_target* t, u32 need, char* why, size_t whySiz
   }
   f = &t->slot[t->cur];
   // The draw must land in the slot that holds its bytes, so a slot out of draws moves on here too.
-  if (t->constUsed >= VK_TARGET_DRAW_SLOTS || (f->upUsed && f->upUsed + need > f->upBytes))
+  if (slot_full(t) || (f->upUsed && f->upUsed + need > f->upBytes))
   {
     t->cost.splits++;
     if (!submit_now(t, 0, why, whySize))
@@ -3515,7 +3644,9 @@ int vk_target_draw(const struct vk_draw_bind* b, int indexed, u32 baseVertex, u3
   u32 size = prim_size(b ? b->topology : D3DPT_TRIANGLELIST);
   VkDescriptorSet set = VK_NULL_HANDLE;
   u32 count, i, off[2] = {0u, 0u};
-  u64 from = vk_target_now_us();
+  static u32 turn; // the clock costs as much as a small draw: one draw in sixteen is timed, for all of them
+  const int timed = (++turn & 15u) == 0u;
+  const u64 from = timed ? vk_target_now_us() : 0u;
   int occ = -1;
   int ok = 0;
 
@@ -3551,7 +3682,7 @@ int vk_target_draw(const struct vk_draw_bind* b, int indexed, u32 baseVertex, u3
     return 0; // a draw of nothing draws nothing
   }
   count = primCount * size;
-  if (t->constUsed >= VK_TARGET_DRAW_SLOTS && t->cmdOpen)
+  if (slot_full(t) && t->cmdOpen)
   {
     // IW4x-32: this command buffer has no room left. Run what is recorded, and the draw goes on in the
     // next slot, in a pass that keeps the colour AND the depth the earlier draws wrote.
@@ -3580,7 +3711,9 @@ int vk_target_draw(const struct vk_draw_bind* b, int indexed, u32 baseVertex, u3
       pthread_mutex_unlock(&g_lock);
       return 0;
     }
-    vk_rtx_constants(b, &t->vp);
+    const VkViewport vp = shifted_viewport(t); // the rays start where the pixels are drawn
+
+    vk_rtx_constants(b, &vp);
   }
   write_srgb(t, b->srgbWrite);
   scissor_test(t, b->scissorTest);
@@ -3637,9 +3770,13 @@ int vk_target_draw(const struct vk_draw_bind* b, int indexed, u32 baseVertex, u3
       t->c.noBuffers++;
     }
   }
-  if (b->nBind)
+  if (b->nBind > t->boundVb || memcmp(t->boundBuf, buffers, b->nBind * sizeof(buffers[0])) != 0 ||
+      memcmp(t->boundBufAt, offsets, b->nBind * sizeof(offsets[0])) != 0)
   {
     t->vkCmdBindVertexBuffers(t->cmd, 0, b->nBind, buffers, offsets);
+    memcpy(t->boundBuf, buffers, b->nBind * sizeof(buffers[0]));
+    memcpy(t->boundBufAt, offsets, b->nBind * sizeof(offsets[0]));
+    t->boundVb = b->nBind; // of the ones past these, nothing is known
   }
   if (!t->boundDyn || memcmp(t->boundBlend, b->blendConst, sizeof(t->boundBlend)) != 0)
   {
@@ -3735,7 +3872,10 @@ int vk_target_draw(const struct vk_draw_bind* b, int indexed, u32 baseVertex, u3
   /* IW4x-32: the draw count the IW4X32_VK line prints - bumped at the real vkCmdDrawIndexed /
    * vkCmdDraw above and nowhere else, as an atomic read-modify-write (vk_sys_bump). */
   vk_sys_bump(&t->c.drawsDrawn);
-  t->cost.drawUs += vk_target_now_us() - from;
+  if (timed)
+  {
+    t->cost.drawUs += (vk_target_now_us() - from) * 16u;
+  }
   ok = 1;
   pthread_mutex_unlock(&g_lock);
   return ok;
@@ -3834,6 +3974,61 @@ int vk_target_pixels(void* dst, u32 dstBytes, u32* got, char* why, size_t whySiz
     }
   }
   ok = 1;
+  pthread_mutex_unlock(&g_lock);
+  return ok;
+}
+
+// IW4x-32: the picture as the window would show it: enlarged or shrunk by the very step a window with a swap chain
+// gets (FSR 1 or the linear copy), then read back. Without it such a window got the small frame, scaled by Windows.
+int vk_target_window_pixels(void* dst, u32 w, u32 h, char* why, size_t whySize)
+{
+  struct vk_target* t = &g_t;
+  VkSemaphore done = VK_NULL_HANDLE;
+  VkBufferImageCopy copy;
+  int ok = 0;
+
+  pthread_mutex_lock(&g_lock);
+  if (t->ready && (g_win.w != w || g_win.h != h))
+  {
+    (void)all_done(t);
+    vk_res_queue_idle(t->res);
+    window_drop(t);
+    if (make_image(t, w, h, &g_win.img, &g_win.mem, &g_win.view, VK_FORMAT_B8G8R8A8_UNORM,
+                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT) &&
+        make_host_buffer(t, &g_win.buf, &g_win.bufMem, &g_win.map, w * h * 4u, "the window's picture"))
+    {
+      g_win.w = w;
+      g_win.h = h;
+    }
+    else
+    {
+      window_drop(t);
+    }
+  }
+  pthread_mutex_unlock(&g_lock);
+  if (!g_win.w || !vk_target_blit_to(g_win.img, VK_TARGET_SWAP_IMAGES, w, h, &done, why, whySize)) // waits for it
+  {
+    return 0;
+  }
+  pthread_mutex_lock(&g_lock);
+  if (g_win.w == w && ensure_cmd(t, why, whySize))
+  {
+    barrier_image(t, g_win.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    memset(&copy, 0, sizeof(copy));
+    copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    copy.imageSubresource.layerCount = 1;
+    copy.imageExtent.width = w;
+    copy.imageExtent.height = h;
+    copy.imageExtent.depth = 1u;
+    t->vkCmdCopyImageToBuffer(t->cmd, g_win.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_win.buf, 1, &copy);
+    if (submit_now(t, 1, why, whySize))
+    {
+      flush_range(t, g_win.bufMem, 0, VK_WHOLE_SIZE);
+      memcpy(dst, g_win.map, (size_t)w * h * 4u);
+      ok = 1;
+    }
+  }
   pthread_mutex_unlock(&g_lock);
   return ok;
 }

@@ -1765,9 +1765,9 @@ void vk_rtx_constants(const struct vk_draw_bind* b, const VkViewport* vp)
   c[34] = 1.0f;  // reflections
   c[35] = 0.0f;  // the noise stands still, unless something averages it over frames
   memset(&c[36], 0, 16u * sizeof(*c));
-  if (b->rt & VK_RTX_HISTORY)
+  if (b->rt & (VK_RTX_HISTORY | VK_RTX_READS))
   {
-    c[35] = (float)(g.frame % 64u);
+    c[35] = b->rt & VK_RTX_HISTORY ? (float)(g.frame % 64u) : 0.0f;
     c[3] = 4.0f;
     for (i = 0; i < 3u; i++)
     {

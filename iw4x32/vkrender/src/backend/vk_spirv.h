@@ -73,7 +73,8 @@ struct vk_spirv_rt
   u32 sun;     // the sun's shadow map (only where shadowMask has the bit too)
   u32 ambient; // the baked ambient light: secondary lightmap, model lighting volume
   u32 reflect; // the reflection cube
-  int history; // average the answers over frames: a draw that writes depth and discards nothing
+  int history; // the answer the last frames settled on goes in
+  int stores;  // and this one goes back: a draw that writes depth and discards nothing
 };
 // What a game shader's own constant table names, by register: -1 where it names no such constant.
 struct vk_spirv_roles

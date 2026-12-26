@@ -29,6 +29,7 @@ struct vk_draw_bind;
 #define VK_RTX_AO 2u
 #define VK_RTX_REFLECT 4u
 #define VK_RTX_HISTORY 8u // not a setting: the draw may average its light over frames (vk_draw.c)
+#define VK_RTX_READS 16u  // nor this: a blended draw, which takes over what the ground below it settled on
 
 // ---- the device (vk_res.c) ----
 // Ask for ray queries on a device about to be made: 1 = `info` carries the features, and the names in

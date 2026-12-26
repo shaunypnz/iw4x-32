@@ -10,17 +10,22 @@ You need Call of Duty: Modern Warfare 2 (2009) from Steam.
 
 That file downloads everything else and makes a shortcut. If you'd rather have a zip, take `IW4x-32-@VERSION@.zip`.
 
-### New in v3.0
-- **SMAA** smooths jagged edges and keeps the HUD sharp. Needs Vulkan.
-- **HDR** for HDR screens, with brightness settings. Needs Vulkan, and HDR turned on in Windows or your desktop.
-- **Moving shadows.** The sun drifts slowly back and forth and the shadows around you move with it. Off by default.
-- **Pick the renderer in the start menu**, or in the game: "Apply now" restarts the game with the one you chose.
-- **Every size your screen has**, 4K included, is in the resolution list with Vulkan.
-- **Vulkan is faster.** On our test PC, an RX 570 at 1280x720, it went from 93 to 156 fps. Ray tracing costs less too.
-- Fixed: with FSR on in Direct3D 9, shadows were in the wrong place and slid around as you moved, and parts of the sky and
-  far hills showed an old picture.
-- Fixed: with Vulkan, the game got slow after joining a server with a mod or changing video settings.
-- Fixed: a crash at start with a render scale of 150% on big screens.
+### New in v3.3
+- **45 new HD textures** for ground, grass, walls, wood, metal and concrete, on all 16 stock maps. We made them ourselves, at four times the
+  width and height of the originals. They're on when you use Vulkan, and you can switch them off.
+- **Vulkan is about 20% faster.** On a Radeon RX 570 with 17 bots on Rust, the same view went from 3,049 to 3,678 frames in 30 seconds. The old 85 fps limit is now 333 with Vulkan.
+- **A sharper Vulkan picture.** Vulkan drew everything half a pixel off, which blurred the whole scene. That's fixed.
+- **Better blood.** New blood pictures with Vulkan. With either renderer, torn limbs and headshots pump blood for a few
+  seconds, body parts splash where they land, and sniper rifles and shotguns hit harder. Your gore setting still applies.
+- **Detail setting.** Floors and walls stay clean when you look along them, and grass and props keep their shape further away.
+- **The Sharpening setting was labelled backwards.** "Off" sharpened the most and "Max" the least. It now says what it does,
+  and that it goes with FSR 1.
+- **Graphics upgrades are now Vulkan only.** Direct3D 9 looks the way the game always has. FSR, render scale, sharpening,
+  better shadows and moving shadows used to work there too. If you used them, switch to Vulkan.
+- **Smoother ray tracing.** Traced shadows on sand and dirt were grainy; they are now smooth. Chain-link fences cast a shadow too.
+- **Vulkan asks the graphics driver for far less.** Textures share big blocks of video memory instead of taking one each.
+
+You still start with Direct3D 9. To get the new look, pick Vulkan in the start menu or under Options > IW4X-32 GRAPHICS.
 
 ### If v2.57, v2.58, v2.59 or v2.60 didn't start for you
 That was our mistake. Those versions checked the wrong game file and stopped with "unknown hash" on a normal Steam copy. This
@@ -60,8 +65,18 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 <summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v3.2-r5562
+### What's new in v3.3-r5562
 A kit / launcher update on the same official **IW4x r5562**, live-tested on a 32-slot server (31 bots + a real client).
+- 45 new HD textures for ground, grass, walls, wood, metal and concrete, used on all 16 stock maps (Vulkan, on by default)
+- Detail setting: cleaner textures at an angle, grass and props keep their shape further away (Vulkan)
+- Graphics upgrades are Vulkan only now; Direct3D 9 is the original look
+- Vulkan: textures share big blocks of video memory
+- Vulkan picture is sharper: it was drawn half a pixel off, which blurred it
+- Blood: new pictures (Vulkan); stumps and headshots pump, body parts splash where they land, heavier weapons hit harder
+- Vulkan draws about 20% more frames (RX 570, 17 bots, same view); FSR and render scale also work on windows Vulkan cannot present to
+- The Sharpening setting was labelled backwards (Off sharpened the most, Max the least); it now says what it does
+- Ray tracing: no more grain on sand and dirt; chain-link fences cast a shadow
+- Vulkan: the default frame limit is 333, not 85
 <!-- /whats-new -->
 
 </details>

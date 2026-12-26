@@ -175,6 +175,10 @@ bool rt_rest()
   int every = int(C_DX.w);
   int turn = (rtPixel.x & 1) + ((rtPixel.x ^ rtPixel.y) & 1) * 2; // every 2x2 pixels hold every turn
 
+  if ((int(C_DY.w) & 16) != 0) // a blended layer: the ground below it does the averaging
+  {
+    return rtOld.w > 2.5;
+  }
   return every > 1 && rtOld.w > 7.5 && (turn + int(C_AO.w)) % every != 0;
 }
 
@@ -185,13 +189,29 @@ bool rt_averages()
   return (int(C_DY.w) & 8) != 0;
 }
 
+// How many of these rays, spread over the sun's disc, reach the sun.
+float sun_rays(const vec3 a, const vec3 b, const int rays, const float turn)
+{
+  float lit = 0.0;
+  uint custom;
+
+  for (int i = 0; i < rays; i++)
+  {
+    float r = sqrt((float(i) + 0.5) / float(rays)) * C_D0.w, phi = float(i) * 2.3999632 + turn + rtNoise * 6.2831853;
+    vec3 dir = normalize(C_SUN.xyz + a * (r * cos(phi)) + b * (r * sin(phi)));
+
+    lit += traced(rtPos, dir, 0.5 + rtDist * 0.002, C_D1.w,
+                  gl_RayFlagsTerminateOnFirstHitEXT, custom) < 0.0 ? 1.0 : 0.0;
+  }
+  return lit;
+}
+
 // 1 = lit, 0 = in shadow, between them in the soft edge
 float rt_sun()
 {
   vec3 a, b;
   int rays = max(int(C_SUN.w), 1) * (rtOld.w < 2.5 && rt_averages() ? 2 : 1); // a new place has no past to lean on
-  float lit = 0.0;
-  uint custom;
+  float lit;
 
   if (rtOld.x >= 0.0 && rt_rest())
   {
@@ -199,15 +219,14 @@ float rt_sun()
     return rtNew.x;
   }
   basis(C_SUN.xyz, a, b);
-  for (int i = 0; i < rays; i++)
+  lit = sun_rays(a, b, rays, 0.0) / float(rays);
+  // Through a fence, or at a soft edge, every ray of one frame may hit a wire. Before that is followed as a real
+  // change (settle), four more rays have to say the same; without them it was a black speck in the sand.
+  if (rtOld.x >= 0.0 && rtOld.w > 2.5 && abs(lit - rtOld.x) > 0.75)
   {
-    float r = sqrt((float(i) + 0.5) / float(rays)) * C_D0.w, phi = float(i) * 2.3999632 + rtNoise * 6.2831853;
-    vec3 dir = normalize(C_SUN.xyz + a * (r * cos(phi)) + b * (r * sin(phi)));
-
-    lit += traced(rtPos, dir, 0.5 + rtDist * 0.002, C_D1.w,
-                  gl_RayFlagsTerminateOnFirstHitEXT, custom) < 0.0 ? 1.0 : 0.0;
+    lit = (lit * float(rays) + sun_rays(a, b, 4, 1.2)) / float(rays + 4);
   }
-  rtNew.x = settle(rtOld.x, lit / float(rays));
+  rtNew.x = settle(rtOld.x, lit);
   return rtNew.x;
 }
 

@@ -93,13 +93,18 @@ struct vk_draw_bind
   u32 indexOffset;      // IW4x-32: where the UP variants' indices start in it (0 for a real buffer)
   u32 indexBytes;       // the index buffer's own length (0 = the create call never named one)
   u32 indexFormat;      // the D3DFMT_INDEX16 / _INDEX32 CreateIndexBuffer was asked for
-  const void* tex[VK_DRAW_MAX_SAMPLERS];    // the bound textures (the device's own objects)
-  u32 ss[VK_DRAW_MAX_SAMPLERS][14];         // their sampler states (the VkSampler key)
+  // IW4x-32: the draw state's own arrays, on the draw state's own thread (as the constants are): copying them was
+  // 1.3 KB for every draw.
+  const void* const* tex;    // the bound textures (the device's own objects)
+  const u32 (*ss)[14];       // their sampler states (the VkSampler key)
+  const u32* ssEpoch;        // one count per sampler, moved by a state that really changed
+  u32 texEpoch;              // moved by any of those and by any other texture
+  u32 samplerMask;           // the samplers this draw's two shaders read; the others are not looked at
   const float* vsConsts; // VK_SPIRV_CONSTS vec4s, or NULL when nothing was ever set
   const float* psConsts;
   u32 constCount[2];    // IW4x-32: how many of those vec4s this draw's two shaders can read
-  u32 constsEpoch;      // counts every SetVertexShaderConstantF / SetPixelShaderConstantF: the
-                       // target layer re-uploads the two uniform blocks when this moved
+  u32 constsEpoch[2];   // counts every SetVertexShaderConstantF / SetPixelShaderConstantF: the
+                       // target layer looks at a uniform block again only when its count moved
   u32 stencilRef;
   u32 shadowMask;       // IW4x-32: the pixel samplers that read a depth texture with a compare
   int scissorTest;      // IW4x-32: D3DRS_SCISSORTESTENABLE: off, the rectangle the engine named clips nothing
