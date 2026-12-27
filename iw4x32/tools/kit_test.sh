@@ -256,25 +256,35 @@ for IMPL in "${IMPLS[@]}"; do
     # out for the server's own slot count - the kit hosts 32 and must never offer more than the dll holds.
     D=$(grep -m1 -oE 'PLAYERS = [0-9]+' "$(dirname "$KIT_SRC")/../src/Game/IW4x32X64Engine.hpp" 2>/dev/null | grep -oE '[0-9]+')
     [ -z "$D" ] || [ "$P" -le "$D" ] && ok "host: PLAYERS = $P fits the DLL's tables ($D)" || bad "host: PLAYERS=$P but the x64 engine tables hold only $D"
-    has "$R/4.out" "sv_maxclients $P" "server: $P slots"
-    has "$R/4.out" "party_maxplayers $P" "server: party_maxplayers follows the slots"
-    has "$R/4.out" "IW4x-32 server - $P players" "server: the label says $P players"
-    grep -qF "Host a $P-player server" "$KIT0/README.txt" && ok "host: the start menu offers hosting $P" || bad "host: the README menu does not offer hosting $P"
+    H=$(sed -n 's/^HOST_SLOTS = \([0-9]*\).*/\1/p' "$KIT0/files/iw4x32.py")
+    HQ=$(sed -n 's/^\$HostSlots = \([0-9]*\).*/\1/p' "$KIT0/files/iw4x32.ps1")
+    [ -n "$H" ] && [ "$H" = "$HQ" ] && ok "host: both launchers start with $H slots" || bad "host: iw4x32.py HOST_SLOTS=$H but iw4x32.ps1 HostSlots=$HQ"
+    has "$R/4.out" "sv_maxclients $H" "server: $H slots when nothing was chosen"
+    has "$R/4.out" "party_maxplayers $H" "server: party_maxplayers follows the slots"
+    has "$R/4.out" "IW4x-32 server - $H players" "server: the label says $H players"
+    has "$R/4.out" "needs IW4x-32 v3.7 or newer" "server: says which version friends need"
+    grep -qE "Host a server for .*$P players" "$KIT0/README.txt" && ok "host: the start menu offers hosting $P" || bad "host: the README menu does not offer hosting $P"
     # IW4x-32: hosting takes a slot count, a rung of the ladder (32 -> 64 -> 96 -> 128), and remembers it. Nothing
     # the kit's own iw4x.dll cannot hold ever reaches sv_maxclients: on the x64 line the ladder's ceiling is PLAYERS.
-    run "$K" "$R/4b.out" --server 28962 --slots 64
-    has "$R/4b.out" "sv_maxclients $P" "host --slots 64: never wider than the dll's $P"
-    has "$R/4b.out" "party_maxplayers $P" "host --slots 64: party_maxplayers follows"
-    [ "$(cat "$K/files/slots.txt" 2>/dev/null | tr -d '[:space:]')" = "$P" ] && ok "host: files/slots.txt remembers the clamped $P" \
-        || bad "host: files/slots.txt says '$(cat "$K/files/slots.txt" 2>/dev/null)', wanted $P"
+    for N in 64 96 128; do
+        run "$K" "$R/4b$N.out" --server 28962 --slots $N
+        has "$R/4b$N.out" "sv_maxclients $N" "host --slots $N: $N slots"
+        has "$R/4b$N.out" "party_maxplayers $N" "host --slots $N: party_maxplayers follows"
+        has "$R/4b$N.out" "needs IW4x-32 v3.7 or newer" "host --slots $N: says which version friends need"
+        [ "$(cat "$K/files/slots.txt" 2>/dev/null | tr -d '[:space:]')" = "$N" ] && ok "host: files/slots.txt remembers $N" \
+            || bad "host: files/slots.txt says '$(cat "$K/files/slots.txt" 2>/dev/null)', wanted $N"
+    done
+    run "$K" "$R/4b100.out" --server 28962 --slots 100
+    has "$R/4b100.out" "sv_maxclients 96" "host --slots 100: the rung below"
     run "$K" "$R/4c.out" --server 28963
-    has "$R/4c.out" "sv_maxclients $P" "host with no answer: the remembered slots"
+    has "$R/4c.out" "sv_maxclients 96" "host with no answer: the remembered slots"
     run "$K" "$R/4d.out" --server 28964 --slots 999
     has "$R/4d.out" "sv_maxclients $P" "host --slots 999: never wider than the dll's $P"
     has "$R/4d.out" "IW4x-32 server - $P players" "host --slots 999: the label says $P players too"
-    printf '64\n' > "$K/files/slots.txt"
+    printf '77\n' > "$K/files/slots.txt"
     run "$K" "$R/4e.out" --server 28965
-    has "$R/4e.out" "sv_maxclients $P" "host: a remembered 64 above the dll is clamped back to $P"
+    has "$R/4e.out" "sv_maxclients $H" "host: a remembered number off the ladder goes back to $H"
+    rm -f "$K/files/slots.txt"
 
     # 5. vanilla puts the official dll back, IW4x-32 puts itself back
     run "$K" "$R/5.out" --vanilla

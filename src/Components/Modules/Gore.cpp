@@ -153,7 +153,7 @@ namespace Components
 
     // the server's body queue sits right behind the players and their spare slots
     //
-    constexpr int CORPSES_END = 64;
+    constexpr int CORPSES_END = static_cast<int>(Game::MAX_CLIENTS) + 32;
 
     float Dot(const float* a, const float* b)
     {
@@ -249,7 +249,7 @@ namespace Components
     {
       const Game::centity_s* best = nullptr;
       float bestAway = 0.0f;
-      for (int e = Game::MAX_CLIENTS; e < CORPSES_END; ++e)
+      for (int e = Game::STOCK_CLIENTS; e < CORPSES_END; ++e) // IW4x-32: where they start depends on the slots
       {
         const auto& cent = Game::cg_entitiesArray[e].entity;
         if (!cent.nextValid || cent.nextState.eType != Game::ET_PLAYER_CORPSE ||

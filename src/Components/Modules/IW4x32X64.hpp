@@ -19,7 +19,9 @@ namespace Components
     static void VerifyAfterLoad();
 
     static bool IsWide();
-    static void SetLayout(bool wide);
+    // IW4x-32: pick the layout - stock at 18 slots or fewer, the wide one above; `slots` (sv_maxclients)
+    // picks the live profile, the smallest PROFILES row that covers it.
+    static void SetLayout(bool wide, int slots);
 
     // IW4x-32: sharedUiInfo.playerClientNums is one of the moved regions, so once the tables are in the image
     // the game fills the region and the stock array behind Game::sharedUiInfo holds nothing. Anything in this

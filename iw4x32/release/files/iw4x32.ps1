@@ -43,7 +43,8 @@
 $ErrorActionPreference = 'Stop'
 $Repo = 'shaunypnz/iw4x-32'
 # IW4x-32: the player count files\iw4x.dll is built for (Game::MAX_CLIENTS) - what 'host' runs
-$Players = 32
+$Players = 128
+$HostSlots = 32                         # IW4x-32: what a host gets who does not choose
 $SlotRungs = @(32, 64, 96, 128)         # IW4x-32: what "host" may be asked for; $Players is the ceiling
 $OFFICIAL_VER = 'r5562'
 # the x64 layout: IW4x's own 64-bit iw4x.exe (from the official launcher, iw4x-rawfiles) loads the iw4x.dll next to
@@ -866,21 +867,21 @@ function Start-Game {
     if ($sa.Count) { Start-Process -FilePath $exe -WorkingDirectory $Game -ArgumentList $sa } else { Start-Process -FilePath $exe -WorkingDirectory $Game }
     return 0
 }
-# IW4x-32: the slot ladder (32 -> 48 -> 64 -> 96 -> 128). Hosting asks for a rung instead of always
+# IW4x-32: the slot ladder (32 -> 64 -> 96 -> 128). Hosting asks for a rung instead of always
 # taking $Players: a host with fewer players, less RAM or a wider rotation does not need the widest table
 # the dll takes. $Players stays the ceiling - the kit cannot build a server wider than files/iw4x.dll.
 function Slot-Choices { $c = @($SlotRungs | Where-Object { $_ -le $Players }); if ($c.Count) { $c } else { @($Players) } }
 function Clamp-Slots($n) {
     $c = @(Slot-Choices | Where-Object { $_ -le $n })
     if ($c.Count) { return ($c | Measure-Object -Maximum).Maximum }
-    return $Players
+    return $HostSlots
 }
 function Read-Slots {
     $n = 0
     $f = F 'slots.txt'
     if (Test-Path -LiteralPath $f) { [void][int]::TryParse("$(Get-Content -LiteralPath $f -TotalCount 1 -ErrorAction SilentlyContinue)".Trim(), [ref]$n) }
     if (@(Slot-Choices) -contains $n) { return $n }
-    return $Players
+    return $HostSlots
 }
 function Save-Slots($n) { if (@(Slot-Choices) -contains $n) { try { Set-Content -LiteralPath (F 'slots.txt') -Value "$n" -Encoding ASCII } catch { } } }
 function Ask-Slots($default) {
@@ -991,6 +992,7 @@ try {
         'server' {
             if (-not $Dry) { Do-Update }
             $slots = Ask-Slots (Read-Slots)
+            Say 'everybody who joins needs IW4x-32 v3.7 or newer'
             $rc = Start-Server $slots 'server_iw4x32.cfg' "IW4x-32 server - $slots players"
         }
         'uninstall' { $rc = Do-Uninstall }

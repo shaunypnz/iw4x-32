@@ -1,4 +1,4 @@
-**IW4x-32 is Modern Warfare 2 (2009) multiplayer with up to 32 players instead of 18.** This is the 64-bit version, made for
+**IW4x-32 is Modern Warfare 2 (2009) multiplayer with up to 128 players instead of 18.** This is the 64-bit version, made for
 IW4x @IW4X@. You can still join normal IW4x servers with it.
 
 ### Install
@@ -9,6 +9,20 @@ You need Call of Duty: Modern Warfare 2 (2009) from Steam.
 - **Linux and Steam Deck:** download `IW4x-32.sh` below and run `sh IW4x-32.sh` in a terminal. It runs through Proton or Wine.
 
 That file downloads everything else and makes a shortcut. If you'd rather have a zip, take `IW4x-32-@VERSION@.zip`.
+
+### New in v3.7
+- **You can join big servers over the internet again.** From v2.57 to v3.6, a server with more than 18 slots turned away every player who
+  wasn't on the same PC. That was our mistake: the game never told the server it was IW4x-32, and our tests all ran on one machine. Sorry.
+- **Servers for up to 128 players.** The 64-bit version stopped at 32. When you host, it now asks for 32, 64, 96 or 128 players. 32 is still
+  what you get if you don't choose.
+- **Players need v3.7** for servers with more than 18 slots. IW4x-32 updates itself when you start it, and an older version gets a
+  message that says so.
+- **Full servers no longer run out of script memory.** The game has a fixed amount for its scripts, and a server this big went past it. There
+  is now about twice as much, and each player uses less of it.
+- **Three crashes on big servers are fixed.** Your game could close if someone landed a knife hit before you had spawned, or when a player in one of the
+  high slots changed class on a server with more than 64 players. And a killcam on a very full server could end the match for everyone.
+
+We tested 128 with 127 bots and one real player. We haven't had 128 real people on a server yet, so please tell us how it goes.
 
 ### New in v3.6
 - **Sharper ground on Rust and Estate.** The packed earth on Rust and the forest soil on Estate are new, at four times the width and height of
@@ -58,8 +72,7 @@ Warfare 2, so close it and start IW4x-32 once more. If the setup itself had fail
 Just start IW4x-32 like you normally do. The first start gets the new launcher and still plays the old version. The second
 start moves you to 64-bit. Your old 32-bit files are kept in `IW4x-32\files\backup-x86`.
 
-The 64-bit version is limited to 32 players for now. If you host a bigger server, stay on v2.56, which goes up to 128. Start
-it with `--no-update` so it doesn't update itself.
+If you host more than 32 players on v2.56, you can move to 64-bit now.
 
 ### What's in the 64-bit version
 - Our own Vulkan renderer. It's optional: go to Options > IW4X-32 GRAPHICS > Renderer, pick Vulkan and restart the game.
@@ -87,10 +100,13 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 <summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v3.6-r5562
-A kit / launcher update on the same official **IW4x r5562**, live-tested on a 32-slot server (31 bots + a real client).
-- New packed earth on Rust and forest soil on Estate, four times the width and height of the originals (Vulkan)
-- A first start on a screen size the game does not list now picks the largest one that fits
+### What's new in v3.7-r5562
+**Now up to 128 players** (was 32), on the same official **IW4x r5562**, live-tested on a 128-slot server (127 bots + a real client), and 32 slots with 31 bots, 96 slots with 48 bots.
+- You can join servers with more than 18 slots over the internet again. From v2.57 to v3.6 they turned away every player who wasn't on the same PC
+- Servers for up to 128 players on the 64-bit version (it was 32)
+- Players need v3.7 for servers with more than 18 slots. An older version gets a message that says so
+- Full servers no longer run out of script memory
+- Three crashes on big servers are fixed
 <!-- /whats-new -->
 
 </details>

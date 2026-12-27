@@ -386,7 +386,16 @@ namespace Components
       if (IW4x32X64::IsWide() && connectData.infostring().find("\\iw4x32\\1") == std::string::npos)
       {
         Logger::Print("iw4x32: refused a connect from {}: the client does not support the 32-player layout\n", address.getString());
-        Network::Send(address, "error\nThis server has more than 18 player slots and needs the IW4x-32 client.");
+        Network::Send(address, "error\nThis server has more than 18 player slots and needs IW4x-32 v3.7 or newer. If you have IW4x-32, restart it to update it.");
+        return;
+      }
+
+      // IW4x-32: more than 32 slots need the wide entity layout. v3.6 and older say iw4x32\1 too, but would wait for
+      // this server's game state for ever: the player is told to update instead.
+      if ((*Game::sv_maxclients)->current.integer > 32 && connectData.infostring().find("\\iw4x32n\\128") == std::string::npos)
+      {
+        Logger::Print("iw4x32: refused a connect from {}: the client is older than servers with more than 32 slots\n", address.getString());
+        Network::Send(address, "error\nThis server has more than 32 player slots and needs IW4x-32 v3.7 or newer. Restart IW4x-32 to update it.");
         return;
       }
 

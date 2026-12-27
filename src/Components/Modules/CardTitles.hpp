@@ -27,6 +27,6 @@ namespace Components
     static int GetPlayerCardClientInfo(int lookupResult, Game::PlayerCardData* data);
     static const char* TableLookupByRowHook(const Game::StringTable* table, int row, int column);
 
-    static void ParseCustomTitles(const char* msg);
+    static void ParseCustomTitles(const char* msg, std::size_t first, std::size_t count);
   };
 }

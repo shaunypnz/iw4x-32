@@ -8,6 +8,7 @@
 #include "Dedicated.hpp"
 
 #include "Game/Server.hpp"
+#include <Game/IW4x32X64ScriptPool.hpp>
 
 #include <version.hpp>
 
@@ -236,12 +237,16 @@ namespace Components
       out += "},";
 
       // The script pool (see GSCR_ALLOCS_* above): allocations since this level's GScr reset, and
-      // the bank caps as the reset's own arguments state them.
+      // the caps of the moved pool: each field counter counts two of its four banks.
       out += "\"pool\":{\"gscr\":{\"allocs_child0\":";
       AppendNumber(out, *GSCR_ALLOCS_FIRST);
       out += ",\"allocs_second\":";
       AppendNumber(out, *GSCR_ALLOCS_SECOND);
-      out += ",\"parent_cap\":36864,\"child_cap\":51201,\"counted\":\"allocations since level GScr reset\"}},";
+      out += ",\"parent_cap\":";
+      AppendNumber(out, IW4x32X64ScriptPool::PARENTS - 1);
+      out += ",\"child_cap\":";
+      AppendNumber(out, IW4x32X64ScriptPool::BANKS / 2 * (IW4x32X64ScriptPool::BANK - 1));
+      out += ",\"counted\":\"allocations since level GScr reset\"}},";
 
       out += "\"uptime\":";
       AppendNumber(out, g_StartMs ? static_cast<long long>((GetTickCount64() - g_StartMs) / 1000) : 0);

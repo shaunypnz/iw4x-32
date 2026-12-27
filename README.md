@@ -1,11 +1,11 @@
 # IW4x-32
 
-Modern Warfare 2 (2009) multiplayer with up to <!--iw4x32:slots-->32<!--/iw4x32:slots--> players on a server instead of 18.
+Modern Warfare 2 (2009) multiplayer with up to <!--iw4x32:slots-->128<!--/iw4x32:slots--> players on a server instead of 18.
 
 It's a modified version of [IW4x](https://github.com/iw4x/iw4x-client) for the 64-bit Steam game. The maps, guns and killstreaks are the ones you know, and
 you can still join normal IW4x servers with it.
 
-Current version: <!--iw4x32:version-->v3.6-r5562<!--/iw4x32:version-->, built on IW4x <!--iw4x32:iw4x-->r5562<!--/iw4x32:iw4x-->. [Release notes](https://github.com/shaunypnz/iw4x-32/releases/latest)
+Current version: <!--iw4x32:version-->v3.7-r5562<!--/iw4x32:version-->, built on IW4x <!--iw4x32:iw4x-->r5562<!--/iw4x32:iw4x-->. [Release notes](https://github.com/shaunypnz/iw4x-32/releases/latest)
 
 ## Install
 
@@ -41,25 +41,24 @@ Vulkan and ray tracing are new. If something looks wrong, switch back to Direct3
 
 ## Host a server
 
-Pick "Host a <!--iw4x32:slots-->32<!--/iw4x32:slots-->-player server" in the menu. The first start creates `userraw\server_iw4x32.cfg` in your game folder. Set
+Pick "Host" in the menu and choose how many players: 32, 64, 96 or <!--iw4x32:slots-->128<!--/iw4x32:slots-->. The first start creates `userraw\server_iw4x32.cfg` in your game folder. Set
 the server name, rcon password and maps there, then restart the server.
 
 Forward UDP port 28960 on your router so other people can join. To add bots, type `spawnBot 10` in the server console.
 
-v2.56 (32-bit) was the last version that allowed up to 128 players. The 64-bit version stops at 32 for now.
+Everyone who joins needs v3.7 or newer. 32 is what you get if you don't choose.
 
 ## What we're working on
 
 - a native Linux version, without Proton or Wine
 - map voting, squads and better match stats
-- more than 32 players on 64-bit
 
 ## What we changed
 
 <!--iw4x32:patches-->
 IW4x-32 is official IW4x r5562 with these changes:
 
-- The player limit goes from 18 to 32.
+- The player limit goes from 18 to 128.
 - The game's per-player tables are made bigger in memory when it starts. The game's own exe is not modified.
 - Networking, the server browser and server status can count past 18 players.
 - Voice, votes, UAV and the game scripts work for the extra players too.
@@ -69,7 +68,7 @@ IW4x-32 is official IW4x r5562 with these changes:
 - Updates come from this repo, and only signed ones are installed. Crash reports are switched off.
 
 Every change in the source has a comment starting with `IW4x-32:`, so `git grep "IW4x-32:"` finds them all.
-When IW4x puts out a new version we merge it, rebuild, and test on a 32-slot server with bots and a real client before releasing.
+When IW4x puts out a new version we merge it, rebuild, and test on a 128-slot server with bots and a real client before releasing.
 <!--/iw4x32:patches-->
 
 ## Is it safe?

@@ -2,9 +2,11 @@
 
 #include <csignal>
 #include <psapi.h>
+#include <array>
 #include <tlhelp32.h>
 #include <timeapi.h>
 #include <cstdarg>
+#include <cstring>
 #include <exception>
 #include <unordered_map>
 #include <vector>
@@ -23,13 +25,56 @@ extern "C"
 
   // needsSnapshot of SV_SendClientMessages, one per client slot (it was a bool[18] on the game's stack)
   unsigned char IW4x32X64_NeedSnapshot[IW4x32X64::PLAYERS];
-  // the client slots G_FreeEntity walks: the layout's player count
+  // the client slots G_FreeEntity walks: the layout's live player count (the sv_maxclients profile)
   int IW4x32X64_LayoutClients = IW4x32X64::STOCK_PLAYERS;
 
+  // IW4x-32: the counts behind the wide stubs of IW4x32X64.asm (the LAYOUT_CELLS of the generated header:
+  // the image-pinned stock/wide pair). Stock values until SetLayout() picks a layout, so a stub replays
+  // exactly the instruction it replaced; the two qwords are the ones a 64-bit register reads (the
+  // g_entities byte offset of the first non-player entity, and the corpse row number into a 64-bit multiply).
+  std::uint32_t IW4x32X64_Cell_body_clone = IW4x32X64::STOCK_PLAYERS;
+  std::uint64_t IW4x32X64_Cell_free_client_loop = IW4x32X64::STOCK_PLAYERS * IW4x32X64::ENTITY_STRIDE;
+  std::uint32_t IW4x32X64_Cell_scr_spectate = IW4x32X64::STOCK_PLAYERS;
+  std::uint32_t IW4x32X64_Cell_scr_clientnum_le = IW4x32X64::STOCK_PLAYERS;
+  std::uint32_t IW4x32X64_Cell_archive_write = IW4x32X64::STOCK_PLAYERS;
+  std::uint32_t IW4x32X64_Cell_archive_read = IW4x32X64::STOCK_PLAYERS;
+  std::uint32_t IW4x32X64_Cell_player_ent = IW4x32X64::STOCK_PLAYERS;
+  std::uint32_t IW4x32X64_Cell_crosshair_hit = IW4x32X64::STOCK_PLAYERS;
+  std::uint32_t IW4x32X64_Cell_corpse_actor = IW4x32X64::STOCK_PLAYERS;
+  std::uint32_t IW4x32X64_Cell_actor_player = IW4x32X64::STOCK_PLAYERS;
+  std::uint64_t IW4x32X64_Cell_stride_n = IW4x32X64::STOCK_ACTORS;
+  std::uint64_t IW4x32X64_Cell_corpse_base = IW4x32X64::STOCK_PLAYERS;
+
+  // CG_SetNextSnap: whose body model changed, one bit per client (it was 32 bits on the game's stack)
+  std::uint32_t IW4x32X64_ModelBits[4];
+  std::uint32_t IW4x32X64_ModelBitsHigh; // how often that was a client the 32 bits had no safe room for (64 and up)
+  static_assert(IW4x32X64::PLAYERS <= 128);
+
+  void IW4x32X64_ModelBitsClear_Stub();
+  void IW4x32X64_ModelBitsSet_Stub();
+  void IW4x32X64_ModelBitsGet_Stub();
   void IW4x32X64_FreeEntityClients_Stub();
   void IW4x32X64_NeedSnapshotClear_Stub();
   void IW4x32X64_NeedSnapshotSet_Stub();
   void IW4x32X64_NeedSnapshotTest_Stub();
+  void IW4x32X64_Stub_BodyClone();
+  void IW4x32X64_Stub_FreeLoop();
+  void IW4x32X64_Stub_Spectate();
+  void IW4x32X64_Stub_ClientnumLe();
+  void IW4x32X64_Stub_ArchiveW();
+  void IW4x32X64_Stub_ArchiveR();
+  void IW4x32X64_Stub_PlayerEnt();
+  void IW4x32X64_Stub_Crosshair();
+  void IW4x32X64_Stub_CorpseActor();
+  void IW4x32X64_Stub_ActorPlayer1();
+  void IW4x32X64_Stub_ActorPlayer2();
+  void IW4x32X64_Stub_Stride1();
+  void IW4x32X64_Stub_Stride2();
+  void IW4x32X64_Stub_Stride3();
+  void IW4x32X64_Stub_Corpse1();
+  void IW4x32X64_Stub_Corpse2();
+  void IW4x32X64_Stub_Corpse3();
+  void IW4x32X64_Stub_Corpse4();
 }
 
 static_assert(Game::MAX_CLIENTS == IW4x32X64::PLAYERS, "the DLL's slot count is the engine tables' player count");
@@ -41,9 +86,67 @@ namespace Components
   {
     using namespace IW4x32X64;
 
+    // The cells the wide stubs of IW4x32X64.asm read, in the order of the generated LAYOUT_CELLS (the name
+    // check below is that order's proof); `where` is the extern "C" global of this file.
+    struct Cell
+    {
+      const char* hook;
+      void* where;
+      std::size_t size;
+    };
+
+    const std::array<Cell, std::size(LAYOUT_CELLS)>& Cells()
+    {
+      static constexpr std::array<Cell, std::size(LAYOUT_CELLS)> CELLS = {{
+        {"bound_archive_gclient_read", &IW4x32X64_Cell_archive_read, sizeof(IW4x32X64_Cell_archive_read)},
+        {"bound_archive_gclient_write", &IW4x32X64_Cell_archive_write, sizeof(IW4x32X64_Cell_archive_write)},
+        {"bound_scr_clientnum_le", &IW4x32X64_Cell_scr_clientnum_le, sizeof(IW4x32X64_Cell_scr_clientnum_le)},
+        {"bound_scr_spectate_client", &IW4x32X64_Cell_scr_spectate, sizeof(IW4x32X64_Cell_scr_spectate)},
+        {"cl_layout_corpse_1", &IW4x32X64_Cell_corpse_base, sizeof(IW4x32X64_Cell_corpse_base)},
+        {"cl_layout_corpse_2", &IW4x32X64_Cell_corpse_base, sizeof(IW4x32X64_Cell_corpse_base)},
+        {"cl_layout_corpse_3", &IW4x32X64_Cell_corpse_base, sizeof(IW4x32X64_Cell_corpse_base)},
+        {"cl_layout_corpse_4", &IW4x32X64_Cell_corpse_base, sizeof(IW4x32X64_Cell_corpse_base)},
+        {"cl_layout_crosshair_hit", &IW4x32X64_Cell_crosshair_hit, sizeof(IW4x32X64_Cell_crosshair_hit)},
+        {"cl_layout_player_1", &IW4x32X64_Cell_player_ent, sizeof(IW4x32X64_Cell_player_ent)},
+        {"compass_corpse_actor", &IW4x32X64_Cell_corpse_actor, sizeof(IW4x32X64_Cell_corpse_actor)},
+        {"compass_player_actor_1", &IW4x32X64_Cell_actor_player, sizeof(IW4x32X64_Cell_actor_player)},
+        {"compass_player_actor_2", &IW4x32X64_Cell_actor_player, sizeof(IW4x32X64_Cell_actor_player)},
+        {"compass_stride_n_ccf47", &IW4x32X64_Cell_stride_n, sizeof(IW4x32X64_Cell_stride_n)},
+        {"compass_stride_n_cea12", &IW4x32X64_Cell_stride_n, sizeof(IW4x32X64_Cell_stride_n)},
+        {"compass_stride_n_ceba6", &IW4x32X64_Cell_stride_n, sizeof(IW4x32X64_Cell_stride_n)},
+        {"layout_body_clone", &IW4x32X64_Cell_body_clone, sizeof(IW4x32X64_Cell_body_clone)},
+        {"layout_free_client_loop", &IW4x32X64_Cell_free_client_loop, sizeof(IW4x32X64_Cell_free_client_loop)},
+      }};
+      static_assert(CELLS.size() == std::size(LAYOUT_CELLS), "layout cells: the DLL and the generated tables differ");
+      return CELLS;
+    }
+
+    // The profile for sv_maxclients: the smallest PROFILES row that covers it (the dvar itself clamps to
+    // PLAYERS, so the last row takes everything above it).
+    int ProfileCount(const int slots)
+    {
+      for (const auto p : PROFILES)
+      {
+        if (slots <= p)
+        {
+          return p;
+        }
+      }
+      return PLAYERS;
+    }
+
     std::uint8_t* g_Region[REGION_COUNT];
+    // What a dual site holds in the layout given.
+    const std::uint8_t* DualBytes(const Patch& p, const bool wide, const bool narrow)
+    {
+      return !wide ? p.stock : narrow ? p.narrow : p.ours;
+    }
+
     int* g_ClampedClients = nullptr; // min(level.maxclients, 18), read by the CLAMPS sites
     bool g_Wide = false;      // the dual sites carry our bytes
+    bool g_Narrow = false;    // ... those of a server of 19 to 32 slots: the entity layout v3.0 to v3.6 have
+    int g_LiveCount = STOCK_PLAYERS; // the profile the wide walks stop at (0x298-loop counts)
+    bool g_CellsChecked = false; // g_Cells() was matched against LAYOUT_CELLS once
     bool g_Applied = false;   // the tables are in the image
     HANDLE g_ClientLog = nullptr; // client.log, appended to (client only)
 
@@ -627,6 +730,35 @@ namespace Components
       return 0;
     }
 
+    // How full the engine's 2048 entities are, and of what: a match ends when they run out.
+    void PrintEntities()
+    {
+      if ((*Game::sv_maxclients)->current.integer <= 32) return;
+
+      std::unordered_map<unsigned int, int> kinds;
+      int used = 0, sent = 0;
+      for (int i = 0; i < Game::level->num_entities; ++i)
+      {
+        const auto& ent = Game::g_entities[i];
+        const auto* const raw = reinterpret_cast<const std::uint8_t*>(&ent);
+        if (!ent.classname) continue;
+        ++used;
+        ++kinds[ent.classname];
+        if (raw[0x100] && !(raw[0x102] & 1)) ++sent; // linked, and not kept from the clients
+      }
+
+      std::vector<std::pair<int, unsigned int>> most;
+      for (const auto& [name, n] : kinds) most.emplace_back(n, name);
+      std::sort(most.rbegin(), most.rend());
+      std::string list;
+      for (std::size_t i = 0; i < most.size() && i < 6; ++i)
+      {
+        const auto* const name = Game::SL_ConvertToString(static_cast<Game::scr_string_t>(most[i].second));
+        list += std::format(",{}:{}", name ? name : "?", most[i].first);
+      }
+      Out("IW4X32_ENTITIES;used=%d/2048;sent=%d;rows=%d%s\n", used, sent, Game::level->num_entities, list.data());
+    }
+
     // A test aid, off unless the command line says `iw4x32_sampler N`: from N seconds after the start it looks 30 s
     // long, about 700 times a second, at where the four busiest threads are, and prints the addresses it met. Code
     // outside the game and this DLL (the driver, Windows) counts for the DLL or game function that called it.
@@ -798,7 +930,7 @@ namespace Components
       const auto slots = *Game::svs_clientCount;
       const auto wide = slots > STOCK_PLAYERS;
 
-      IW4x32X64::SetLayout(wide);
+      IW4x32X64::SetLayout(wide, slots);
       *g_ClampedClients = std::min(slots, STOCK_PLAYERS);
 
       static bool announced = false;
@@ -836,7 +968,7 @@ namespace Components
                                                 "IW4x-32 server: the player count its entity layout is built for");
       if (count)
       {
-        Game::Dvar_SetInt(count, PLAYERS);
+        Game::Dvar_SetInt(count, slots <= NARROW_PLAYERS ? NARROW_PLAYERS : PLAYERS);
       }
 
       Logger::Print("iw4x32: {}-slot server - {}\n", slots,
@@ -863,30 +995,68 @@ namespace Components
     return reinterpret_cast<const int*>(g_Region[REGION_UI_PLAYER_CLIENT_NUMS]);
   }
 
-  // Updates the module's internal state and writes layout bytes if the desired layout differs from the current one.
-  void IW4x32X64::SetLayout(const bool wide)
+  // Updates the module's internal state and writes layout bytes if the desired layout differs from the current
+  // one; `slots` is sv_maxclients and picks the live profile (the smallest PROFILES row that covers it).
+  void IW4x32X64::SetLayout(const bool wide, const int slots)
   {
-    if (!g_Applied || wide == g_Wide)
+    if (!g_Applied)
     {
       return;
     }
 
-    for (const auto& p : PATCHES)
+    // the live count: the smallest profile that covers sv_maxclients (over 128 the dvar clamps to the last
+    // one); the arrays keep PLAYERS rows either way, the walk loops and the FreeEntity client refs stop here
+    const int live = wide ? ProfileCount(slots) : STOCK_PLAYERS;
+    const bool narrow = wide && live <= NARROW_PLAYERS;
+    const bool layoutChanged = wide != g_Wide || narrow != g_Narrow;
+    if (!layoutChanged && live == g_LiveCount)
     {
-      if (p.dual)
-      {
-        // the site holds the other layout's bytes, or something else wrote over it
-        if (!Holds(p.va, wide ? p.stock : p.ours, p.len))
-        {
-          Refuse(std::format("site {} at {:#x} changed under the layout switch", p.name, p.va));
-        }
+      return;
+    }
 
-        Write(p.va, wide ? p.ours : p.stock, p.len);
+    // the cells behind the wide stubs, paired with the generated LAYOUT_CELLS by name (checked once): a cell
+    // the asm renamed, or a row this file lost, refuses the switch instead of letting a stub compare against
+    // the wrong count
+    if (!g_CellsChecked)
+    {
+      for (std::size_t i = 0; i < Cells().size(); ++i)
+      {
+        if (std::strcmp(Cells()[i].hook, LAYOUT_CELLS[i].hook) != 0)
+        {
+          Refuse(std::format("layout cell {}: the DLL holds it at slot {} of the generated order", Cells()[i].hook, i));
+        }
+      }
+      g_CellsChecked = true;
+    }
+
+    for (std::size_t i = 0; i < Cells().size(); ++i)
+    {
+      const auto& cell = Cells()[i];
+      const std::uint64_t value = !wide ? LAYOUT_CELLS[i].stock : narrow ? LAYOUT_CELLS[i].narrow : LAYOUT_CELLS[i].wide;
+      Write(reinterpret_cast<std::uint64_t>(cell.where), &value, cell.size);
+    }
+
+    if (layoutChanged)
+    {
+      for (const auto& p : PATCHES)
+      {
+        if (p.dual)
+        {
+          // the site holds the other layout's bytes, or something else wrote over it
+          if (!Holds(p.va, DualBytes(p, g_Wide, g_Narrow), p.len))
+          {
+            Refuse(std::format("site {} at {:#x} changed under the layout switch", p.name, p.va));
+          }
+
+          Write(p.va, DualBytes(p, wide, narrow), p.len);
+        }
       }
     }
 
-    IW4x32X64_LayoutClients = wide ? PLAYERS : STOCK_PLAYERS;
+    IW4x32X64_LayoutClients = live;
+    g_LiveCount = live;
     g_Wide = wide;
+    g_Narrow = narrow;
   }
 
   // Remembers that another module now points this instruction at a new address, so VerifyAfterLoad accepts it.
@@ -956,7 +1126,7 @@ namespace Components
 
     for (const auto& p : PATCHES)
     {
-      if (!Holds(p.va, p.dual && !g_Wide ? p.stock : p.ours, p.len))
+      if (!Holds(p.va, p.dual ? DualBytes(p, g_Wide, g_Narrow) : p.ours, p.len))
       {
         Refuse(std::format("site {} at {:#x} was rewritten after the tables went in", p.name, p.va));
       }
@@ -996,6 +1166,28 @@ namespace Components
       Utils::Hook(HOOKS[id].va, Party_RemoveMember_Hk, HOOK_CALL).install()->quick();
     }
 
+    // IW4x-32: the wide rows - where 128 / 132 has no imm8 form the stub in IW4x32X64.asm replays the pinned
+    // instruction against its cell (SetLayout() keeps the cells at stock until a layout is chosen, so until
+    // then every one of these computes exactly what the bytes it replaced computed)
+    Utils::Hook(HOOKS[HOOK_LAYOUT_BODY_CLONE].va, IW4x32X64_Stub_BodyClone, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_LAYOUT_FREE_CLIENT_LOOP].va, IW4x32X64_Stub_FreeLoop, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_BOUND_SCR_SPECTATE_CLIENT].va, IW4x32X64_Stub_Spectate, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_BOUND_SCR_CLIENTNUM_LE].va, IW4x32X64_Stub_ClientnumLe, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_BOUND_ARCHIVE_GCLIENT_WRITE].va, IW4x32X64_Stub_ArchiveW, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_BOUND_ARCHIVE_GCLIENT_READ].va, IW4x32X64_Stub_ArchiveR, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_CL_LAYOUT_PLAYER_1].va, IW4x32X64_Stub_PlayerEnt, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_CL_LAYOUT_CROSSHAIR_HIT].va, IW4x32X64_Stub_Crosshair, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_COMPASS_CORPSE_ACTOR].va, IW4x32X64_Stub_CorpseActor, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_COMPASS_PLAYER_ACTOR_1].va, IW4x32X64_Stub_ActorPlayer1, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_COMPASS_PLAYER_ACTOR_2].va, IW4x32X64_Stub_ActorPlayer2, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_COMPASS_STRIDE_N_CCF47].va, IW4x32X64_Stub_Stride1, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_COMPASS_STRIDE_N_CEA12].va, IW4x32X64_Stub_Stride2, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_COMPASS_STRIDE_N_CEBA6].va, IW4x32X64_Stub_Stride3, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_CL_LAYOUT_CORPSE_1].va, IW4x32X64_Stub_Corpse1, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_CL_LAYOUT_CORPSE_2].va, IW4x32X64_Stub_Corpse2, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_CL_LAYOUT_CORPSE_3].va, IW4x32X64_Stub_Corpse3, HOOK_JUMP).install()->quick();
+    Utils::Hook(HOOKS[HOOK_CL_LAYOUT_CORPSE_4].va, IW4x32X64_Stub_Corpse4, HOOK_JUMP).install()->quick();
+
     Utils::Hook(0x1402FC1A4, ReportGsFailure_Hk, HOOK_JUMP).install()->quick();
     Utils::Hook(0x1402FC28C, ReportSecurityFailure_Hk, HOOK_JUMP).install()->quick();
     Utils::Hook(0x1402FC49C, ReportRangeFailure_Hk, HOOK_JUMP).install()->quick();
@@ -1013,6 +1205,7 @@ namespace Components
     Scheduler::Loop([] { InterlockedIncrement(&g_Frames); },
                     Dedicated::IsEnabled() ? Scheduler::Pipeline::SERVER : Scheduler::Pipeline::CLIENT);
     Scheduler::Loop([] { InterlockedIncrement(&g_MainFrames); }, Scheduler::Pipeline::MAIN);
+    if (Dedicated::IsEnabled()) Scheduler::Loop(PrintEntities, Scheduler::Pipeline::SERVER, 10s);
     CreateThread(nullptr, 0, Watchdog, nullptr, 0, nullptr);
     if (const auto* sampler = std::strstr(GetCommandLineA(), "iw4x32_sampler "))
     {
@@ -1020,11 +1213,67 @@ namespace Components
     }
 
     // IW4x-32: the client takes the layout of the server it joins once the gamestate is in, before the cgame
-    // starts (as the x86 client does from CG_ParseServerinfo): its own arrays have 32 rows either way, the dual
+    // starts (as the x86 client does from CG_ParseServerinfo): its own arrays have PLAYERS rows either way, the dual
     // rows (who is a player, where the body clones are) follow the server. A wide server of another build
     // (sv_iw4x32n) has another entity layout: the client leaves it.
     if (!Dedicated::IsEnabled())
     {
+      // What this client can join, in the userinfo of its connect (Auth::ParseConnectData reads it): servers with more
+      // than 18 slots, and the largest entity layout it knows. Without the first every such server refused us, except
+      // one on the same machine.
+      Scheduler::Once([]
+      {
+        Game::Dvar_RegisterBool("iw4x32", true, Game::DVAR_USERINFO | Game::DVAR_ROM,
+                                "This client can join servers with more than 18 slots");
+        const auto most = Game::Dvar_RegisterInt("iw4x32n", PLAYERS, 0, PLAYERS, Game::DVAR_USERINFO | Game::DVAR_ROM,
+                                                 "The most slots a server this client joins can have");
+        if (most) Game::Dvar_SetInt(most, PLAYERS);
+      }, Scheduler::Pipeline::MAIN);
+
+      // IW4x-32: whose body model changed, off the stack and wide enough (see IW4x32X64.asm)
+      {
+        static constexpr std::uint8_t CLEAR[] = {0xC7, 0x84, 0x24, 0x58, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+        static constexpr std::uint8_t SET[] = {0x09, 0x84, 0x94, 0x58, 0x01, 0x00, 0x00};
+        static constexpr std::uint8_t GET[] = {0x42, 0x8B, 0x84, 0x84, 0x58, 0x01, 0x00, 0x00};
+        const auto same = [](const std::uintptr_t at, const auto& bytes)
+        {
+          return std::memcmp(reinterpret_cast<const void*>(at), bytes, sizeof(bytes)) == 0;
+        };
+        if (same(0x1400E9A76, CLEAR) && same(0x1400E9BE8, SET) && same(0x1400EA179, GET))
+        {
+          Utils::Hook::Nop(0x1400E9A76, sizeof(CLEAR));
+          Utils::Hook::Nop(0x1400E9BE8, sizeof(SET));
+          Utils::Hook::Nop(0x1400EA179, sizeof(GET));
+          Utils::Hook(0x1400E9A76, IW4x32X64_ModelBitsClear_Stub, HOOK_CALL).install()->quick();
+          Utils::Hook(0x1400E9BE8, IW4x32X64_ModelBitsSet_Stub, HOOK_CALL).install()->quick();
+          Utils::Hook(0x1400EA179, IW4x32X64_ModelBitsGet_Stub, HOOK_CALL).install()->quick();
+          Scheduler::Loop([]
+          {
+            static std::uint32_t said = 0;
+            if (IW4x32X64_ModelBitsHigh == said) return;
+            said = IW4x32X64_ModelBitsHigh;
+            Out("IW4X32_MODEL_BITS;high=%u\n", said);
+          }, Scheduler::Pipeline::MAIN, 60s);
+        }
+        else
+        {
+          Out("iw4x32: CG_SetNextSnap is not the code its patch was made for\n");
+        }
+      }
+
+      // IW4x-32: every knife hit nearby (EV 0x40) asks for blood on the own weapon model, also when there is none:
+      // who had just joined and had not spawned read a null DObj at 0x1402AA7B6 and crashed. A stock fault, but one
+      // knife among 127 bots finds it at once. The count's address is read out of the function, cg_s is moved.
+      Utils::Hook(0x1400B8B0E, +[](const int localClientNum)
+      {
+        if (*reinterpret_cast<const void* const*>(0x14059C960)) // the weapon model's DObj
+        {
+          reinterpret_cast<void(*)(int)>(0x1400C7D10)(localClientNum);
+          return;
+        }
+        *reinterpret_cast<int*>(0x1400C7D2EULL + *reinterpret_cast<const std::int32_t*>(0x1400C7D2A)) = 0;
+      }, HOOK_CALL).install()->quick();
+
       // IW4x-32: the x64 client's console into client.log next to the game (the live test reads it). Under
       // `wine explorer /desktop=` the game's -stdout never reaches the shell, and logfile 1 writes nothing here.
       // a raw handle, no CRT lock: the fault logger writes through it from the exception handler too
@@ -1049,31 +1298,49 @@ namespace Components
         });
       }
 
+      // An error that drops the player to the menu shows in a popup, or behind one, and nowhere else.
+      Scheduler::Loop([]
+      {
+        static std::string last;
+        const char* text = Game::com_errorMessage;
+        const std::string_view now(text, strnlen(text, 1024));
+        if (now != last)
+        {
+          last = now;
+          if (!last.empty())
+          {
+            Logger::Print("iw4x32: the game stopped with: {}\n", last);
+          }
+        }
+      }, Scheduler::Pipeline::MAIN, 250ms);
+
       Events::OnCGameInit([]
       {
         const char* info = Game::CL_GetConfigString(0); // CS_SERVERINFO
         const char* marker = info ? Game::Info_ValueForKey(info, "sv_iw4x32") : nullptr;
         const bool wide = marker && marker[0] == '1' && marker[1] == '\0';
+        const char* maxc = Game::Info_ValueForKey(info, "sv_maxclients");
+        const int slots = maxc && maxc[0] ? std::atoi(maxc) : 0;
         if (wide)
         {
           const char* n = Game::Info_ValueForKey(info, "sv_iw4x32n");
-          if (!n || std::atoi(n) != PLAYERS)
+          const int layout = n ? std::atoi(n) : 0;
+          if (layout != (slots <= NARROW_PLAYERS ? NARROW_PLAYERS : PLAYERS))
           {
             Logger::Print("^1iw4x32: server is built for {} players, this client for {} - disconnecting\n",
                           n && n[0] ? n : "?", PLAYERS);
-            IW4x32X64::SetLayout(false);
+            IW4x32X64::SetLayout(false, STOCK_PLAYERS);
             Game::Cbuf_AddText(0, "disconnect\n");
             return;
           }
         }
 
-        IW4x32X64::SetLayout(wide);
+        IW4x32X64::SetLayout(wide, slots);
         // the live test reads these lines word for word (client_stock_layout)
         if (wide)
         {
-          const char* maxc = Game::Info_ValueForKey(info, "sv_maxclients");
-          Logger::Print("iw4x32: server is {}-slot - using the iw4x32 32-player player/body layout\n",
-                        maxc && maxc[0] ? maxc : "?");
+          Logger::Print("iw4x32: server is {}-slot - using the iw4x32 {}-player player/body layout\n",
+                        maxc && maxc[0] ? maxc : "?", PLAYERS);
         }
         else
         {

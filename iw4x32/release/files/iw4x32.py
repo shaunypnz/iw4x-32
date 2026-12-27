@@ -50,8 +50,9 @@ from datetime import datetime, timedelta, timezone
 
 REPO = "shaunypnz/iw4x-32"
 OFFICIAL_VER = "r5562"
-# IW4x-32: the player count files/iw4x.dll is built for (Game::MAX_CLIENTS) - what "host" runs
-PLAYERS = 32
+# IW4x-32: the player count files/iw4x.dll is built for (Game::MAX_CLIENTS) - the most "host" offers
+PLAYERS = 128
+HOST_SLOTS = 32                          # IW4x-32: what a host gets who does not choose
 SLOT_RUNGS = (32, 64, 96, 128)          # IW4x-32: what "host" may be asked for; PLAYERS is the ceiling
 # the x64 layout: IW4x's own 64-bit iw4x.exe (from the official launcher, iw4x-rawfiles) loads the iw4x.dll next to
 # it. Pinned: the build the DLL's engine addresses are for (a signed latest.json's "official" block may name a newer
@@ -854,7 +855,7 @@ def apps_dir():
 def shortcut_entries():
     """one app-menu entry per thing to start - the same options the menu and the command line take"""
     return [("iw4x32.desktop", "IW4x-32", f"Modern Warfare 2 with up to {PLAYERS} players", ""),
-            ("iw4x32-server.desktop", "IW4x-32 Server", f"{PLAYERS}-player dedicated server (Wine)", " --server"),
+            ("iw4x32-server.desktop", "IW4x-32 Server", f"Dedicated server for up to {PLAYERS} players (Wine)", " --server"),
             ("iw4x32-vanilla.desktop", "IW4x (vanilla)", "The official IW4x", " --vanilla")]
 
 
@@ -993,17 +994,17 @@ def slot_choices():
 def clamp_slots(n):
     """the rung at or under n; more than this build takes is answered with the widest one, never with a server
     the dll cannot hold"""
-    return max([r for r in slot_choices() if r <= n] or [PLAYERS])
+    return max([r for r in slot_choices() if r <= n] or [HOST_SLOTS])
 
 
 def read_slots():
-    """files/slots.txt: the slot count the player hosted with last time (PLAYERS when the kit says nothing)"""
+    """files/slots.txt: the slot count the player hosted with last time (HOST_SLOTS when the kit says nothing)"""
     try:
         w = open(F("slots.txt"), encoding="utf-8", errors="replace").read().split()
         n = int(w[0]) if w else 0
     except (OSError, ValueError):
-        return PLAYERS
-    return n if n in slot_choices() else PLAYERS
+        return HOST_SLOTS
+    return n if n in slot_choices() else HOST_SLOTS
 
 
 def save_slots(n):
@@ -1817,6 +1818,7 @@ def main():
         check_exe(None)
     if mode == "server":
         slots = ask_slots(read_slots())
+        say("everybody who joins needs IW4x-32 v3.7 or newer")
         return start_server(slots, "server_iw4x32.cfg", f"IW4x-32 server - {slots} players")
     say(version_status())
     return play(start_game)

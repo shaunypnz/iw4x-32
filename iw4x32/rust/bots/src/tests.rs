@@ -156,8 +156,9 @@ fn heavy_thinks_are_spread_evenly() {
     for bots in 1..=128u32 {
         let mut br = Brain::new();
         br.set_frame(0, bots);
-        let k = br.slices.max(1);
-        assert!(bots.div_ceil(k) <= 8, "{bots} bots: {} heavy per frame", bots.div_ceil(k));
+        let k = br.sched.k().max(1);
+        assert!(bots.div_ceil(k) <= MAX_HEAVY_PER_FRAME, "{bots} bots: {} heavy per frame",
+                bots.div_ceil(k));
         for c in 0..bots as i32 {
             let n = (0..k).filter(|&f| { br.set_frame(f, bots); br.is_heavy_frame(c) }).count();
             assert_eq!(n, 1, "{bots} bots, client {c}: {n} heavy frames in {k}");
@@ -287,5 +288,310 @@ fn a_new_life_forgets_the_old_one() {
         for _ in 0..20 { let c = b.think(&v); step(&mut v, &c, 50); }
         assert!(b.stats.routes <= routes + 1, "it does not wander between routes");
         assert!(c.buttons & BUTTON_UP == 0, "and it is not stuck");
+    }
+}
+
+
+// ------------------------------------------------------------------ the frame-budget scheduler
+
+use crate::scheduler::{
+    Scheduler, DEFAULT_BUDGET_US, DEFAULT_US_PER_THINK, MAX_HEAVY_PER_FRAME, MAX_SLICE, MIN_US_PER_THINK,
+};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+/// heavy thinks per client, indexed by client number; the trace callback runs inside every heavy think of a
+/// bot with a visible enemy, so counting there counts heavy thinks by the bot that performed them.
+/// thread local: cargo runs the tests on parallel threads and shared counters would mix
+thread_local! {
+    static HEAVY_BY_CLIENT: [AtomicU32; 256] = const { [const { AtomicU32::new(0) }; 256] };
+}
+
+fn bump(pass_client: i32) {
+    HEAVY_BY_CLIENT.with(|t| {
+        if (0..t.len()).contains(&(pass_client as usize)) {
+            t[pass_client as usize].fetch_add(1, Ordering::Relaxed);
+        }
+    });
+}
+
+fn heavy_count(c: usize) -> u32 {
+    HEAVY_BY_CLIENT.with(|t| if c < t.len() { t[c].load(Ordering::Relaxed) } else { 0 })
+}
+
+fn clear_counters() {
+    HEAVY_BY_CLIENT.with(|t| for x in t.iter() { x.store(0, Ordering::Relaxed); });
+}
+
+fn heavy_total(n: usize) -> u32 {
+    HEAVY_BY_CLIENT.with(|t| t.iter().take(n).map(|x| x.load(Ordering::Relaxed)).sum())
+}
+
+extern "C" fn counted_trace(_: *const f32, _: *const f32, pass_client: i32) -> i32 {
+    bump(pass_client);
+    1
+}
+
+/// a heavy think that really costs this many microseconds (the trace callback sits inside the measured slice)
+const SLOW_US: u64 = 1200;
+extern "C" fn slow_trace(_: *const f32, _: *const f32, pass_client: i32) -> i32 {
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_micros(SLOW_US) {}
+    bump(pass_client);
+    1
+}
+
+/// one arena: `bots` clients 0..bots-1, each with its own visible enemy dead ahead, so a heavy think always
+/// traces once. Every enemy sits inside one bot's own 70-degree field of view and no enemy number collides
+/// with a client number, so a think never traces for a neighbour and cannot spend its three trace slots
+/// re-confirming the same bot twice.
+fn arena(bots: u32) -> Vec<BotView> {
+    (0..bots as i32)
+        .map(|c| {
+            let mut v = BotView { client: c, server_time: 1000, ..Default::default() };
+            v.eye = [0.0, (c as f32) * 4000.0, 60.0];
+            v.enemy_count = 1;
+            v.enemies[0] = BotEnemy { head: [800.0, (c as f32) * 4000.0 + 100.0, 60.0], client: 1000 + c,
+                                      _reserved: 0 };
+            v.view_angles = look_at(v.eye, v.enemies[0].head);
+            v
+        })
+        .collect()
+}
+
+#[test]
+/// every bot heavy-thinks exactly once per round of K frames and never twice in one frame, 1..128 bots,
+/// driven through the real think path (K from the scheduler, heavy work counted at the trace callback)
+fn every_bot_gets_one_heavy_think_per_round() {
+    for bots in 1..=128u32 {
+        clear_counters();
+        let mut br = Brain::new();
+        br.trace = Some(counted_trace);
+        let mut views = arena(bots);
+        br.set_frame(0, bots);
+        let k = br.sched.k();
+        assert!(k >= 1 && k <= MAX_SLICE, "{bots} bots: K={k} out of range");
+        // the round-robin invariant, read off is_heavy: one heavy frame per client per K-frame round
+        for c in 0..bots as i32 {
+            let n = (0..k).filter(|&f| { br.set_frame(f, bots); br.is_heavy_frame(c) }).count();
+            assert_eq!(n, 1, "{bots} bots, K={k}: client {c} has {n} heavy frames in {k}");
+        }
+        for f in 0..(8 * k) {
+            br.set_frame(f, bots);
+            assert_eq!(br.sched.k(), k, "{bots} bots: K moved between frames while the thinks stayed cheap");
+            for v in views.iter_mut() {
+                v.server_time = 1000 + (f as i32) * 50; // same clock: one think per bot per frame
+                br.think(v);
+            }
+        }
+        for c in 0..bots as usize {
+            let n = heavy_count(c);
+            assert_eq!(n, 8, "{bots} bots, K={k}: client {c} heavy-thought {n} times in {} frames", 8 * k);
+        }
+    }
+}
+
+#[test]
+/// no bot performs two expensive thinks in the same frame - counted at the trace callback (the real heavy
+/// work), 24..128 bots, with a think slow enough that the scheduler widens K while the run is going
+fn no_bot_thinks_heavy_twice_in_one_frame() {
+    for bots in [24u32, 64, 96, 128] {
+        clear_counters();
+        let mut br = Brain::new();
+        br.trace = Some(slow_trace);
+        let mut views = arena(bots);
+        let mut prev_cnt: Vec<u32> = vec![0; bots as usize];
+        let mut k_moved = false;
+        let k_start = br.sched.k();
+        for f in 0..12u32 {
+            br.set_frame(f, bots);
+            assert!(br.sched.k() <= MAX_SLICE, "{bots} bots: K past the slice cap");
+            for v in views.iter_mut() { v.server_time = 1000 + (f as i32) * 50; br.think(v); }
+            for c in 0..bots as usize {
+                let n = heavy_count(c);
+                assert!(n - prev_cnt[c] <= 1, "{bots} bots: client {c} heavy-thought {} times in frame {f}",
+                        n - prev_cnt[c]);
+                prev_cnt[c] = n;
+            }
+            if br.sched.k() != k_start { k_moved = true; }
+        }
+        assert!(k_moved, "{bots} bots: the scheduler never answered the slow thinks");
+        let total: u32 = heavy_total(bots as usize);
+        assert!(total > 0, "not one heavy think was counted");
+    }
+}
+
+#[test]
+/// K grows with the bot count, shrinks with a bigger budget, and a heavier measured think buys a bigger K;
+/// the conservative default guarantees the per-frame cap for every count up to 128
+fn k_follows_bots_budget_and_measurement() {
+    let mut s = Scheduler::default();
+    // conservative default: K == ceil(bots / min(20, MAX_HEAVY_PER_FRAME)), never more than MAX_SLICE
+    let per_frame = (DEFAULT_BUDGET_US / DEFAULT_US_PER_THINK).min(MAX_HEAVY_PER_FRAME as u64) as u32;
+    for bots in 1..=128u32 {
+        s.begin_frame(0, bots);
+        assert_eq!(s.k(), bots.div_ceil(per_frame).min(MAX_SLICE), "{bots} bots at the default estimate");
+    }
+    // more bots -> bigger K, and K never exceeds the bot count (nobody starves)
+    let mut prev = 0;
+    for bots in [4u32, 16, 32, 64, 96, 128] {
+        s.begin_frame(0, bots);
+        assert!(s.k() >= prev && s.k() <= bots.max(1), "{bots}: K={} after prev={}", s.k(), prev);
+        prev = s.k();
+    }
+    // budget moves K at a realistic cost: a 250 us heavy think pays for 8 per frame at 2 ms, 16 (the cap) at 16 ms
+    let mut s = Scheduler::default();
+    s.begin_frame(0, 96);
+    for _ in 0..60 {
+        s.begin_heavy();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_micros(250) {}
+        s.finish_heavy();
+    }
+    assert!((240..=320).contains(&s.us_per_think()), "estimate after 60 x 250 us thinks: {}", s.us_per_think());
+    let base = s.k();
+    assert!((6..=14).contains(&base), "K after a measured ~250 us think at 2 ms: {base}");
+    s.set_budget_us(DEFAULT_BUDGET_US * 2);
+    assert!(s.k() <= base, "a bigger budget grew K");
+    s.set_budget_us(DEFAULT_BUDGET_US * 8);
+    assert_eq!(s.k(), 6, "8x budget -> 16 per frame (the cap) -> K 6");
+    // teeth: the meter sees a slow think and K answers the formula K = ceil(bots / floor(budget / us))
+    let mut s = Scheduler::default();
+    s.begin_frame(0, 128);
+    for _ in 0..60 {
+        s.begin_heavy();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_micros(SLOW_US) {}
+        s.finish_heavy();
+    }
+    assert!(s.measured_us_per_think() >= SLOW_US, "scheduler is blind to a {SLOW_US} us think: {:?}",
+            s.measured_us_per_think());
+    assert_eq!(s.k(), MAX_SLICE, "a {SLOW_US} us think (> budget) at 128 bots must slice to {MAX_SLICE}");
+    // and stay blind to noise: instant stub thinks must not move K at all (nothing slow happened)
+    let mut s = Scheduler::default();
+    s.begin_frame(0, 128);
+    let before = s.k();
+    for _ in 0..60 { s.begin_heavy(); s.finish_heavy(); }
+    assert_eq!(s.k(), before, "measurement alone (no load) moved K");
+    // a lone wild spike (a cold first call, the OS descheduling the VM mid-think) must not move K either:
+    // two 40 ms samples among cheap ones - the median of the window ignores them...
+    let mut s = Scheduler::default();
+    s.begin_frame(0, 96);
+    let k_before = s.k();
+    for _ in 0..9 {
+        s.begin_heavy();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_micros(5) {}
+        s.finish_heavy();
+    }
+    for _ in 0..2 {
+        s.begin_heavy();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_micros(40_000) {}
+        s.finish_heavy();
+    }
+    for _ in 0..5 {
+        s.begin_heavy();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_micros(5) {}
+        s.finish_heavy();
+    }
+    assert!(s.us_per_think() < DEFAULT_US_PER_THINK, "lone spikes moved the estimate: {}", s.us_per_think());
+    assert_eq!(s.k(), k_before, "cheap thinks are already at the per-frame cap; K must not worsen");
+    // ...but the same spikes every time are real load: K goes to one heavy think per frame at most
+    let mut s = Scheduler::default();
+    s.begin_frame(0, 96);
+    for _ in 0..60 {
+        s.begin_heavy();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_micros(40_000) {}
+        s.finish_heavy();
+    }
+    assert_eq!(s.us_per_think(), crate::scheduler::MAX_US_PER_THINK, "the clamp bounds even 40 ms thinks");
+    assert_eq!(s.k(), 96, "thinks the budget cannot pay for slice one per frame (K = bots)");
+    // clamps: microsecond stub thinks stay legal, zero budget still spreads one bot per frame
+    let mut s = Scheduler::default();
+    s.begin_frame(0, 64);
+    for _ in 0..200 { s.begin_heavy(); s.finish_heavy(); }
+    assert!(s.us_per_think() >= MIN_US_PER_THINK);
+    assert!((1..=MAX_SLICE).contains(&s.k()));
+    s.set_budget_us(0); // clamped to the floor: the spread stays legal, one cap-sized slice per frame
+    assert_eq!(s.budget_us(), 50);
+    assert_eq!(s.k(), 4, "64 cheap bots: 16 per frame");
+    for _ in 0..30 { // expensive thinks on a floor budget: one heavy bot per frame, K = every bot
+        s.begin_heavy();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_micros(SLOW_US) {}
+        s.finish_heavy();
+    }
+    assert_eq!(s.k(), 64, "a budget below one think must still spread, one bot per frame");
+}
+
+#[test]
+/// the measured microseconds-per-heavy-think at 64 and 96 bots: real numbers from a real heavy think, and
+/// teeth - a 1200 us stub reads big, a cheap one reads small (a probe that always reads "perfect" is broken)
+fn measured_us_per_think_at_64_and_96_bots() {
+    for bots in [64u32, 96] {
+        // the cheap real thing: one trace, one candidate, no graph -> an honest few microseconds
+        let mut br = Brain::new();
+        br.trace = Some(clear);
+        let mut views = arena(bots);
+        for f in 0..24u32 {
+            br.set_frame(f, bots);
+            for v in views.iter_mut() { v.server_time = 1000 + (f as i32) * 50; br.think(v); }
+        }
+        let cheap = br.sched.measured_us_per_think();
+        assert!(cheap < 200, "{bots} bots: a one-trace think measured {cheap} us");
+        println!("scheduler @ {bots} bots, K={}, {} us per heavy think (cheap stub)", br.sched.k(), cheap);
+
+        // teeth: the same arena with a 1200 us heavy think must read at least that per think
+        let mut br = Brain::new();
+        br.trace = Some(slow_trace);
+        let mut views = arena(bots);
+        for f in 0..9u32 {
+            br.set_frame(f, bots);
+            for v in views.iter_mut() { v.server_time = 1000 + (f as i32) * 50; br.think(v); }
+        }
+        assert!(br.sched.measured_count() > 0, "the slow arena measured nothing");
+        assert!(br.sched.measured_us_per_think() >= SLOW_US,
+                "{bots} bots x {SLOW_US} us think read {} us - the meter is blind",
+                br.sched.measured_us_per_think());
+        // and K must answer: a 1200 us think (over the 2 ms budget) slices to K = bots
+        assert_eq!(br.sched.k(), bots, "K={} did not grow for the slow thinks", br.sched.k());
+        println!("scheduler @ {bots} bots, K={}, {} us per heavy think (slow stub)",
+                 br.sched.k(), br.sched.measured_us_per_think());
+    }
+}
+
+#[test]
+/// finish_heavy without begin_heavy is a no-op, and a reset drops the samples but keeps the estimate
+fn an_unpaired_finish_records_nothing() {
+    let mut s = Scheduler::default();
+    s.begin_frame(0, 32);
+    assert_eq!(s.finish_heavy(), 0, "an unpaired finish timed nothing");
+    assert_eq!(s.measured_count(), 0);
+    s.begin_heavy();
+    s.finish_heavy();
+    assert_eq!(s.measured_count(), 1);
+    let est = s.us_per_think();
+    s.reset_measurement();
+    assert_eq!(s.measured_count(), 0);
+    assert_eq!(s.measured_us_per_think(), 0);
+    assert_eq!(s.us_per_think(), est, "reset kept the estimate, dropped the samples");
+}
+
+#[test]
+/// the heavy flag in brain agrees with the scheduler flag for every client and frame, at every bot count
+fn brain_and_scheduler_agree_on_the_slice() {
+    for bots in [1u32, 2, 17, 63, 64, 96, 128] {
+        let mut br = Brain::new();
+        let mut s = Scheduler::default();
+        for f in 0..(MAX_SLICE + 3) {
+            br.set_frame(f, bots);
+            s.begin_frame(f, bots);
+            for c in 0..bots as i32 {
+                assert_eq!(br.is_heavy_frame(c), s.is_heavy(c), "{bots} bots, frame {f}, client {c}");
+            }
+        }
     }
 }

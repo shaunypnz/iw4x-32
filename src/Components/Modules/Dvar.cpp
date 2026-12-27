@@ -339,6 +339,15 @@ namespace Components
     return Game::Dvar_RegisterEnum(dvarName, valueList, defaultIndex, flags | Game::DVAR_ARCHIVE, description);
   }
 
+  const Game::dvar_t* Dvar::Dvar_RegisterAngleSpeedKey(const char* dvarName, float value, float min, float max, std::uint16_t flags, const char* description)
+  {
+    // The game registers cl_anglespeedkey with flags 0, so the speed key you
+    // pick is lost on restart and resets to 1.5. Archive it like the other
+    // turn speed dvars (upstream PR-464).
+    //
+    return Game::Dvar_RegisterFloat(dvarName, value, min, max, flags | Game::DVAR_ARCHIVE, description);
+  }
+
   const Game::dvar_t* Dvar::Dvar_RegisterMaxFps(const char* dvarName, int value, int min, int /*max*/, std::uint16_t flags, const char* description)
   {
     // Register com_maxfps with the maximum of 1000 that x86 gives it. The x64
@@ -566,6 +575,12 @@ namespace Components
     // registration instead.
     //
     Utils::Hook(0x1400D77C3, Dvar_RegisterDrawFps, HOOK_CALL).install()->quick();
+
+    // set cl_anglespeedkey's flags to archive (the registration passes flags
+    // 0 in a register shared by the whole function, so there is no immediate
+    // to xor the flag into - hook it like cg_drawFPS above)
+    //
+    Utils::Hook(0x1400FB284, Dvar_RegisterAngleSpeedKey, HOOK_CALL).install()->quick();
 
     // un-cheat camera_thirdPersonCrosshairOffset and add archive flags
     Utils::Hook::Xor<std::uint8_t>(0x14008B3E1, Game::DVAR_CHEAT | Game::DVAR_ARCHIVE);

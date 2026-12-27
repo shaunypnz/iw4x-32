@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """gen_x64_engine.py - the x64 engine tables of IW4x-32 (server side): what the DLL moves and rewrites in the
-loaded iw4x_x64.exe so a dedicated server holds 32 players.
+loaded iw4x_x64.exe so a dedicated server holds up to 128 players (the slot profiles 32, 64, 96 and 128 - one
+DLL, the arrays sized for 128 and sv_maxclients picking the live count; 18 slots or fewer stay stock).
 
 The x64 game image sizes its per-client tables for 18 slots and hard-codes the count where it walks or guards
 them. There is no source to change, so the DLL (Components::IW4x32X64) does it in memory at start-up, before
@@ -23,8 +24,11 @@ Every address belongs to ONE image: iw4x_x64.exe sha256 IMAGE_SHA256 below (the 
 later are built against). Nothing here is reused from x86 or from any other x64 build.
 
   python3 iw4x32/tools/gen_x64_engine.py [--exe PATH]      write src/Game/IW4x32X64Engine.hpp
-  python3 iw4x32/tools/gen_x64_engine.py --check           the header on disk is what the image gives
-  python3 iw4x32/tools/gen_x64_engine.py --self-test       planted bad rows must each be refused
+  python3 iw4x32/tools/gen_x64_engine.py --check           the header on disk is what the image gives, and every
+                                                           table of iw4x32/reference/x64_engine_tables.json is
+                                                           covered by a region or a named stock decision
+  python3 iw4x32/tools/gen_x64_engine.py --self-test       planted bad rows (wrong slot count, a missing region,
+                                                           a stale address, ...) must each be refused
 """
 import argparse
 import bisect
@@ -33,12 +37,19 @@ import json
 import os
 import struct
 import sys
+import tempfile
+import types
 
 try:
     from capstone import Cs, CS_ARCH_X86, CS_MODE_64
-    from capstone.x86 import X86_OP_MEM, X86_REG_RIP, X86_REG_INVALID
+    from capstone.x86 import X86_OP_MEM, X86_OP_IMM, X86_REG_RIP, X86_REG_INVALID
 except ImportError:  # pragma: no cover
     sys.exit("gen_x64_engine: needs the capstone module (pip install capstone)")
+
+import capstone.x86 as _X86
+
+# reg_name is a static table: take it once, so the compact instructions never need a live capstone handle
+_REG_NAMES = [Cs(CS_ARCH_X86, CS_MODE_64).reg_name(i) or "" for i in range(_X86.X86_REG_ENDING)]
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -48,7 +59,11 @@ IMAGE_SHA256 = "76218b4965cb91de4577883effd77086dc6a51a7317e77275301a10b7b39bfde
 IMAGE_NAMES = ("iw4x_x64.exe", "iw4x.exe")
 IMAGE_BASE = 0x140000000
 
-PLAYERS = 32
+# the arrays are sized for PLAYERS; the live slot count is sv_maxclients, and the profile is the smallest
+# PROFILES row that covers it (1..18 -> stock, over 128 -> the dvar clamps to 128). One layout for every wide
+# profile: the entity layout does not change between 32, 64, 96 and 128 slots, so one build joins one build.
+PLAYERS = 128
+PROFILES = (32, 64, 96, 128)
 STOCK = 18
 SPARE = 4
 CLONES = 8
@@ -77,13 +92,14 @@ OVERHEAD_FADE = 12                      # { int lastSeenTime; int firstSeenTime;
 # ---- regions ---------------------------------------------------------------------------------------------------
 # name, stock address, stock size, new size, operands the image must have into [lo, lo + size), why.
 # A region inside another one (cg_scores in cg) comes first: an address belongs to the first region holding it.
+SKEL_STOCK, SKEL_BYTES = 0x40000, 0x200000   # 18 players' share of the stock size for 128 and their corpses, rounded up
 REGIONS = [
     ("cg_scores", CG + CG_SCORES, STOCK * SCORE, PLAYERS * SCORE, 10,
-     "cg_s::scores[18] (CG_ParseScores): moved out of the moved cg_s on its own, grown to 32 rows"),
+     "cg_s::scores[18] (CG_ParseScores): moved out of the moved cg_s on its own, grown to 128 rows"),
     ("cg", CG, CG_SIZE, CG_SIZE + CG_EXTRA, None,
-     "cg_s: its bgs.clientinfo[18] grows to 32 rows in place, the tail after it moves up by 14 rows (SPLITS)"),
+     "cg_s: its bgs.clientinfo[18] grows to 128 rows in place, the tail after it moves up by 110 rows (SPLITS)"),
     ("compass_actors", 0x140467D90, COMPASS_STOCK * COMPASS_ACTOR, COMPASS_ACTORS * COMPASS_ACTOR, 24,
-     "s_compassActors[26] = 18 players + 8 corpses -> 32 players + 8 corpses"),
+     "s_compassActors[26] = 18 players + 8 corpses -> 128 players + 8 corpses"),
     ("overhead_name_fade", 0x140469120, STOCK * OVERHEAD_FADE, PLAYERS * OVERHEAD_FADE, 8,
      "when each teammate's overhead name was last/first seen [18] (0x1400D1730, by client number, unchecked): clients "
      "18+ wrote over the head icon materials that follow it, and drawing one of those icons crashed the client"),
@@ -92,11 +108,14 @@ REGIONS = [
     ("ui_player_client_nums", 0x1465CEDF4, STOCK * 4, PLAYERS * 4, 7,
      "sharedUiInfo.playerClientNums[18], filled alongside playerNames"),
     ("voice_decoders", 0x14678BEF0, STOCK * 8, PLAYERS * 8, 5,
-     "the client's voice decoder per talker [18] (the server sends talkers up to 31, unchecked)"),
+     "the client's voice decoder per talker [18] (a wide server sends talkers up to 127, unchecked)"),
     ("voice_talk_time", 0x14678BF80, STOCK * 4, PLAYERS * 4, 7,
      "the time each talker last spoke [18] (scoreboard talking icon); right after the decoders"),
     ("voice_buf_pool", 0x1419F3990, (STOCK + 1) * 0x50, (PLAYERS + 1) * 0x50, 1,
-     "voice buffers, a bump pool of 19 (one per decoder + 1) with no capacity check: 33; its bump pointer follows"),
+     "voice buffers, a bump pool of 19 (one per decoder + 1) with no capacity check: 129; its bump pointer follows"),
+    ("skel_memory", 0x140C5B950, SKEL_STOCK, SKEL_BYTES, 1,
+     "clientStatic_t::skelMemory: the poses of every body drawn in a frame. 256 KB hold some 80 bodies, and one more is "
+     "an ERR_DROP: a client that joined a match of 95 was back in the menu two seconds later"),
     ("svs_clients", 0x14340CB10, STOCK * CLIENT_S, PLAYERS * CLIENT_S, 93,
      "serverStatic_t::clients[18] (svs.time/clientCount sit before it, svs.nextSnapshotEntities after it)"),
     ("g_clients", 0x1419B39D0, STOCK * GCLIENT, PLAYERS * GCLIENT, 2,
@@ -109,6 +128,50 @@ REGIONS = [
 
 # split regions: (name -> stock offset) where the grown bytes are inserted; what follows moves up by them
 SPLITS = {"cg": CG_TAIL}
+
+# The 16 tables of iw4x32/reference/x64_engine_tables.json (the stock survey check_x64_tables.py verifies
+# against the image) and where each one goes in this layout: a region row moves or grows it; the four
+# None rows stay 18 by decision - a wide server never host-migrates (migration_never_start /
+# migration_ignore_packets), so those tables never fill past 18 and a stock client never sees them wide;
+# the two IN_PLACE rows stay 8 rows where they are: the image has them past cg_s (cg_s ends 0x140585388,
+# corpse.info starts 0x140586CC8), not in the moved region - the wide layout reindexes them (CLONES stays
+# 8) and never touches their bytes. --check takes every table's range from the IMAGE (the addresses the
+# survey's recorded sites decode to there) and refuses a json whose va no longer matches what the image
+# gives, a reference table no decision covers, and a decision the json no longer names.
+JSON_REF = os.path.join(HERE, "..", "reference", "x64_engine_tables.json")
+IN_PLACE = "inplace"       # stays stock IN PLACE: outside every moved region, never grown, never moved
+COVERAGE = {
+    "svs.clients": "svs_clients",
+    "cg.clientinfo": "cg",        # clientinfo[18] grows to PLAYERS rows at the cg split
+    "cg.tail": "cg",              # everything after the clientinfo rows: moves up by CG_EXTRA
+    "cg.scores": "cg_scores",
+    "corpse.info": IN_PLACE,      # 8 corpse rows x 0x548 at 0x140586CC8, a separate global past cg_s: the
+                                  # cl_layout_corpse_* hooks index it (entnum - CLONE_BASE), the rows stay put
+    "entity.body_clones": IN_PLACE,  # rows 18..25 of the client's cg_entities (0x14059EFE0 = + 18 * 0x220):
+                                     # outside every moved region; the dual cl_layout_body_clone_* rows point the
+                                     # two leas at rows CLONE_BASE.., the array itself is never moved
+    "compass.actors": "compass_actors",
+    "cl.voice_talk_time": "voice_talk_time",
+    "cl.voice_decoders": "voice_decoders",
+    "snd.voice_buf_pool": "voice_buf_pool",
+    "ui.player_names": "ui_player_names",
+    "ui.player_client_nums": "ui_player_client_nums",
+    "session.users": None,
+    "session.registered_users": None,
+    "party.data": None,
+    "party.lobby_data": None,
+}
+MIGRATION_ROWS = ("migration_never_start", "migration_ignore_packets")
+
+_SELFTEST_SITES = {}    # table name -> image-collected site addresses (cached; --self-test clears it per case)
+
+# IN_PLACE rows: every one of the table's survey sites must be left alone by this tool's rows - except named
+# here, where a dual row deliberately rewrites it in place (the name must be a patch row). A stale IN_PLACE_NAMED
+# (the site no longer there) is refused by the site check itself: the site collection needs the recorded bytes.
+INPLACE_NAMED = {
+    0x1400B90EA: "cl_layout_body_clone_1",
+    0x1400B9E85: "cl_layout_body_clone_2",
+}
 
 # untracked register-relative operands into the moved cg_s: [reg + disp] whose register is a cg_s pointer the
 # tracker cannot follow (a parameter, localClientNum * sizeof(cg_s) + cgArray) and whose disp lands where the
@@ -208,10 +271,41 @@ CLAMPS = [
     (0x1401881FB, LEVEL_MAXCLIENTS, "bullet anti-lag restore loop bound"),
 ]
 
+# entityState fields that hold a player's number: 6 bits send player 64 as player 0 (its body then has the wrong model),
+# 5 send player 32 as player 0. check_netfields() refuses a table entry of these names that is not listed here.
+INDEX_BITS = (PLAYERS - 1).bit_length()
+NETFIELD_NAMES = (b"clientNum", b"lerp.u.vehicle.playerIndex", b"lerp.u.plane.ownerNum")
+NETFIELD_WINDOW = (0x14038F000, 0x140394940)     # the entityState tables, up to the clientState one
+NETFIELD_CLIENTS = [(va, 6) for va in (
+    0x14038F0E0, 0x14038F8F0, 0x14038FEF0, 0x1403902C8, 0x140390A50, 0x140390F78, 0x140391788, 0x140391AA0, 0x140392170,
+    0x140392650, 0x140392D10, 0x140393310, 0x140393A30, 0x140393F68, 0x140394400)] + [
+    (va, 5) for va in (0x14038F278, 0x14038F6B0, 0x1403924A0)]
+
+
+def check_netfields(img):
+    """every entityState field that holds a player's number has a row in NETFIELD_CLIENTS"""
+    found = []
+    for va in range(NETFIELD_WINDOW[0], NETFIELD_WINDOW[1], 8):
+        name, off, zero, bits, _ = struct.unpack("<Qiiii", img.read(va, 24))
+        if zero or not 0 < bits <= 32 or not 0 <= off < 0x1000 or not 0x140300000 < name < 0x1404A0000:
+            continue
+        text = img.read(name, 40)
+        if text and text.split(b"\0")[0] in NETFIELD_NAMES:
+            found.append((va, bits))
+    if sorted(found) != sorted(NETFIELD_CLIENTS):
+        raise ValueError("netfields with a player's number: the image has %s, NETFIELD_CLIENTS %s" % (
+            [hex(v) for v, _ in sorted(set(found) - set(NETFIELD_CLIENTS))], [hex(v) for v, _ in sorted(set(NETFIELD_CLIENTS) - set(found))]))
+
+
 # ---- patches ---------------------------------------------------------------------------------------------------
 # (name, va, kind, stock value, our value, dual, why). kind: imm (the instruction's immediate), disp (its
-# displacement) or raw (stock/ours are hex byte strings). The generator reads the instruction at va, checks the
-# stock value is there and encodes ours in the same field width.
+# displacement) or raw (stock/ours are hex byte strings; a raw row may span an instruction and the branch or
+# arithmetic after it, and a dual raw row carries a wide 0x80/0x84 slot constant that the DLL keeps as stock 0
+# while the stock bytes are in - see IW4x32X64::SetLayout). The generator reads the instruction at va, checks
+# the stock value is there and encodes ours in the same field width; a count that does not fit the field with
+# a length-preserving rewrite names itself here and goes into HOOKS instead. Each row is the stock bytes and
+# ours; the DLL refuses to start, naming the row, when the live bytes are neither. 'dual' rows are written back
+# to stock while the server runs 18 slots or fewer, so a stock client sees the stock entity layout there.
 def _ent(n):
     return n * GENTITY
 
@@ -219,7 +313,7 @@ def _ent(n):
 PATCHES = [
     # dvar domains: ui_maxclients/sv_maxclients are registered as a pair three times (com, server, game). The
     # first of each pair is renamed to sv_maxclients by Party.cpp and takes its max from its value (mov r9d, edx);
-    # the second takes its max from the first's current value. Both defaults go to 32 (as on x86), the minimum
+    # the second takes its max from the first's current value. Both defaults go to 128, the minimum
     # stays 1 (lea r8d, [rdx - (value - 1)]).
     ("dvar_maxclients_game_value_a", 0x14019DC6E, "imm", STOCK, PLAYERS, False, "maxclients pair (game): value/max"),
     ("dvar_maxclients_game_min_a", 0x14019DC98, "disp", -(STOCK - 1), -(PLAYERS - 1), False, "maxclients pair (game): min 1"),
@@ -238,41 +332,44 @@ PATCHES = [
     ("g_clients_memset", 0x14019D481, "imm", STOCK * GCLIENT, PLAYERS * GCLIENT, False, "G_InitGame memset(g_clients)"),
     ("g_clients_byte_bound", 0x140163769, "imm", STOCK * GCLIENT, PLAYERS * GCLIENT, False, "archive: pointer inside level.clients[] bound"),
 
-    # entity layout: clients 0..31, spare 32..35, body clones 36..43 (stock: clients 0..17, clones 18..25)
+    # a killcam's old frame: 1200 entities ended the match (an ERR_DROP), a full 128-player server has more. The ring
+    # it is unpacked into has 10800 rows and keeps 5 frames of the engine's 2048 entities, its age checks stay as they are
+    ("archive_frame_entities", 0x14023ED9A, "imm", 1200, 2048, False, "SV_GetCachedSnapshot: entities of one frame"),
+    ("archive_frame_entities_text", 0x14023EDA3, "imm", 1200, 2048, False, "the same number in its message"),
+
+    # entity layout: clients 0..127, spare 128..131, body clones 132..139 (stock: clients 0..17, clones 18..25)
     ("layout_num_entities_level", 0x14019D4CD, "imm", STOCK + CLONES, NUM_ENT, True, "G_InitGame: level.num_entities = 26"),
     ("layout_num_entities_locate", 0x14019D4E1, "imm", STOCK + CLONES, NUM_ENT, True, "G_InitGame: SV_LocateGameData(.., 26, ..)"),
     ("layout_free_reserved", 0x1401AB77A, "imm", _ent(STOCK + CLONES), _ent(NUM_ENT), True, "G_FreeEntity: entities below 26 are never freed"),
     ("layout_free_reserved_2", 0x1401AC6BA, "imm", _ent(STOCK + CLONES), _ent(NUM_ENT), True, "G_FreeEntity path 2: entities below 26 are never freed"),
-    ("layout_body_clone", 0x1401AC550, "disp", STOCK, CLONE_BASE, True, "body clone entity = 18 + level.currentPlayerClone"),
-    ("layout_free_client_loop", 0x1401ABB0E, "imm", _ent(STOCK), _ent(PLAYERS), True, "G_FreeEntity: client loop end &g_entities[18]"),
-    ("layout_missile_player_1", 0x14016FC6D, "imm", STOCK, PLAYERS, True, "missile trace: hit entity < 18 is a player"),
-    ("layout_missile_player_2", 0x1401700A0, "imm", STOCK, PLAYERS, True, "missile trace: hit entity < 18 is a player"),
-    ("layout_missile_player_3", 0x14017032A, "imm", STOCK, PLAYERS, True, "missile trace: hit entity < 18 is a player"),
-    ("layout_pmove_player", 0x140095F5B, "imm", STOCK, PLAYERS, True, "pmove trace: hit entity < 18 is a player"),
-    ("layout_showtoplayer", 0x1401A36D3, "imm", STOCK, PLAYERS, True, "GScr showToPlayer: entity < 18 is a player"),
-    ("layout_snapshot_players", 0x14023D737, "imm", STOCK, PLAYERS, True, "snapshot: entities from 18 up are not players"),
+    # 66 83 /7 ib compares 16-bit ax with a SIGN-extended imm8: 128 has no byte form, but imm16 (66 3D iw) is
+    # the same length. The branch keeps its meaning; entity numbers never reach 0x8000.
+    ("layout_missile_player_1", 0x14016FC6D, "raw", "6683f812", "663d8000", True, "missile trace: hit entity < 18 is a player"),
+    ("layout_missile_player_2", 0x1401700A0, "raw", "6683f812", "663d8000", True, "missile trace: hit entity < 18 is a player"),
+    ("layout_missile_player_3", 0x14017032A, "raw", "6683f812", "663d8000", True, "missile trace: hit entity < 18 is a player"),
+    ("layout_pmove_player", 0x140095F5B, "raw", "6683f812", "663d8000", True, "pmove trace: hit entity < 18 is a player"),
+    ("layout_showtoplayer", 0x1401A36D3, "raw", "8338127c0a", "83387f7e0a", True, "GScr showToPlayer: entity < 18 is a player"),
+    ("layout_snapshot_players", 0x14023D737, "raw", "833a127c31", "833a7f7e31", True, "snapshot: entities from 18 up are not players"),
 
     # script / client-number bounds (dual: in the stock layout entities 18+ are not clients)
-    ("bound_scr_spectate_client", 0x1401639C9, "imm", STOCK, PLAYERS, True, "client field setter: clientnum + 1 <= 18"),
-    ("bound_scr_clientnum_le", 0x14017EFC0, "imm", STOCK, PLAYERS, True, "GSC builtin: clientnum <= 18"),
     ("bound_scr_clientnum_lt", 0x140198C6D, "imm", STOCK - 1, PLAYERS - 1, True, "GSC builtin: clientnum <= 17"),
     ("bound_spectator_client", 0x14019581B, "imm", STOCK - 1, PLAYERS - 1, True, "follow/spectate target clientnum <= 17"),
     ("bound_scr_isclientnum", 0x1401A4B5D, "imm", STOCK - 1, PLAYERS - 1, True, "GSC builtin: argument <= 17"),
 
-    # bounds over arrays that are now 32 rows in every layout
-    ("bound_archive_gclient_write", 0x14018CEE4, "imm", STOCK, PLAYERS, False, "archive: gclient index + 1 <= 18"),
-    ("bound_archive_gclient_read", 0x14018D293, "imm", STOCK, PLAYERS, False, "archive: gclient index <= 18"),
-    ("bound_bg_clientinfo", 0x140090814, "imm", STOCK, PLAYERS, False, "BG: clientinfo[clientNum] only for clientNum < 18"),
+    # bounds over arrays that are now 128 rows in every layout. An imm8 compare against 128 keeps its length by
+    # testing count - 1 and flipping the branch one step (jb -> jbe, jge -> jg, jl -> jle: same set for the
+    # non-negative entity / client numbers these guard).
+    ("bound_bg_clientinfo", 0x140090814, "raw", "4183f9127d46", "4183f97f7f46", False, "BG: clientinfo[clientNum] only for clientNum < 18"),
     ("loop_bgs_clientinfo_free", 0x14019CBB9, "imm", STOCK, PLAYERS, False, "free each clientinfo's anim tree: 18 rows"),
     ("loop_bgs_clientinfo_shutdown", 0x14019F462, "imm", STOCK, PLAYERS, False, "ShutdownGame: each clientinfo's anim tree: 18 rows"),
-    ("loop_gclients_session", 0x1401A5731, "imm", STOCK, PLAYERS, False, "for each level.clients[18] connected: .."),
-    ("loop_nonpvs_players", 0x140196BC9, "imm", STOCK, PLAYERS, False, "G_GetNonPVSPlayerInfo: 18 players"),
-    # (n % 18) by a multiply -> (n & 31): mov eax,0x38e38e39 / imul ecx / sar edx,2 / mov eax,edx / shr eax,0x1f /
-    # add edx,eax / lea eax,[rdx+rdx*8] / add eax,eax / sub ecx,eax  ->  and ecx,0x1f + nops. n is never negative.
+    ("loop_gclients_session", 0x1401A5731, "raw", "83fb127cda", "83fb7f7eda", False, "for each level.clients[18] connected: .."),
+    ("loop_nonpvs_players", 0x140196BC9, "raw", "83ff127c92", "83ff7f7e92", False, "G_GetNonPVSPlayerInfo: 18 players"),
+    # (n % 18) by a multiply -> (n & 127): mov eax,0x38e38e39 / imul ecx / sar edx,2 / mov eax,edx / shr eax,0x1f /
+    # add edx,eax / lea eax,[rdx+rdx*8] / add eax,eax / sub ecx,eax  ->  and ecx,0x7f + nops. n is never negative.
     ("loop_nonpvs_players_modulo", 0x140196B64, "raw",
      "b8398ee338f7e9c1fa028bc2c1e81f03d08d04d203c02bc8",
-     "83e11f" + "0f1f8000000000" * 3, False,
-     "G_GetNonPVSPlayerInfo: (start + i) % 18 -> % 32"),
+     "83e17f" + "0f1f8000000000" * 3, False,
+     "G_GetNonPVSPlayerInfo: (start + i) % 18 -> % 128"),
 
     # host migration: per-client tables of 18 (0x14650B7D0..) - a server with more slots never migrates (as x86)
     ("migration_never_start", 0x14023CD50, "raw", "40534883ec", "jmp:0x14023AEF0", True,
@@ -285,7 +382,7 @@ PATCHES = [
 SNAP_ENTITIES = 0x300                   # snapshot_t::entities[768] (entityState_s 0x100) at snapshot + 0x3130
 SNAP_CLIENTS_AT = 0x33130               # snapshot_t::clients[18] (clientState_s 0x7C) right after them
 CLIENTSTATE = 0x7C
-# 32 clientStates fit where 18 were by giving up the last 7 entity slots: clients start at 0x3130 + 761 * 0x100
+# 128 clientStates fit where 18 were by giving up the last 54 entity slots: clients start at 0x3130 + 714 * 0x100
 SNAP_ENTITIES_OURS = SNAP_ENTITIES - -(-(PLAYERS - STOCK) * CLIENTSTATE // 0x100)
 SNAP_CLIENTS_OURS = 0x3130 + SNAP_ENTITIES_OURS * 0x100
 assert SNAP_CLIENTS_OURS + PLAYERS * CLIENTSTATE <= SNAP_CLIENTS_AT + STOCK * CLIENTSTATE
@@ -313,14 +410,16 @@ PATCHES += [
     ("snap_clients_read_1", 0x1400EA904, "disp", SNAP_CLIENTS_AT, SNAP_CLIENTS_OURS, False, "CG: snap->clients[i].clientIndex"),
     ("snap_clients_read_2", 0x1400EA947, "disp", SNAP_CLIENTS_AT, SNAP_CLIENTS_OURS, False, "CG: snap->clients[i].clientIndex"),
 
-    # client numbers bounded by 17/18 in front of an array that has 32 rows now (every layout)
+    # client numbers bounded by 17/18 in front of an array that has 128 rows now (every layout)
     ("cl_gamestate_clientnum", 0x140100117, "imm", STOCK - 1, PLAYERS - 1, False, "CL_ParseGamestate: clientNum <= 17"),
+    ("skel_memory_size", 0x1401014A3, "imm", SKEL_STOCK - 16, SKEL_BYTES - 16, False, "CL_AllocSkelMemory: what fits"),
+    ("skel_memory_size_2", 0x14010151D, "imm", SKEL_STOCK - 16, SKEL_BYTES - 16, False, "... and the same test inlined"),
     ("cl_snapshot_clientnum", 0x140100529, "imm", STOCK - 1, PLAYERS - 1, False, "CL_ParseSnapshot: client number <= 17 (else drop)"),
     ("cg_obituary_target", 0x1400AF094, "imm", STOCK - 1, PLAYERS - 1, False, "CG_Obituary: target <= 17 (else Com_Error)"),
     ("cg_obituary_attacker", 0x1400AF104, "imm", STOCK - 1, PLAYERS - 1, False, "CG_Obituary: attacker <= 17 has a clientinfo"),
     ("cg_event_clientnum", 0x1400ACFFC, "imm", STOCK - 1, PLAYERS - 1, False, "cg: clientNum clamped to <= 17 before clientinfo[]"),
     ("cg_clientinfo_bound", 0x1400B1B7F, "imm", STOCK - 1, PLAYERS - 1, False, "cg: clientinfo[n] for n <= 17"),
-    ("cg_crosshair_owner", 0x1400D22BD, "imm", STOCK, PLAYERS - 1, False, "cg: clientinfo[n] for n <= 18 (jg) -> n <= 31"),
+    ("cg_crosshair_owner", 0x1400D22BD, "imm", STOCK, PLAYERS - 1, False, "cg: clientinfo[n] for n <= 18 (jg) -> n <= 127"),
     ("cg_clientinfo_bound_2", 0x1400D516D, "imm", STOCK - 1, PLAYERS - 1, False, "cg: clientinfo[clientNum] fields for clientNum <= 17"),
     ("cg_scores_clientnum", 0x1400E8482, "imm", STOCK - 1, PLAYERS - 1, False, "CG_ParseScores: score row clientNum <= 17"),
     ("cg_scores_count", 0x1400E8338, "imm", STOCK, PLAYERS, False, "scores: numScores capped at 18"),
@@ -332,36 +431,38 @@ PATCHES += [
 
     ("overhead_name_fade_memset", 0x1400D0D49, "imm", STOCK * OVERHEAD_FADE, PLAYERS * OVERHEAD_FADE, False, "memset(overhead name fade)"),
 
-    # the compass actor table: players 0..31, corpses 32..39 (the client's own table, every layout)
+    # the snapshot's list of players: "the next one" is one bit, a gap is the number itself in 5 bits. Above 32 slots
+    # it needs more, on both sides; up to 32 the width stays, so older builds and stock ones read it.
+    ("cl_snapshot_index_bits", 0x140100519, "imm", 5, INDEX_BITS, True, "CL_ParsePacketClients: MSG_ReadEntityIndex(5 bits)"),
+    ("sv_archive_index_bits_1", 0x14023E5D4, "imm", 5, INDEX_BITS, True, "archived snapshot: MSG_ReadEntityIndex(5 bits)"),
+    ("sv_archive_index_bits_2", 0x14023EB2E, "imm", 5, INDEX_BITS, True, "archived snapshot: MSG_ReadEntityIndex(5 bits)"),
+    ("sv_snapshot_index_bits_gone", 0x140205FAC, "imm", 5, INDEX_BITS, True, "MSG_WriteDeltaClient: a player that left (5 bits)"),
+    ("sv_snapshot_index_bits", 0x140206003, "imm", 5, INDEX_BITS, True, "MSG_WriteDeltaClient: a player that changed (5 bits)"),
+] + [("netfield_client_%x" % va, va + 16, "bits", stock, INDEX_BITS + 1, True, "entityState: a player's number in %d bits" % stock)
+     for va, stock in NETFIELD_CLIENTS] + [
+
+    # the compass actor table: players 0..127, corpses 128..135 (the client's own table, every layout)
     ("compass_memset", 0x1400CCDAD, "imm", COMPASS_STOCK * COMPASS_ACTOR, COMPASS_ACTORS * COMPASS_ACTOR, False, "compass: memset(actors)"),
     ("compass_loop_all_1", 0x1400B3EC4, "imm", COMPASS_STOCK, COMPASS_ACTORS, False, "compass: for each of 26 actors"),
     ("compass_loop_all_2", 0x1400B4B7B, "imm", COMPASS_STOCK, COMPASS_ACTORS, False, "compass: for each of 26 actors"),
     ("compass_loop_players_1", 0x1400CD16A, "imm", STOCK, PLAYERS, False, "compass: for each of 18 player actors"),
-    ("compass_loop_players_2", 0x1400CDB57, "imm", STOCK, PLAYERS, False, "compass: for each of 18 players (actor + clientinfo)"),
-    ("compass_corpse_actor", 0x1400CE9C1, "disp", STOCK, PLAYERS, False, "compass: corpse actor = 18 + corpse slot"),
-    ("compass_player_actor_1", 0x1400CEA60, "imm", STOCK, PLAYERS, False, "compass: actor < 18 is a player"),
-    ("compass_player_actor_2", 0x1400CEAF9, "imm", STOCK, PLAYERS, False, "compass: actor < 18 is a player"),
+    ("compass_loop_players_2", 0x1400CDB57, "raw", "4183ff120f8ccffaffff", "4183ff7f0f8ecffaffff", False,
+     "compass: for each of 18 players (actor + clientinfo)"),
 ] + [("compass_stride_%x" % va, va, "imm", COMPASS_STOCK * COMPASS_ACTOR, COMPASS_ACTORS * COMPASS_ACTOR, False,
       "compass: localClientNum * sizeof(actors[26])")
      for va in (0x1400B3EB1, 0x1400B4B6D, 0x1400B5330, 0x1400CD153, 0x1400CD604, 0x1400CE991, 0x1400D004B)] + [
-    ("compass_stride_n_%x" % va, va, "imm", COMPASS_STOCK, COMPASS_ACTORS, False, "compass: localClientNum * 26 + actor")
-     for va in (0x1400CCF47, 0x1400CEA12, 0x1400CEBA6)] + [
 
-    # entity layout on the client (dual: back to stock on a server without iw4x32): players < 32, corpses 36..43
-    ("cl_layout_player_1", 0x1400C1B08, "imm", STOCK, PLAYERS, True, "cg: entnum < 18 is a player (cmovl)"),
-    ("cl_layout_eye_1", 0x1400C21B3, "imm", STOCK, PLAYERS, True, "cg entity eye position: entnum < 18 adds view height"),
-    ("cl_layout_eye_2", 0x1400C22BE, "imm", STOCK, PLAYERS, True, "cg entity eye position: entnum < 18 adds view height"),
-    ("cl_layout_compass_player", 0x1400CE912, "imm", STOCK, PLAYERS, True, "compass: snapshot entity < 18 is a player"),
-    ("cl_layout_crosshair_hit", 0x1400D25D2, "imm", STOCK, PLAYERS, True, "cg crosshair trace: hit entity < 18 is a player"),
-    ("cl_layout_event_player", 0x1400D32D9, "imm", STOCK, PLAYERS, True, "cg event: entity < 18 is a player"),
+    # entity layout on the client (dual: back to stock on a server without iw4x32): players < 128, corpses 132..139
+    ("cl_layout_eye_1", 0x1400C21B3, "raw", "83fe127d53", "83fe7f7f53", True, "cg entity eye position: entnum < 18 adds view height"),
+    ("cl_layout_eye_2", 0x1400C22BE, "raw", "83fd120f8d06010000", "83fd7f0f8f06010000", True,
+     "cg entity eye position: entnum < 18 adds view height"),
+    ("cl_layout_compass_player", 0x1400CE912, "raw", "4183fb127d21", "4183fb7f7f21", True, "compass: snapshot entity < 18 is a player"),
+    ("cl_layout_event_player", 0x1400D32D9, "raw", "83bee8000000127c52", "83bee80000007f7e52", True, "cg event: entity < 18 is a player"),
     ("cl_layout_owner_player", 0x1400CEFDD, "imm", STOCK - 1, PLAYERS - 1, True, "cg: entity's client number <= 17"),
-    ("cl_layout_other_player", 0x1400E01F5, "imm", STOCK, PLAYERS, True, "cg: referenced entity < 18 is a player (skip)"),
+    ("cl_layout_other_player", 0x1400E01F5, "raw", "4183f8120f8c58070000", "4183f87f0f8e58070000", True,
+     "cg: referenced entity < 18 is a player (skip)"),
     # NOT layout: 0x1400C301A / 0x1400D2BA6 compare eType with ET_EVENTS (18), 0x1400ACF51 / 0x1400ACEB9 make
     # the event number from eType - 18, 0x14008A3E0 picks a name table by index < 18
-    ("cl_layout_corpse_1", 0x1400D3418, "imm", STOCK, CLONE_BASE, True, "corpseinfo[entnum - 18]"),
-    ("cl_layout_corpse_2", 0x1400DF9A4, "disp", -STOCK, -CLONE_BASE, True, "corpseinfo[entnum - 18]"),
-    ("cl_layout_corpse_3", 0x1400EA5A5, "imm", STOCK, CLONE_BASE, True, "corpseinfo[entnum - 18] (ET_PLAYER_CORPSE)"),
-    ("cl_layout_corpse_4", 0x1400EADB4, "imm", STOCK, CLONE_BASE, True, "corpseinfo[entnum - 18]"),
     ("cl_layout_body_clone_1", 0x1400B90EA, "disp", 0x4E5EEF, 0x4E5EEF + (CLONE_BASE - STOCK) * CG_ENTITY, True,
      "cg: own body clone &cg_entities[18] (+ idx)"),
     ("cl_layout_body_clone_2", 0x1400B9E85, "disp", 0x4E5154, 0x4E5154 + (CLONE_BASE - STOCK) * CG_ENTITY, True,
@@ -369,6 +470,11 @@ PATCHES += [
 ]
 
 # ---- hooks -----------------------------------------------------------------------------------------------------
+# The rows a length-preserving rewrite cannot carry (no imm8 form and no same-length branch flip: jbe needs
+# count + 1 = 129, cmovl a 32-bit immediate, the body-clone/compass/corpse arithmetic a constant past 127).
+# The stub compares or adds a DWORD the DLL keeps (IW4x32X64_LayoutConst_<name>) and replays what the hook
+# swallowed, so stock mode (cell = 18 / 26) reads exactly the stock instruction; iw4x32x64_layout.py writes
+# the stub bodies, pins the swallowed bytes against the image and checks the two forms' meanings.
 # (name, va, stock bytes the hook replaces, why). The component installs them; the generator pins the bytes.
 HOOKS = [
     ("free_entity_client_refs", 0x1401AB864, "803d", "G_FreeEntity: unrolled 18-client groundEntity reset -> loop over the layout's clients"),
@@ -389,6 +495,26 @@ HOOKS = [
     ("party_remove_member_2", 0x140238180, "call:0x140110F70", "PartyHost_RemoveMember(client): < 18 only"),
     ("party_remove_member_3", 0x14023A935, "call:0x140110F70", "PartyHost_RemoveMember(client): < 18 only"),
     ("party_remove_member_4", 0x14023C022, "call:0x140110F70", "PartyHost_RemoveMember(client): < 18 only"),
+    # the wide rows above (layout cells, IW4x32X64_LayoutConst_*): each stock byte string is the pinned pair the
+    # stub replays with the cell instead of the byte that cannot hold 128 / 132
+    ("layout_body_clone", 0x1401AC550, "8d42124863c8", "body clone entity = 18 + level.currentPlayerClone"),
+    ("layout_free_client_loop", 0x1401ABB0E, "4881ffb02e0000" + "7cba", "G_FreeEntity: client loop end &g_entities[18]"),
+    ("bound_scr_spectate_client", 0x1401639C9, "83fa12" + "7605", "client field setter: clientnum + 1 <= 18"),
+    ("bound_scr_clientnum_le", 0x14017EFC0, "83f812" + "7605", "GSC builtin: clientnum <= 18"),
+    ("bound_archive_gclient_write", 0x14018CEE4, "83fd12" + "76b5", "archive: gclient index + 1 <= 18"),
+    ("bound_archive_gclient_read", 0x14018D293, "83ff12" + "7614", "archive: gclient index <= 18"),
+    ("cl_layout_player_1", 0x1400C1B08, "4183fc12" + "410f4cdd", "cg: entnum < 18 is a player (cmovl)"),
+    ("cl_layout_crosshair_hit", 0x1400D25D2, "83fb12" + "0f838d010000", "cg crosshair trace: hit entity < 18 is a player"),
+    ("compass_corpse_actor", 0x1400CE9C1, "448d5912" + "4585db", "compass: corpse actor = 18 + corpse slot"),
+    ("compass_player_actor_1", 0x1400CEA60, "4183fb12" + "7d47", "compass: actor < 18 is a player"),
+    ("compass_player_actor_2", 0x1400CEAF9, "4183fb12" + "7d27", "compass: actor < 18 is a player"),
+    ("compass_stride_n_ccf47", 0x1400CCF47, "486bcb1a" + "4903ca", "compass: localClientNum * 26 + actor"),
+    ("compass_stride_n_cea12", 0x1400CEA12, "496bc41a" + "4d63c3", "compass: localClientNum * 26 + actor"),
+    ("compass_stride_n_ceba6", 0x1400CEBA6, "486bc81a" + "4183e03f", "compass: localClientNum * 26 + actor"),
+    ("cl_layout_corpse_1", 0x1400D3418, "4883e812" + "4869c848050000", "corpseinfo[entnum - 18]"),
+    ("cl_layout_corpse_2", 0x1400DF9A4, "488d41ee" + "4869f048050000", "corpseinfo[entnum - 18]"),
+    ("cl_layout_corpse_3", 0x1400EA5A5, "4883e812" + "4869c848050000", "corpseinfo[entnum - 18] (ET_PLAYER_CORPSE)"),
+    ("cl_layout_corpse_4", 0x1400EADB4, "4883e812" + "4869f848050000", "corpseinfo[entnum - 18]"),
 ]
 
 
@@ -486,6 +612,51 @@ def find_image(exe_arg):
 _DISASM = {}
 
 
+class _Mem:
+    __slots__ = ("base", "index", "scale", "disp")
+
+    def __init__(self, base, index, scale, disp):
+        self.base, self.index, self.scale, self.disp = base, index, scale, disp
+
+
+class _Op:
+    __slots__ = ("type", "reg", "imm", "mem")
+
+    def __init__(self, type_, reg, imm, mem):
+        self.type, self.reg, self.imm, self.mem = type_, reg, imm, mem
+
+
+class _Ins:
+    """what gen_x64_engine reads off a decoded instruction, and nothing else: capstone objects with
+    detail=True cost ~3 KB each, and holding ~800k of them (the whole .text) cost 2.5 GB - on this VM the
+    --check run got OOM-killed twice. These cost ~400 B and the tables are byte for byte the same."""
+    __slots__ = ("address", "size", "bytes", "mnemonic", "op_str", "operands",
+                 "disp_offset", "disp_size", "imm_offset", "imm_size", "regs_written")
+
+
+_MNEMONICS = {}
+
+
+def _compact(ins):
+    o = _Ins()
+    o.address = ins.address
+    o.size = ins.size
+    o.bytes = bytes(ins.bytes)
+    o.mnemonic = _MNEMONICS.setdefault(ins.mnemonic, ins.mnemonic)   # ~800 distinct: keep one str each
+    o.op_str = None                                # named error messages print the va, not the text
+    o.disp_offset, o.disp_size = ins.disp_offset, ins.disp_size
+    o.imm_offset, o.imm_size = ins.imm_offset, ins.imm_size
+    o.operands = tuple(
+        _Op(p.type, p.reg, p.imm if p.type == X86_OP_IMM else 0,
+            _Mem(p.mem.base, p.mem.index, p.mem.scale, p.mem.disp) if p.type == X86_OP_MEM else _ZERO_MEM)
+        for p in ins.operands)
+    o.regs_written = tuple(ins.regs_access()[1])
+    return o
+
+
+_ZERO_MEM = _Mem(0, 0, 0, 0)
+
+
 def disassemble(img):
     if img.sha256 in _DISASM:
         return _DISASM[img.sha256]
@@ -496,7 +667,8 @@ def disassemble(img):
     for b, e in funcs:
         code = img.read(b, e - b)
         if code:
-            out.extend(md.disasm(code, b))
+            out.extend(_compact(ins) for ins in md.disasm(code, b))   # compact per instruction: the capstone
+            # objects of a chunk die when the chunk is done, not at the end of the whole .text
     # leaf functions have no .pdata entry (SV_GameSendServerCommand is one): sweep the gaps between the listed
     # functions too, from each run of code after the int3 / nop padding, until the next listed function
     text = [sec for sec in img.sections if sec[0] == ".text"][0]
@@ -512,7 +684,7 @@ def disassemble(img):
             if k >= len(code):
                 break
             a += k
-            got = list(md.disasm(img.read(a, b - a), a))
+            got = [_compact(ins) for ins in md.disasm(img.read(a, b - a), a)]
             if not got:
                 a += 1
                 continue
@@ -676,7 +848,7 @@ def full_reg(ins, r):
     if r in _FULL:
         return _FULL[r]
     import capstone.x86 as X
-    name = ins.reg_name(r) or ""
+    name = _REG_NAMES[r] if r < len(_REG_NAMES) else ""
     legacy = {"a": "rax", "b": "rbx", "c": "rcx", "d": "rdx"}
     full = name
     if name.startswith("r") and name[1:2].isdigit():
@@ -757,13 +929,9 @@ def track_bases(img, insns):
             else:
                 base.pop(full, None)
         # anything else the instruction writes forgets its base
-        try:
-            _, written = ins.regs_access()
-            for w in written:
-                if w != dst:
-                    base.pop(full_reg(ins, w), None)
-        except Exception:
-            pass
+        for w in ins.regs_written:
+            if w != dst:
+                base.pop(full_reg(ins, w), None)
 
 
 def collect_folded(img, insns, regions):
@@ -842,8 +1010,107 @@ def collect_clamps(img):
     return out
 
 
+# Raw cmp pairs whose wide meaning must stay true: va -> the count it now cuts at. "imm16": a 16-bit cmp grows
+# its imm8 into an imm16 (same length, the branch untouched); the others compare count - 1 and flip the branch
+# one step, so they select the same set: jb -> jbe, jae -> ja, jl -> jle, jge -> jg. check_wide re-decodes our
+# bytes: the compare holds the count, the branch is the flip of the stock one, and its rel bytes are unchanged.
+WIDE_PAIRS = {
+    0x14016FC6D: PLAYERS, 0x1401700A0: PLAYERS, 0x14017032A: PLAYERS, 0x140095F5B: PLAYERS,
+    0x1401A36D3: PLAYERS, 0x14023D737: PLAYERS, 0x1401A5731: PLAYERS, 0x140196BC9: PLAYERS,
+    0x1400CDB57: PLAYERS, 0x1400D32D9: PLAYERS, 0x1400E01F5: PLAYERS, 0x140090814: PLAYERS,
+    0x1400C21B3: PLAYERS, 0x1400C22BE: PLAYERS, 0x1400CE912: PLAYERS,
+}
+FLIP_MEANING = {"jae": "ja", "jb": "jbe", "jl": "jle", "jge": "jg"}
+
+
+def check_wide(img, patches, bad):
+    by_va = {r[0][1]: r[0] for r in patches if r[0][2] == "raw"}   # patches rows are (row, stock, ours)
+    for va, count in sorted(WIDE_PAIRS.items()):
+        row = by_va.get(va)
+        if row is None:
+            bad.append("%#x (WIDE_PAIRS): no raw row carries it any more" % va)
+            continue
+        old, new = bytes.fromhex(row[3]), bytes.fromhex(row[4])
+        if img.read(va, len(old)) != old:
+            continue                                    # encode_patch names the stock bytes already
+        md = Cs(CS_ARCH_X86, CS_MODE_64)
+        md.detail = True
+        oi = next(md.disasm(img.read(va, 16), va), None)
+        ours = list(md.disasm(new, va))
+        if not ours or ours[0].mnemonic != "cmp":
+            bad.append("wide %s @%#x: our bytes are not a cmp" % (row[0], va))
+            continue
+        want = count if len(old) == 4 and bytes(old[:2]) == b"\x66\x83" else count - 1
+        if len(ours[0].operands) < 2 or ours[0].operands[1].type != X86_OP_IMM or ours[0].operands[1].imm != want:
+            bad.append("wide %s @%#x: the compare is not against %#x (%s %s)" % (row[0], va, want, ours[0].mnemonic, ours[0].op_str))
+            continue
+        if len(old) == 4:
+            continue                                    # imm16: the branch is not part of the row
+        ob = next(md.disasm(img.read(va + oi.size, 8), va + oi.size), None)
+        if ob is None or not ob.mnemonic.startswith("j") or ob.mnemonic == "jmp":
+            bad.append("wide %s @%#x: the stock bytes are not followed by a conditional branch" % (row[0], va))
+            continue
+        if len(ours) < 2 or ours[1].mnemonic != FLIP_MEANING.get(ob.mnemonic):
+            bad.append("wide %s @%#x: %s did not become %s" % (row[0], va, ob.mnemonic, FLIP_MEANING.get(ob.mnemonic)))
+            continue
+        # the row keeps its length, the branch opcode flips one step and its rel byte(s) ride along verbatim:
+        # decode both and compare what they jump by (a jcc's imm operand is its absolute target).
+        ob_rel = ob.operands[0].imm - (ob.address + ob.size)
+        our_rel = ours[1].operands[0].imm - (ours[1].address + ours[1].size)
+        if ours[1].size != ob.size or our_rel != ob_rel:
+            bad.append("wide %s @%#x: the branch rel changed - the target moved" % (row[0], va))
+
+
+# The rows whose wide value no instruction can hold: (hook name -> stock value, wide value). The stub behind
+# the hook compares / adds the DLL's IW4x32X64_LayoutConst cell and replays the pinned instruction, so the
+# image must hold the STOCK value and both must be what the layout says. A row that vanishes (or a stock byte
+# that is not its count) is refused here.
+WIDE_ROWS = {
+    "layout_body_clone": (STOCK, CLONE_BASE),
+    "layout_free_client_loop": (_ent(STOCK), _ent(PLAYERS)),
+    "bound_scr_spectate_client": (STOCK, PLAYERS),
+    "bound_scr_clientnum_le": (STOCK, PLAYERS),
+    "bound_archive_gclient_write": (STOCK, PLAYERS),
+    "bound_archive_gclient_read": (STOCK, PLAYERS),
+    "cl_layout_player_1": (STOCK, PLAYERS),
+    "cl_layout_crosshair_hit": (STOCK, PLAYERS),
+    "compass_corpse_actor": (STOCK, PLAYERS),
+    "compass_player_actor_1": (STOCK, PLAYERS),
+    "compass_player_actor_2": (STOCK, PLAYERS),
+    "compass_stride_n_ccf47": (COMPASS_STOCK, COMPASS_ACTORS),
+    "compass_stride_n_cea12": (COMPASS_STOCK, COMPASS_ACTORS),
+    "compass_stride_n_ceba6": (COMPASS_STOCK, COMPASS_ACTORS),
+    "cl_layout_corpse_1": (STOCK, CLONE_BASE),
+    "cl_layout_corpse_2": (STOCK, CLONE_BASE),
+    "cl_layout_corpse_3": (STOCK, CLONE_BASE),
+    "cl_layout_corpse_4": (STOCK, CLONE_BASE),
+}
+
+
+def check_wide_rows(img, hooks, bad):
+    by_name = {h[0]: h for h in hooks}
+    for name, (stock, wide) in sorted(WIDE_ROWS.items()):
+        if wide <= stock:
+            bad.append("wide row %s: wide value %d is not above stock %d" % (name, wide, stock))
+        h = by_name.get(name)
+        if h is None:
+            bad.append("wide row %s: no hook carries it any more" % name)
+            continue
+        ins = one(img, h[1])
+        imms = [op.imm for op in ins.operands if op.type == X86_OP_IMM]
+        have = imms[0] if imms else (ins.disp if ins.disp_size else None)
+        if have not in (stock, -stock):
+            bad.append("wide row %s @%#x: the pinned %s %s does not hold the stock count %d" %
+                       (name, h[1], ins.mnemonic, ins.op_str, stock))
+
+
 def encode_patch(img, row):
     name, va, kind, stock, ours, dual, why = row
+    if kind == "bits":                                          # the width in a netfield record
+        got = img.read(va, 4)
+        if got != struct.pack("<i", stock):
+            raise ValueError("%s @%#x: %d bits expected, the image has %s" % (name, va, stock, got))
+        return got, struct.pack("<i", ours), types.SimpleNamespace(mnemonic="netfield", op_str=name, address=va, size=4)
     ins = one(img, va)
     raw = bytearray(ins.bytes)
     if kind == "raw":
@@ -880,8 +1147,191 @@ def encode_patch(img, row):
     return bytes(raw), bytes(new), ins
 
 
+_RIP_REFS = {}    # image sha256 -> every address the image's rip-relative operands reach
+
+
+def rip_refs(img):
+    """the image's own proof of the globals it references: one build of the set of rip-operand targets
+    (disassemble() is cached, so this only costs the walk; the set holds plain ints)"""
+    if img.sha256 not in _RIP_REFS:
+        refs = set()
+        for ins in disassemble(img):
+            for op in ins.operands:
+                if op.type == X86_OP_MEM and op.mem.base == X86_REG_RIP:
+                    refs.add(ins.address + ins.size + op.mem.disp)
+        _RIP_REFS[img.sha256] = refs
+    return _RIP_REFS[img.sha256]
+
+
+def survey_targets(img, t, bad, tname):
+    """the addresses this survey row's sites reach IN THE IMAGE: each site's recorded instruction bytes must sit
+    at its va (different bytes there = the survey is stale for this build - refused, naming what the image
+    points at), and the [rip + d] / [base + idx + d] / folded operand decodes to the data address. A 'field'
+    row ([reg + d] on a struct-pointer parameter) decodes through its struct base - PROVEN in the image, not
+    trusted from the file: some rip operand of the image must reach the recorded struct_va. 'imm' rows carry
+    no image-side address and are skipped (check_x64_tables.py pins those against the json)."""
+    if tname in _SELFTEST_SITES:
+        return _SELFTEST_SITES[tname]
+    out = []
+    for s in list(t.get("sites") or []) + list(t.get("bounds") or []):
+        form = s.get("form")
+        if form not in ("rip", "rva", "folded", "field"):
+            continue
+        try:
+            va = int(s["va"], 16)
+            ins = bytes.fromhex(s["bytes"])
+            at = int(s["disp_at"])
+            if not 0 < at or at + 4 > len(ins):
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            bad.append("reference table %s site %s: unreadable va / bytes / disp_at" % (tname, s.get("va")))
+            continue
+        got = img.read(va, len(ins))
+        if got != ins:
+            bad.append("reference table %s site %s: stale - the image holds %s there, the json says %s"
+                       % (tname, s.get("va"), got.hex() if got else "nothing", ins.hex()))
+            continue
+        d = struct.unpack_from("<i", ins, at)[0]
+        if form == "field":
+            sva = s.get("struct_va") or (t.get("struct") or {}).get("va")
+            try:
+                sva = int(sva, 16)
+            except (TypeError, ValueError):
+                bad.append("reference table %s site %s: field form with no readable struct_va" % (tname, s.get("va")))
+                continue
+            if s.get("struct_va") and (t.get("struct") or {}).get("va") and int(t["struct"]["va"], 16) != sva:
+                bad.append("reference table %s site %s: struct_va %#x, the row's struct says %s"
+                           % (tname, s.get("va"), sva, t["struct"]["va"]))
+                continue
+            if sva not in rip_refs(img):
+                bad.append("reference table %s site %s: field form on %#x, but no rip operand of the image "
+                           "reaches that struct - stale base?" % (tname, s.get("va"), sva))
+                continue
+            out.append(sva + d)
+        elif form == "rip":
+            out.append(va + len(ins) + d)
+        elif form == "rva":
+            out.append(img.base + (d & 0xFFFFFFFF))
+        else:
+            a = s.get("anchor") or {}
+            try:
+                ava, abytes, aat = int(a["va"], 16), bytes.fromhex(a["bytes"]), int(a["disp_at"])
+                if not 0 < aat or aat + 4 > len(abytes):
+                    raise ValueError
+            except (KeyError, TypeError, ValueError):
+                bad.append("reference table %s site %s: folded site needs a readable anchor" % (tname, s.get("va")))
+                continue
+            agot = img.read(ava, len(abytes))
+            if agot != abytes:
+                bad.append("reference table %s site %s: stale - the anchor %s bytes are not in the image"
+                           % (tname, s.get("va"), a.get("va")))
+                continue
+            out.append(ava + len(abytes) + struct.unpack_from("<i", abytes, aat)[0] + d)
+    _SELFTEST_SITES[tname] = out
+    return out
+
+
+def check_reference(img, bad):
+    """Cross-check these tables against the stock survey iw4x32/reference/x64_engine_tables.json: the same
+    pinned image, all 16 tables named, and for every one of them the range COLLECTED FROM THE IMAGE - the
+    addresses the survey's recorded sites decode to there. Each table is either covered by a region holding
+    its image range, or left stock by a named decision: rows of 18 a wide server never fills
+    (MIGRATION_ROWS), or 8 rows that stay in place outside every moved region (IN_PLACE, their sites left
+    untouched except INPLACE_NAMED). A json whose va no longer matches what the image gives is refused."""
+    try:
+        ref = json.load(open(JSON_REF, encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        bad.append("reference json: %s" % e)
+        return
+    image = ref.get("image") or {}
+    if image.get("sha256") != IMAGE_SHA256:
+        bad.append("reference json: image sha256 %s, the generator pins %s" % (image.get("sha256"), IMAGE_SHA256))
+        return
+    tables = ref.get("tables") or []
+    names = {t.get("name") for t in tables}
+    for gone in sorted(set(COVERAGE) - names):
+        bad.append("reference json: table %s is no longer in it - the survey changed" % gone)
+    for new in sorted(names - set(COVERAGE)):
+        bad.append("reference json: table %s has no coverage row here - name its region or its stock decision" % new)
+    regions = {r[0]: r for r in REGIONS}
+    patch_names = {p[0] for p in PATCHES}
+    row_at = {}
+    for r in PATCHES:
+        if r[2] != "raw":
+            row_at.setdefault(r[1], "patch " + r[0])          # a disp/imm row rewrites the instruction here
+    for name, va, stock, why in HOOKS:
+        n = 5 if stock.startswith("call:") else len(stock) // 2
+        for k in range(va, va + max(n, 1)):
+            row_at.setdefault(k, "hook " + name)              # the hook swallows these bytes
+    for tname, region in sorted(COVERAGE.items()):
+        t = next((x for x in tables if x.get("name") == tname), None)
+        if t is None:
+            continue                                          # the diff above already named it
+        try:
+            lo = int(t["va"], 16)
+            hi = lo + int(t["element_size"], 16) * int(t["count"])
+            if int(t["total_bytes"], 16) != hi - lo:
+                bad.append("reference table %s: total_bytes is not element_size * count" % tname)
+                continue
+        except (KeyError, TypeError, ValueError):
+            bad.append("reference table %s: unreadable va / element_size / count" % tname)
+            continue
+        targets = survey_targets(img, t, bad, tname)
+        if targets:
+            miss = sorted(a for a in targets if not lo <= a < hi)
+            if miss:
+                bad.append("reference table %s: stale - %d of %d site addresses the IMAGE decodes (%#x..) are "
+                           "outside the row's %#x..%#x"
+                           % (tname, len(miss), len(targets), miss[0], lo, hi))
+                continue
+        elif not bad:
+            bad.append("reference table %s: no site of it decodes in the image - stale survey row?" % tname)
+            continue
+        if region is None:
+            for row in MIGRATION_ROWS:
+                if row not in patch_names:
+                    bad.append("reference table %s: stays stock (%d rows) and needs patch %s to stay in" %
+                               (tname, t["count"], row))
+            continue
+        if region == IN_PLACE:
+            for rname, rlo, rsize, rnew, rexp, rwhy in REGIONS:
+                if lo < rlo + rsize and rlo < hi:      # the row overlaps the moved bytes
+                    bad.append("reference table %s: decided to stay in place, but region %s (%#x + %#x) moves "
+                               "bytes of it (%#x..%#x) - a moved table cannot stay put"
+                               % (tname, rname, rlo, rsize, lo, hi))
+            for s in list(t.get("sites") or []):
+                try:
+                    sva = int(s["va"], 16)
+                except (KeyError, TypeError, ValueError):
+                    continue
+                named = INPLACE_NAMED.get(sva)
+                if named:
+                    if named not in patch_names:
+                        bad.append("reference table %s site %#x: named %s, that patch row is gone"
+                                   % (tname, sva, named))
+                    elif row_at.get(sva) != "patch " + named:
+                        bad.append("reference table %s site %#x: named %s, but no row sits there any more"
+                                   % (tname, sva, named))
+                    continue
+                if sva in row_at:
+                    bad.append("reference table %s site %#x: decided to stay in place, but %s rewrites it"
+                               % (tname, sva, row_at[sva]))
+            continue
+        r = regions.get(region)
+        if r is None:
+            bad.append("reference table %s: region %r is gone - nothing moves or grows it any more" % (tname, region))
+            continue
+        if not (r[1] <= lo and hi <= r[1] + r[2]):
+            bad.append("reference table %s: %#x..%#x is not inside region %s (%#x + %#x) - stale address?"
+                       % (tname, lo, hi, region, r[1], r[2]))
+
+
 def build(img):
     bad = []
+    if list(PROFILES) != sorted(set(PROFILES)) or PROFILES[-1] != PLAYERS or PROFILES[0] <= STOCK:
+        bad.append("profiles %s: strictly above %d, and the last one must be PLAYERS = %d" %
+                   (", ".join(str(p) for p in PROFILES), STOCK, PLAYERS))
+    check_reference(img, bad)
     insns = disassemble(img)
     ops = collect_operands(img, insns, REGIONS, bad)
     try:
@@ -909,6 +1359,10 @@ def build(img):
         bad.append(str(e))
         clamps = []
     patches = []
+    try:
+        check_netfields(img)
+    except ValueError as e:
+        bad.append(str(e))
     for row in PATCHES:
         try:
             old, new, ins = encode_patch(img, row)
@@ -935,6 +1389,8 @@ def build(img):
     folded = collect_folded(img, insns, REGIONS)
     if len(folded) != FOLDED_EXPECT:
         bad.append("folded operands: %d in the image, the table expects %d" % (len(folded), FOLDED_EXPECT))
+    check_wide(img, patches, bad)
+    check_wide_rows(img, hooks, bad)
     inner = collect_inner(img, insns, REGIONS, bad)
     collect_start_ends(img, insns, REGIONS, bad)
     spans += [(f[0] + f[2], f[0] + f[2] + 4, "inner %#x" % f[0]) for f in inner]
@@ -977,17 +1433,24 @@ def render(img, ops, pc, hooks):
     w("namespace IW4x32X64")
     w("{")
     w("  inline constexpr std::uint64_t IMAGE_BASE = 0x%XULL;" % IMAGE_BASE)
-    w("  inline constexpr int PLAYERS = %d;" % PLAYERS)
+    w("  inline constexpr int PLAYERS = %d;  // the arrays' row count: the largest profile" % PLAYERS)
+    w("  inline constexpr int PROFILES[] = {%s};  // slot profiles, the smallest >= sv_maxclients is the live layout"
+      % ", ".join(str(p) for p in PROFILES))
     w("  inline constexpr int STOCK_PLAYERS = %d;" % STOCK)
     w("  inline constexpr int CLONE_BASE = %d;" % CLONE_BASE)
     w("  inline constexpr int NUM_ENTITIES = %d;" % NUM_ENT)
+    w("  inline constexpr std::uint64_t ENTITY_STRIDE = 0x%X;  // sizeof(gentity_s): the row pitch of g_entities" % GENTITY)
+    w("  inline constexpr int STOCK_ACTORS = %d;  // stock compass actors: %d players + %d corpses" % (COMPASS_STOCK, STOCK, CLONES))
     w("")
     w("  // split = the stock offset where the grown bytes go (stockSize: at the end); what follows moves up by them")
     w("  struct Region { const char* name; std::uint64_t lo; std::uint32_t stockSize; std::uint32_t size; std::uint32_t split; };")
     w("  struct Operand { std::uint64_t va; std::uint8_t len; std::uint8_t dispAt; std::uint8_t rip; std::uint8_t region; std::int32_t disp; std::uint8_t end; std::uint64_t foldBase; };")
-    w("  struct Patch { const char* name; std::uint64_t va; std::uint8_t len; bool dual; std::uint8_t stock[32]; std::uint8_t ours[32]; };")
+    w("  struct Patch { const char* name; std::uint64_t va; std::uint8_t len; bool dual; std::uint8_t stock[32]; std::uint8_t ours[32]; std::uint8_t narrow[32]; };")
+    w("  // ours = the 128 layout, narrow = a dual site on a server of 19 to 32 slots (the layout of v3.0 to v3.6)")
+    w("  inline constexpr int NARROW_PLAYERS = %d;" % NARROW)
     w("  struct Clamp { std::uint64_t va; std::uint8_t len; std::uint8_t dispAt; std::int32_t disp; };")
     w("  struct HookSite { const char* name; std::uint64_t va; std::uint8_t len; std::uint8_t stock[32]; };")
+    w("  struct LayoutCell { const char* hook; std::uint64_t stock; std::uint64_t wide; std::uint64_t narrow; };")
     w("")
     w("  enum RegionId")
     w("  {")
@@ -1019,7 +1482,8 @@ def render(img, ops, pc, hooks):
     for row, old, new in patches:
         name, va, kind, stock, ours, dual, why = row
         w("    // %s" % why)
-        w('    {"%s", 0x%XULL, %d, %s, %s, %s},' % (name, va, len(old), "true" if dual else "false", cbytes(old), cbytes(new)))
+        w('    {"%s", 0x%XULL, %d, %s, %s, %s, %s},' % (name, va, len(old), "true" if dual else "false", cbytes(old), cbytes(new),
+                                                       cbytes(narrow_bytes(name, old, new)) if dual else "{}"))
     w("  };")
     w("")
     w("  // reads of a slot count by code that keeps 18 rows of its own: pointed at min(count, 18)")
@@ -1041,9 +1505,77 @@ def render(img, ops, pc, hooks):
     for name, va, b, why in hooks:
         w('    {"%s", 0x%XULL, %d, %s},' % (name, va, len(b), cbytes(b)))
     w("  };")
+    w("")
+    w("  // the counts behind the wide stubs of IW4x32X64.asm: the image-pinned stock/wide pair of every")
+    w("  // WIDE_ROWS hook (check_wide_rows pins the stock side against the image). Sorted by hook name:")
+    w("  // the DLL's Cells() pairs them by name in that order, and SetLayout() writes one per layout switch.")
+    w("  inline constexpr LayoutCell LAYOUT_CELLS[] =")
+    w("  {")
+    for name in sorted(WIDE_ROWS):
+        stock, wide = WIDE_ROWS[name]
+        w('    {"%s", 0x%XULL, 0x%XULL, 0x%XULL},' % (name, stock, wide, NARROW_CELLS.get(name, wide)))
+    w("  };")
     w("}")
     w("")
     return "\n".join(L)
+
+
+# A server of 19 to 32 slots keeps the entity layout every release since v3.0 has (player 0..31, bodies 36..43), so old
+# and new builds join each other there; above 32 slots the 128 layout applies. One row per dual site and stub cell that
+# knows an entity number: (offset, bytes, the 128 layout's value, this layout's).
+NARROW = 32
+NARROW_BASE = NARROW + SPARE
+NARROW_SITES = {
+    "layout_num_entities_level": (6, 4, NUM_ENT, NARROW_BASE + CLONES),
+    "layout_num_entities_locate": (1, 4, NUM_ENT, NARROW_BASE + CLONES),
+    "layout_free_reserved": (2, 4, NUM_ENT * GENTITY, (NARROW_BASE + CLONES) * GENTITY),
+    "layout_free_reserved_2": (2, 4, NUM_ENT * GENTITY, (NARROW_BASE + CLONES) * GENTITY),
+    "layout_missile_player_1": (2, 2, PLAYERS, NARROW),
+    "layout_missile_player_2": (2, 2, PLAYERS, NARROW),
+    "layout_missile_player_3": (2, 2, PLAYERS, NARROW),
+    "layout_pmove_player": (2, 2, PLAYERS, NARROW),
+    "layout_showtoplayer": (2, 1, PLAYERS - 1, NARROW - 1),
+    "layout_snapshot_players": (2, 1, PLAYERS - 1, NARROW - 1),
+    "bound_scr_clientnum_lt": (2, 1, PLAYERS - 1, NARROW - 1),
+    "bound_spectator_client": (2, 1, PLAYERS - 1, NARROW - 1),
+    "bound_scr_isclientnum": (2, 1, PLAYERS - 1, NARROW - 1),
+    "cl_layout_eye_1": (2, 1, PLAYERS - 1, NARROW - 1),
+    "cl_layout_eye_2": (2, 1, PLAYERS - 1, NARROW - 1),
+    "cl_layout_compass_player": (3, 1, PLAYERS - 1, NARROW - 1),
+    "cl_layout_event_player": (6, 1, PLAYERS - 1, NARROW - 1),
+    "cl_layout_owner_player": (2, 1, PLAYERS - 1, NARROW - 1),
+    "cl_layout_other_player": (3, 1, PLAYERS - 1, NARROW - 1),
+    "cl_layout_body_clone_1": None,              # the address of the first body's row: stock's plus the bodies' shift
+    "cl_layout_body_clone_2": None,
+    "cl_snapshot_index_bits": (1, 4, INDEX_BITS, 5), "sv_archive_index_bits_1": (1, 4, INDEX_BITS, 5),
+    "sv_archive_index_bits_2": (1, 4, INDEX_BITS, 5), "sv_snapshot_index_bits_gone": (2, 4, INDEX_BITS, 5),
+    "sv_snapshot_index_bits": (4, 4, INDEX_BITS, 5),
+    "migration_never_start": (), "migration_ignore_packets": (),   # no entity number in them
+}
+NARROW_SITES.update({"netfield_client_%x" % va: (0, 4, INDEX_BITS + 1, stock) for va, stock in NETFIELD_CLIENTS})
+NARROW_CELLS = {"bound_scr_clientnum_le": NARROW, "bound_scr_spectate_client": NARROW,
+                "cl_layout_corpse_1": NARROW_BASE, "cl_layout_corpse_2": NARROW_BASE, "cl_layout_corpse_3": NARROW_BASE,
+                "cl_layout_corpse_4": NARROW_BASE, "cl_layout_crosshair_hit": NARROW, "cl_layout_player_1": NARROW,
+                "layout_body_clone": NARROW_BASE, "layout_free_client_loop": NARROW * GENTITY}
+
+
+def narrow_bytes(name, old, new):
+    """our bytes of a dual site for a server of up to 32 slots"""
+    if name not in NARROW_SITES:
+        sys.exit("gen_x64_engine: dual site %s has no row in NARROW_SITES" % name)
+    row = NARROW_SITES[name]
+    if row == ():
+        return new
+    if row is None:
+        stock, wide = (struct.unpack_from("<i", b, 3)[0] for b in (old, new))
+        each, rest = divmod(wide - stock, CLONE_BASE - STOCK)
+        if rest or each <= 0:
+            sys.exit("gen_x64_engine: %s does not move by whole rows" % name)
+        return new[:3] + struct.pack("<i", stock + (NARROW_BASE - STOCK) * each) + new[7:]
+    at, size, wide, narrow = row
+    if int.from_bytes(new[at:at + size], "little") != wide:
+        sys.exit("gen_x64_engine: %s does not hold %d at byte %d" % (name, wide, at))
+    return new[:at] + narrow.to_bytes(size, "little") + new[at + size:]
 
 
 def generate(img):
@@ -1055,14 +1587,20 @@ def generate(img):
 
 def self_test(img):
     """plant one bad row of every kind; each must be refused"""
-    global REGIONS, PATCHES, HOOKS
+    global REGIONS, PATCHES, HOOKS, JSON_REF
     saved = (list(REGIONS), list(PATCHES), list(HOOKS))
     cases = []
 
     def case(label, mutate):
+        global JSON_REF
         REGIONS[:], PATCHES[:], HOOKS[:] = list(saved[0]), list(saved[1]), list(saved[2])
+        JSON_REF = saved_ref       # a plant that rewrites the reference reads the PRISTINE file, not the
+                                   # previous plant's temp copy - each case must fail for its own reason
+        globals()["PROFILES"] = saved_pf
+        _SELFTEST_SITES.clear()          # the collected survey addresses belong to the unmutated json
         SENTINELS[:] = saved_s
         CLAMPS[:] = saved_c
+        NETFIELD_CLIENTS[:] = saved_n
         RVA_REVIEWED.clear(); RVA_REVIEWED.update(saved_r)
         INNER_REVIEWED.clear(); INNER_REVIEWED.update(saved_i)
         OWNED.clear(); OWNED.update(saved_o)
@@ -1071,9 +1609,84 @@ def self_test(img):
         ops, patches, hooks, bad = build(img)
         cases.append((label, bool(bad), bad[:1]))
 
+    saved_n = list(NETFIELD_CLIENTS)
+
+    def netfield_missed():
+        # one of the entity tables still sends a player's number in 6 bits and nobody listed it
+        NETFIELD_CLIENTS.pop(0)
+
     def wrong_count():
         r = REGIONS[0]
         REGIONS[0] = r[:4] + (r[4] + 1,) + r[5:]
+
+    def wrong_slot_count():
+        # the dvar row claims the image registers maxclients with a default of 17, not 18: no
+        # length-preserving rewrite starts from there
+        p = PATCHES[0]
+        PATCHES[0] = p[:3] + (p[3] - 1,) + p[4:]
+
+    def missing_region():
+        # the survey names ui.player_names; without its region row nothing grows it and its operands are
+        # left pointing at the stock 18 rows while the loop patches walk 128
+        i = [r[0] for r in REGIONS].index("ui_player_names")
+        REGIONS.pop(i)
+
+    def stale_address():
+        # a migration row one byte late: the pinned bytes are not there any more
+        i = [p[0] for p in PATCHES].index("migration_never_start")
+        p = PATCHES[i]
+        PATCHES[i] = p[:1] + (p[1] + 1,) + p[2:]
+
+    def stale_reference():
+        # the json's corpse.info row one whole table late: the addresses the IMAGE decodes from the recorded
+        # sites fall outside it - what the image gives outranks the file, so the coverage step must refuse
+        global JSON_REF
+        ref = json.load(open(JSON_REF, encoding="utf-8"))
+        for t in ref["tables"]:
+            if t["name"] == "corpse.info":
+                t["va"] = "0x%X" % (int(t["va"], 16) + int(t["total_bytes"], 16))
+        JSON_REF = os.path.join(tempfile.gettempdir(), "iw4x32-selftest-reference.json")
+        with open(JSON_REF, "w", encoding="utf-8") as f:
+            json.dump(ref, f)
+
+    def wrong_profile():
+        # the last profile row must be the player count the arrays were sized for
+        globals()["PROFILES"] = (32, 64, 96)
+
+    def stale_struct_base():
+        # Session functions pass &g_serverSession as a parameter, so a field site decodes through the struct
+        # base: plant a base no rip operand of the image reaches - the file never outranks the image. Not
+        # +0x10 (the old plant): measured 2026-12-26 on the pinned image, two `lea r, [rip +]` reach
+        # g_serverSession + 0x10 (0x140241E98, 0x14024249A) and the shifted fields still land inside the row,
+        # so 16 bytes inside the SAME object is indistinguishable there. A stale survey carries a base that
+        # MOVED: walk past the struct (it is 0x760) and take the first address no operand of the image reaches.
+        global JSON_REF
+        ref = json.load(open(JSON_REF, encoding="utf-8"))
+        for t in ref["tables"]:
+            if t["name"] == "session.registered_users":
+                base = int(t["struct"]["va"], 16)
+                refs = rip_refs(img)
+                stale = next((base + d for d in range(0x800, 0x20000, 8) if base + d not in refs), None)
+                if stale is None:
+                    raise AssertionError("no unreachable base to plant near %#x - the survey row changed?" % base)
+                t["struct"]["va"] = "0x%X" % stale
+                for s in t["sites"]:
+                    s["struct_va"] = t["struct"]["va"]
+        JSON_REF = os.path.join(tempfile.gettempdir(), "iw4x32-selftest-reference.json")
+        with open(JSON_REF, "w", encoding="utf-8") as f:
+            json.dump(ref, f)
+
+    def field_row_moved():
+        # the registered_users row one element early: the field sites still decode at the (image-proven)
+        # struct base, and one of them now lands outside the recorded range
+        global JSON_REF
+        ref = json.load(open(JSON_REF, encoding="utf-8"))
+        for t in ref["tables"]:
+            if t["name"] == "session.registered_users":
+                t["va"] = "0x%X" % (int(t["va"], 16) + 8)
+        JSON_REF = os.path.join(tempfile.gettempdir(), "iw4x32-selftest-reference.json")
+        with open(JSON_REF, "w", encoding="utf-8") as f:
+            json.dump(ref, f)
 
     def wrong_stock_imm():
         p = PATCHES[0]
@@ -1126,21 +1739,42 @@ def self_test(img):
     def unreviewed_rva():
         RVA_REVIEWED.pop(0x14023DD22)
 
+    def wide_row_vanishes():
+        i = [h[0] for h in HOOKS].index("cl_layout_corpse_1")
+        HOOKS.pop(i)
+
+    def wide_pair_becomes_plain():
+        i = [p[1] for p in PATCHES].index(0x1401A36D3)   # a raw cmp pair that loses its flipped branch
+        p = PATCHES[i]
+        PATCHES[i] = p[:4] + (p[3][:4],) + p[5:]
+
     saved_s = list(SENTINELS)
     saved_c = list(CLAMPS)
+    saved_pf = PROFILES
+    saved_ref = JSON_REF
     saved_r = dict(RVA_REVIEWED)
     saved_i = dict(INNER_REVIEWED)
     saved_o = dict(OWNED)
     saved_sp = dict(SPLITS)
-    for label, fn in (("clamp target", wrong_clamp), ("sentinel distance", wrong_sentinel), ("operand count", wrong_count), ("imm stock value", wrong_stock_imm),
+    for label, fn in (("clamp target", wrong_clamp), ("sentinel distance", wrong_sentinel), ("operand count", wrong_count),
+                      ("wrong slot count", wrong_slot_count), ("missing region", missing_region), ("stale address", stale_address),
+                      ("stale table address", stale_reference),
+                      ("field struct base", stale_struct_base), ("field row moved", field_row_moved),
+                      ("profile ladder", wrong_profile), ("imm stock value", wrong_stock_imm),
                       ("raw stock bytes", wrong_raw), ("value too wide", too_wide), ("hook bytes", wrong_hook),
                       ("overlapping rows", overlap), ("moved region", wrong_region), ("unreviewed RVA", unreviewed_rva),
                       ("cg split offset", wrong_split), ("unreviewed inner", unreviewed_inner),
-                      ("missing OWNED", missing_owned), ("start-of-region end", unreviewed_start_end)):
+                      ("missing OWNED", missing_owned), ("start-of-region end", unreviewed_start_end),
+                      ("wide row dropped", wide_row_vanishes), ("wide pair truncated", wide_pair_becomes_plain),
+                      ("netfield missed", netfield_missed)):
         case(label, fn)
     REGIONS[:], PATCHES[:], HOOKS[:] = saved
+    globals()["PROFILES"] = saved_pf
+    JSON_REF = saved_ref
+    _SELFTEST_SITES.clear()
     SENTINELS[:] = saved_s
     CLAMPS[:] = saved_c
+    NETFIELD_CLIENTS[:] = saved_n
     RVA_REVIEWED.clear(); RVA_REVIEWED.update(saved_r)
     INNER_REVIEWED.clear(); INNER_REVIEWED.update(saved_i)
     OWNED.clear(); OWNED.update(saved_o)
@@ -1172,7 +1806,8 @@ def main():
         if have != text:
             print("gen_x64_engine --check: %s is not what the image gives - re-run the generator" % os.path.relpath(a.out, ROOT))
             return 1
-        print("gen_x64_engine --check: ok (%d operands, %d patches, %d clamps, %d hooks)" % (len(ops), len(patches[0]), len(patches[1]), len(hooks)))
+        print("gen_x64_engine --check: ok (%d operands, %d patches, %d clamps, %d hooks; %d reference tables "
+              "covered)" % (len(ops), len(patches[0]), len(patches[1]), len(hooks), len(COVERAGE)))
         return 0
     with open(a.out, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)

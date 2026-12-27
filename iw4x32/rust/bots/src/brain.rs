@@ -5,6 +5,7 @@
 
 use crate::ffi::{BotCmd, BotView, BUTTON_ATTACK, BUTTON_ADS, BUTTON_CROUCH, BUTTON_PRONE, BUTTON_RELOAD,
                  BUTTON_SPRINT, BUTTON_UP};
+use crate::scheduler::Scheduler;
 use crate::waypoints::{dist, Graph, Kind};
 
 pub const MAX_CLIENTS: usize = 2048;
@@ -46,7 +47,7 @@ pub struct Brain {
     bots: Vec<Bot>,
     pub trace: Option<TraceFn>,
     pub frame: u32,
-    pub slices: u32,
+    pub sched: Scheduler,
     pub stats: Stats,
 }
 
@@ -56,26 +57,33 @@ pub struct Stats { pub thinks: u64, pub heavy: u64, pub routes: u64, pub route_f
 impl Brain {
     /// Initializes a new Brain structure with default values for its internal components.
     pub fn new() -> Brain {
-        Brain { graph: None, bots: vec![Bot::default(); MAX_CLIENTS], trace: None, frame: 0, slices: 1,
-                stats: Stats::default() }
+        Brain { graph: None, bots: vec![Bot::default(); MAX_CLIENTS], trace: None, frame: 0,
+                sched: Scheduler::default(), stats: Stats::default() }
     }
 
     pub fn reset_bots(&mut self) { for b in self.bots.iter_mut() { *b = Bot::default(); } }
 
-    /// the frame number and how many frames one round of expensive thinks is spread over
+    /// the frame number and the live bot count: the frame-budget scheduler derives K from both plus the
+    /// measured µs per heavy think (see scheduler.rs)
     pub fn set_frame(&mut self, frame: u32, bot_count: u32) {
         self.frame = frame;
-        // 8 heavy thinks per frame at most: 64 bots -> every 8th frame, 1024 bots -> every 128th
-        self.slices = (bot_count.max(1) + 7) / 8;
+        self.sched.begin_frame(frame, bot_count);
     }
 
     pub fn is_heavy_frame(&self, client: i32) -> bool {
-        self.slices <= 1 || (client as u32 % self.slices) == (self.frame % self.slices)
+        self.sched.is_heavy(client)
     }
 
-    /// Determines the bot's next action by checking for enemies, executing combat logic, or navigating a
-    /// pre-calculated path.
+    /// Determines the bot's next action; a heavy slice's real cost feeds the frame-budget scheduler.
     pub fn think(&mut self, v: &BotView) -> BotCmd {
+        let heavy = self.is_heavy_frame(v.client);
+        if heavy { self.sched.begin_heavy(); }
+        let cmd = self.think_inner(v);
+        if heavy { self.sched.finish_heavy(); } // the whole expensive slice: traces, target pick and A*
+        cmd
+    }
+
+    fn think_inner(&mut self, v: &BotView) -> BotCmd {
         self.stats.thinks += 1;
         let c = v.client;
         if c < 0 || c as usize >= MAX_CLIENTS { return BotCmd::default(); }

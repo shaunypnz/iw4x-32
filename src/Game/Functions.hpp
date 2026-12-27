@@ -676,9 +676,10 @@ namespace Game
 
   constexpr std::size_t STATIC_MAX_LOCAL_CLIENTS = 1;
   constexpr std::size_t MAX_LOCAL_CLIENTS = 1;
-  // IW4x-32: 32 player slots. The server's per-client arrays in the image are moved to 32 rows
-  // (Components::IW4x32X64); the cgame's still have the stock 18 (STOCK_CLIENTS) until the client side moves them.
-  constexpr std::size_t MAX_CLIENTS = 32;
+  // IW4x-32: up to 128 player slots (profiles 32, 64, 96, 128 - gen_x64_engine.py). The per-client arrays in the
+  // image, server's and cgame's, are moved to PLAYERS rows (Components::IW4x32X64); 18 slots or fewer keep the
+  // stock layout (STOCK_CLIENTS). static_assert in IW4x32X64.cpp ties this to IW4x32X64::PLAYERS.
+  constexpr std::size_t MAX_CLIENTS = 128;
   constexpr std::size_t STOCK_CLIENTS = 18;
 
   constexpr auto MAX_CMD_BUFFER = 0x10000;

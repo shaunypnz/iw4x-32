@@ -38,12 +38,17 @@
 #include "Modules/Discord.hpp"
 #include "Modules/Discovery.hpp"
 #include "Modules/Download.hpp"
+// IW4x-32: the dvarflags command - the archive-flag audit PR-464 is one instance of
+#include "Modules/DvarFlags.hpp"
 #include "Modules/Elevators.hpp"
 #include "Modules/Events.hpp"
 #include "Modules/FastFiles.hpp"
 #include "Modules/Feed.hpp"
 // IW4x-32: the minimap dots at 32 players - a draw filter on Wide's seam, no address of its own.
 #include "Modules/Minimap.hpp"
+#include "Modules/IW4x32ScriptPool.hpp"
+#include "Modules/IW4x32Endon.hpp"
+#include "Modules/IW4x32Scoreboard.hpp"
 #include "Modules/IW4x32X64.hpp"
 #include "Modules/ForceUAV.hpp"
 // IW4x-32: the aimresponse command - PR-453's fourteen stick curves, measured.
@@ -167,6 +172,9 @@ namespace Components
     // IW4x-32: the grown player arrays and the slot-count sites, while every site is still stock - before any
     // other component hooks the image.
     Register(new IW4x32X64());
+    Register(new IW4x32ScriptPool()); // IW4x-32: before anything runs a script
+    Register(new IW4x32Endon());
+    Register(new IW4x32Scoreboard());
 
     // High priority
     //
@@ -177,6 +185,9 @@ namespace Components
     // Dvar::Dvar()).
     //
     Register(new Dvar());
+    // IW4x-32: the dvarflags audit. It reads the pool the component above made and changes no
+    // flag, so it can sit right next to it; its dvar lands on OnDvarInit like every other.
+    Register(new DvarFlags());
     Register(new Auth());
     Register(new Command());
     Register(new Exception());
@@ -373,6 +384,7 @@ namespace Components
 
     // IW4x-32: no component may have hooked over one of the engine-table sites.
     IW4x32X64::VerifyAfterLoad();
+    IW4x32ScriptPool::VerifyAfterLoad();
 
     Pregame = false;
   }

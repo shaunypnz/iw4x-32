@@ -1,4 +1,4 @@
-IW4x-32 v3.6-r5562 - Modern Warfare 2 (2009) multiplayer with up to 32 players instead of 18
+IW4x-32 v3.7-r5562 - Modern Warfare 2 (2009) multiplayer with up to 128 players instead of 18
 ==================================================================================
 
   WINDOWS:  double-click  IW4x-32.bat
@@ -10,9 +10,9 @@ That is all. The first time, it:
   3. installs IW4x-32 and puts an "IW4x-32" shortcut on your desktop
      (Linux: in your applications menu).
 After that the shortcut opens this menu - press a number, or wait 5 seconds:
-  [1] Play IW4x-32            IW4x-32 servers up to 32 players, and normal ones
+  [1] Play IW4x-32            IW4x-32 servers up to 128 players, and normal ones
   [2] Play vanilla IW4x       the official IW4x
-  [3] Host a 32-player server
+  [3] Host a server for 32, 64, 96 or 128 players
   [4] Host a normal IW4x server
   [5] Uninstall IW4x-32
   [6] Game crashed / stuck
@@ -26,7 +26,7 @@ WHAT IT IS
   own 64-bit game (iw4x.exe) in your MW2 folder, and that loads the iw4x.dll next to it.
   IW4x-32 installs only that dll; Steam's own iw4mp.exe is never touched, so Steam's Play
   button still starts plain MW2 - start IW4x-32 with its shortcut. Scoreboard, minimap,
-  kill feed, voice and killstreaks work for all 32 players, and normal 18-player IW4x
+  kill feed, voice and killstreaks work for all players (up to 128), and normal 18-player IW4x
   servers keep working. IW4x-32 servers show in the in-game server browser.
   The dll is made for one IW4x game file (its SHA-256 is pinned, every engine address in
   it is for that image). When IW4x brings a new one, IW4x-32 changes nothing and starts
@@ -59,7 +59,7 @@ GOOD TO KNOW
     Multiplayer" once from Steam first if you never have, so Steam sets that up.
   - Windows "protected your PC" message: More info -> Run anyway (the files are
     plain scripts; read them first if you like).
-  - Tested: the 32-player server and the client under Wine/Proton on Linux.
+  - Tested: servers with 32 and 128 players (most of them bots) and the client under Wine/Proton on Linux.
     The Windows client has not been tested by us yet - please report how it goes.
 
 IS IT SAFE?

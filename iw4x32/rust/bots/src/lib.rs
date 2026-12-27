@@ -6,6 +6,7 @@ pub mod brain;
 pub mod csv;
 pub mod embedded;
 pub mod ffi;
+pub mod scheduler;
 pub mod waypoints;
 
 use std::ffi::{c_char, CStr};
@@ -44,7 +45,7 @@ pub extern "C" fn iw4x32_bots_load_map(path: *const c_char) -> i32 {
         let p = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
         let g = csv::load_graph(&p).ok();
         let n = g.as_ref().map(|g| g.len() as i32).unwrap_or(0);
-        with(|b| { b.graph = g; b.reset_bots(); });
+        with(|b| { b.graph = g; b.reset_bots(); b.sched.reset_measurement(); });
         n
     }));
     r.unwrap_or(-1)
@@ -53,7 +54,7 @@ pub extern "C" fn iw4x32_bots_load_map(path: *const c_char) -> i32 {
 /// forget the graph and every bot (map end)
 #[no_mangle]
 pub extern "C" fn iw4x32_bots_reset() {
-    with(|b| { b.graph = None; b.reset_bots(); });
+    with(|b| { b.graph = None; b.reset_bots(); b.sched.reset_measurement(); });
 }
 
 /// load the map's waypoint graph from the blob packed into the DLL by build.rs (embedded/<map>_wp.csv).
@@ -66,7 +67,7 @@ pub extern "C" fn iw4x32_bots_load_map_embedded(map: *const c_char) -> i32 {
         let m = unsafe { CStr::from_ptr(map) }.to_string_lossy().into_owned();
         let g = embedded::graph_for(&m);
         let n = g.as_ref().map(|g| g.len() as i32).unwrap_or(0);
-        with(|b| { b.graph = g; b.reset_bots(); });
+        with(|b| { b.graph = g; b.reset_bots(); b.sched.reset_measurement(); });
         n
     }));
     r.unwrap_or(-1)
@@ -90,17 +91,18 @@ pub extern "C" fn iw4x32_bots_think(view: *const BotView, out: *mut BotCmd) -> i
     }
 }
 
-/// counters for the console (`bot_native_stats`): thinks, heavy thinks, routes, failed routes, traces
+/// counters for the console (`bot_native_stats`): thinks, heavy thinks, routes, failed routes, traces,
+/// the scheduler's current K, and the measured µs per heavy think (0 until the first measurement)
 #[no_mangle]
-/// Populates an output array with five specific bot statistics if the output pointer is valid and $n$ is at least
-/// five.
+/// Populates an output array with the bot statistics and scheduler numbers if the output pointer is valid and
+/// $n$ is at least seven.
 pub extern "C" fn iw4x32_bots_stats(out: *mut u64, n: i32) -> i32 {
-    if out.is_null() || n < 5 { return 0; }
-    match with(|b| b.stats) {
-        Some(s) => {
-            let v = [s.thinks, s.heavy, s.routes, s.route_fail, s.traces];
+    if out.is_null() || n < 7 { return 0; }
+    match with(|b| (b.stats, b.sched.measured_us_per_think(), b.sched.k().max(1) as u64)) {
+        Some((s, us, k)) => {
+            let v = [s.thinks, s.heavy, s.routes, s.route_fail, s.traces, k, us];
             for (i, x) in v.iter().enumerate() { unsafe { *out.add(i) = *x; } }
-            5
+            7
         }
         None => 0,
     }

@@ -32,5 +32,5 @@ extern "C"
   void iw4x32_bots_reset();
   void iw4x32_bots_frame(unsigned frame, unsigned bot_count);
   int iw4x32_bots_think(const iw4x32_bots::BotView* view, iw4x32_bots::BotCmd* out);
-  int iw4x32_bots_stats(unsigned long long* out, int n);
+  int iw4x32_bots_stats(unsigned long long* out, int n);   // n >= 7: thinks, heavy, routes, failed, traces, K, us/think
 }

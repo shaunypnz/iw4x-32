@@ -99,10 +99,11 @@ namespace Components
     // one line every ~10 s while bots play: the live log is the evidence that the brain actually thinks
     if (bots > 0 && frameNumber % 500 == 0)
     {
-      unsigned long long s[5]{};
-      if (iw4x32_bots_stats(s, 5) == 5)
-        Logger::Print("IW4x-32: bot_native: frame {} {} bots: thinks {} heavy {} routes {} failed {} traces {}\n",
-                      frameNumber, bots, s[0], s[1], s[2], s[3], s[4]);
+      unsigned long long s[7]{};   // IW4x-32: + the scheduler's K and the measured us per heavy think
+      if (iw4x32_bots_stats(s, 7) == 7)
+        Logger::Print("IW4x-32: bot_native: frame {} {} bots: thinks {} heavy {} routes {} failed {} traces {} "
+                      "K {} us/think {}\n",
+                      frameNumber, bots, s[0], s[1], s[2], s[3], s[4], s[5], s[6]);
     }
   }
 
@@ -183,10 +184,11 @@ namespace Components
 
     Command::Add("bot_native_stats", []()
     {
-      unsigned long long s[5]{};
-      if (iw4x32_bots_stats(s, 5) == 5)
-        Logger::Print("IW4x-32: bot_native: thinks {} heavy {} routes {} failed {} traces {} (map {})\n",
-                      s[0], s[1], s[2], s[3], s[4], loadedMap);
+      unsigned long long s[7]{};   // IW4x-32: + the scheduler's K and the measured us per heavy think
+      if (iw4x32_bots_stats(s, 7) == 7)
+        Logger::Print("IW4x-32: bot_native: thinks {} heavy {} routes {} failed {} traces {} K {} us/think {} "
+                      "(map {})\n",
+                      s[0], s[1], s[2], s[3], s[4], s[5], s[6], loadedMap);
     });
   }
 }

@@ -1,3 +1,10 @@
+v3.7-r5562: IW4x r5562 (now up to 128 players) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+    - You can join servers with more than 18 slots over the internet again. From v2.57 to v3.6 they turned away every player who wasn't on the same PC
+    - Servers for up to 128 players on the 64-bit version (it was 32)
+    - Players need v3.7 for servers with more than 18 slots. An older version gets a message that says so
+    - Full servers no longer run out of script memory
+    - Three crashes on big servers are fixed
+
 v3.6-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
     - New packed earth on Rust and forest soil on Estate, four times the width and height of the originals (Vulkan)
     - A first start on a screen size the game does not list now picks the largest one that fits

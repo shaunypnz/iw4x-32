@@ -112,10 +112,26 @@ namespace Components
 
   void Dedicated::TransmitGuids()
   {
+    // IW4x-32: a server command holds 1023 characters and two ids take 34. Up to 32 slots go out as they always did,
+    // in one command every build reads. Above that no older build can join, and the ids go out in parts of 24 slots,
+    // each starting with "@" and its first slot.
+    constexpr std::size_t PART = 24;
+    const auto slots = std::min<std::size_t>(std::max((*Game::sv_maxclients)->current.integer, 0), Game::MAX_CLIENTS);
+    const bool parts = slots > 32;
+    const auto count = parts ? slots : std::size_t{32};
     std::string list = Utils::String::VA("%c", 20);
 
-    for (std::size_t i = 0; i < Game::MAX_CLIENTS; ++i)
+    for (std::size_t i = 0; i < count; ++i)
     {
+      if (parts && i % PART == 0)
+      {
+        if (i != 0)
+        {
+          Game::SV_GameSendServerCommand(-1, Game::SV_CMD_CAN_IGNORE, list.data());
+        }
+        list = std::format("{} @{}", static_cast<char>(20), i);
+      }
+
       if (Game::svs_clients[i].header.state >= 3)
       {
         list.append(Utils::String::VA(" %llX", Game::svs_clients[i].steamID));
@@ -470,10 +486,17 @@ namespace Components
       {
         // IW4x-32: TransmitGuids() sends two ids for every slot of MAX_CLIENTS, so the reader follows the
         // same constant - a fixed 18 here would drop the guid of every player above slot 17.
-        for (int client = 0; client < static_cast<int>(Game::MAX_CLIENTS); client++)
+        const char* head = params->get(1);
+        const bool part = head[0] == '@';
+        const int first = part ? std::atoi(head + 1) : 0;
+        const int arg = part ? 2 : 1;
+        const int count = part ? (params->size() - arg) / 2 : static_cast<int>(Game::MAX_CLIENTS);
+        for (int i = 0; i < count; ++i)
         {
-          PlayerGuids[client][0].bits = std::strtoull(params->get(2 * client + 1), nullptr, 16);
-          PlayerGuids[client][1].bits = std::strtoull(params->get(2 * client + 2), nullptr, 16);
+          const int client = first + i;
+          if (client < 0 || client >= static_cast<int>(Game::MAX_CLIENTS)) break;
+          PlayerGuids[client][0].bits = std::strtoull(params->get(2 * i + arg), nullptr, 16);
+          PlayerGuids[client][1].bits = std::strtoull(params->get(2 * i + arg + 1), nullptr, 16);
         }
 
         return true;
