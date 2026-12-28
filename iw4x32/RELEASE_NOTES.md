@@ -100,13 +100,8 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 <summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v3.7-r5562
-**Now up to 128 players** (was 32), on the same official **IW4x r5562**, live-tested on a 128-slot server (127 bots + a real client), and 32 slots with 31 bots, 96 slots with 48 bots.
-- You can join servers with more than 18 slots over the internet again. From v2.57 to v3.6 they turned away every player who wasn't on the same PC
-- Servers for up to 128 players on the 64-bit version (it was 32)
-- Players need v3.7 for servers with more than 18 slots. An older version gets a message that says so
-- Full servers no longer run out of script memory
-- Three crashes on big servers are fixed
+### What's new in v3.8-r5562
+A kit / launcher update on the same official **IW4x r5562**, live-tested on a 128-slot server (127 bots + a real client), and 32 slots with 31 bots, 96 slots with 48 bots.
 <!-- /whats-new -->
 
 </details>

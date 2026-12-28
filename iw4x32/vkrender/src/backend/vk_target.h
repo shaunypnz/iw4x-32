@@ -140,6 +140,11 @@ unsigned int vk_target_fsr1_frames(void); // frames FSR 1 has enlarged since the
 // that picture so it can tell the world from the HUD.
 void vk_target_scene_settings(int smaa, int hdr, float paperNits, float peakNits);
 void vk_target_scene_done(void);
+// IW4x-32 (feat/x64-modern-lighting-p4): the bloom chain and the tonemap (post/bloom_vk.h). The two
+// dvars' values (r_bloomQuality, r_tonemap), pushed when either changes; at 0/0 scene_done runs
+// nothing. May come from any thread.
+void vk_target_set_postfx_policy(int quality, int tonemap);
+unsigned int vk_target_postfx_frames(void); // frames graded since the start
 int vk_target_hdr_wanted(void);        // asked for, and the passes for it have not been refused
 void vk_target_hdr_space(int space);   // what the window's swap chain takes: 0 SDR, 1 HDR10 (PQ), 2 scRGB
 float vk_target_hdr_peak(void);

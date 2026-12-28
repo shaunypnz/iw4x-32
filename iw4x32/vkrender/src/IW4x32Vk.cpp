@@ -13,6 +13,9 @@ extern "C"
 {
 #include "vkrender.h"
 int vk_target_device_lost(void); // backend/vk_target.h, whose types stay out of this file
+// IW4x-32 (feat/x64-modern-lighting-p4): the bloom/tonemap policy door - r_bloomQuality and
+// r_tonemap, pushed at the frame. Same reason as the line above: the types stay out of this file.
+void vk_target_set_postfx_policy(int quality, int tonemap);
 // IW4x-32: the ray-tracing module's policy door (r_rtEffects, the caps answer) - vk_rt.h is the
 // mirror's plain-C header and vk_rt_vk.h the device probe's; neither pulls a Vulkan type in.
 #include "vk_rt.h"
@@ -40,6 +43,11 @@ namespace Components
   // host's RX 570) reads the caps answer and runs feat/x64-modern-lighting whatever the bits say.
   static Dvar::Var RRtEffects;
   static bool RRtEffectsUp = false; // IW4x-32: same rule as RBackendUp: registered at OnDvarInit
+  // IW4x-32 (feat/x64-modern-lighting-p4): r_bloomQuality - 0 the game's own composite (stock),
+  // 1 the threshold-based HDR bloom chain. r_tonemap - 0 stock/gamma, 1 ACES (Narkowicz), 2 AgX.
+  // Both default to 0: the frame costs what it cost before the module existed.
+  static Dvar::Var RPostfxQuality, RPostfxTonemap;
+  static bool RPostfxUp = false; // IW4x-32: set once both are registered (Events::OnDvarInit)
   // IW4x-32: what the command line's `+set r_shadowQuality N` asked for, or -1 nobody did. The same
   // engine habit RBackendCmdLine guards: a +set's value runs to the next `+`, so the engine's own
   // parse of it is not the number to trust when the renderer asks.
@@ -109,6 +117,17 @@ namespace Components
       const int dev = vkrender_device_opened();
 
       vk_rt_set_policy(ask, caps, dev);
+    }
+
+    // IW4x-32 (feat/x64-modern-lighting-p4): the bloom/tonemap policy, pushed at the frame like the
+    // RT one above. A dedicated server registers no dvar and never gets here: the renderer's own
+    // defaults are 0/0 - the stock path - and the null policy answers that by construction.
+    void IW4x32VkPostfxAsk()
+    {
+      const int quality = RPostfxUp ? RPostfxQuality.get<int>() : 0;
+      const int tonemap = RPostfxUp ? RPostfxTonemap.get<int>() : 0;
+
+      vk_target_set_postfx_policy(quality, tonemap);
     }
   } // namespace
 
@@ -321,6 +340,17 @@ namespace Components
     RRtEffectsUp = true;
     IW4x32VkRtAsk(); // IW4x-32: defaults in - asked 0, no device yet: the policy starts stock
 
+    // IW4x-32 (feat/x64-modern-lighting-p4): r_bloomQuality and r_tonemap. Both 0 by default: the
+    // stock bloom and the stock/gamma frame, zero cost - the renderer's scene_done path does not
+    // run at all. 1 asks for the threshold bloom chain; 1/2 for the ACES/AgX curve.
+    RPostfxQuality = Dvar::Register<int>("r_bloomQuality", 0, 0, 1, Game::DVAR_ARCHIVE,
+      "Bloom: 0 the game's own composite (stock), 1 threshold-based HDR bloom (soft knee, "
+      "5-level down/up chain before the HUD)");
+    RPostfxTonemap = Dvar::Register<int>("r_tonemap", 0, 0, 2, Game::DVAR_ARCHIVE,
+      "Tonemap: 0 stock/gamma, 1 ACES filmic (Narkowicz), 2 AgX");
+    RPostfxUp = true;
+    IW4x32VkPostfxAsk(); // defaults in: 0/0, the stock path
+
     // IW4x-32 (task 1075): the frame layer's in-match gate. The engine's connection state is a
     // question only this half can answer - CA_ACTIVE means joined, past the load screen, not the
     // menu - and the renderer's IW4X32_VK_PERF line counts its seconds only while it is on. The
@@ -361,6 +391,7 @@ namespace Components
       const bool inMatch = Game::CL_GetLocalClientConnectionState(0) == Game::CA_ACTIVE;
 
       vkwin_frame_ingame(inMatch ? 1 : 0);
+      IW4x32VkPostfxAsk(); // IW4x-32 (feat/x64-modern-lighting-p4): the dvars' values, asked at the frame
       IW4x32Rays::Frame(vkrender_answered() == 1 && RRtEffectsUp ? RRtEffects.get<int>() : 0, inMatch);
     }, Scheduler::Pipeline::MAIN, std::chrono::milliseconds(250));
 

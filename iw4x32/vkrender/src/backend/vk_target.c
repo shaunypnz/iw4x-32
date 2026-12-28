@@ -32,6 +32,7 @@
 #include "../vk_present_framegen.h" // IW4x-32: the UI-boundary capture and the generator's latches
 #include "../post/fsr1_vk.h" // IW4x-32: the enlarging copy onto the window
 #include "../post/scenefx_vk.h" // IW4x-32: SMAA and the HDR output
+#include "../post/bloom_vk.h" // IW4x-32 (feat/x64-modern-lighting-p4): the bloom chain and the tonemap
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -432,6 +433,85 @@ static struct
   VkImageView hdrPicture;       // what the HDR set points at
   unsigned int smaaFrames, hdrFrames;
 } g_sfx;
+
+// IW4x-32 (feat/x64-modern-lighting-p4): the bloom chain and the tonemap at scene_done - the 3D
+// picture finished, the HUD not drawn yet. The two dvars (r_bloomQuality, r_tonemap) arrive through
+// vk_target_set_postfx_policy; at their defaults (0, 0) nothing here runs and the frame costs what
+// it cost before the module existed.
+static struct
+{
+  struct iw4x32_bloom fx;
+  volatile int quality; // r_bloomQuality: 0 stock bloom, 1 the threshold chain
+  volatile int tonemap; // r_tonemap: 0 stock/gamma, 1 ACES, 2 AgX
+  volatile int broken;  // the device refused the passes: the picture stays as it was drawn
+  VkImageView color;    // what the sets point at (the frame's colour)
+  u32 w, h;             // the size they were sized for
+  unsigned int frames;
+} g_postfx;
+
+// The images go; the pipelines stay. The queue is idle here.
+static void postfx_drop(void)
+{
+  iw4x32_bloom_drop(&g_postfx.fx);
+  g_postfx.color = VK_NULL_HANDLE;
+}
+
+// The mips and the composite, and the sets pointed at them. The queue is idle here.
+static int postfx_open(struct vk_target* t)
+{
+  char err[200] = "";
+
+  if (g_postfx.fx.ready && g_postfx.fx.dev.device != t->dev)
+  {
+    memset(&g_postfx.fx, 0, sizeof(g_postfx.fx)); // built on a device that is gone, and its objects with it
+    postfx_drop();
+  }
+  if (g_postfx.fx.out.view && g_postfx.color == t->colorView && g_postfx.w == t->w && g_postfx.h == t->h)
+  {
+    return 1; // free_target drops them with the colour they were sized for
+  }
+  if (!g_postfx.fx.ready)
+  {
+    struct iw4x32_bloom_device dev;
+
+    memset(&dev, 0, sizeof(dev));
+    dev.gipa = vk_res_instance_proc_addr(t->res);
+    dev.instance = vk_res_instance_handle(t->res);
+    dev.physical = vk_res_physical_handle(t->res);
+    dev.device = t->dev;
+    if (!iw4x32_bloom_init(&g_postfx.fx, &dev, err, sizeof(err)))
+    {
+      refuse("bloom: %s", err);
+      g_postfx.broken = 1;
+      return 0;
+    }
+  }
+  if (!iw4x32_bloom_size(&g_postfx.fx, t->colorView, t->w, t->h, err, sizeof(err)))
+  {
+    refuse("bloom: %s", err);
+    postfx_drop();
+    g_postfx.broken = 1;
+    return 0;
+  }
+  g_postfx.color = t->colorView;
+  g_postfx.w = t->w;
+  g_postfx.h = t->h;
+  return 1;
+}
+
+// The dvars' values, pushed by the client (IW4x32Vk.cpp) when either changes. 0/0 is the stock
+// path: scene_done runs nothing and the frame is the frame the game drew.
+void vk_target_set_postfx_policy(int quality, int tonemap)
+{
+  g_postfx.quality = quality;
+  g_postfx.tonemap = tonemap;
+}
+
+// Frames the chain and the composite have graded since the start, for the status line.
+unsigned int vk_target_postfx_frames(void)
+{
+  return g_postfx.frames;
+}
 
 // The images go; the pipelines stay. The queue is idle here.
 static void scenefx_drop(void)
@@ -1471,6 +1551,7 @@ static void free_target(struct vk_target* t)
   fsr1_drop(t);
   window_drop(t);
   scenefx_drop();
+  postfx_drop(); // its sets point at the colour that goes below
   fb_gone(t, VK_NULL_HANDLE); // the ones made with the attachments that go below
   if (t->fb)
   {
@@ -2940,15 +3021,67 @@ void vk_target_scene_done(void)
 {
   struct vk_target* t = &g_t;
   const int smaa = g_sfx.smaa, hdr = g_sfx.space != 0;
+  const int postfx = g_postfx.quality || g_postfx.tonemap;
   VkImage scene;
 
-  if ((!smaa && !hdr) || g_sfx.broken)
+  if (!smaa && !hdr && !postfx)
   {
     return;
   }
   pthread_mutex_lock(&g_lock);
-  // no command buffer: nothing was drawn. Already done: a second view of the same frame
-  if (!t->ready || !t->cmdOpen || !t->vkCmdBlitImage || g_sfx.sceneFrame == t->cost.frames + 1u || !scenefx_open(t))
+  // no command buffer: nothing was drawn
+  if (!t->ready || !t->cmdOpen || !t->vkCmdBlitImage)
+  {
+    pthread_mutex_unlock(&g_lock);
+    return;
+  }
+  // IW4x-32 (feat/x64-modern-lighting-p4): the bloom chain and the tonemap grade the drawn frame
+  // BEFORE SMAA and the HDR output see it, and before the HUD is drawn on top. With both dvars at
+  // their defaults (0, 0) this is not reached at all: the frame costs what it cost before.
+  if (postfx && !g_postfx.broken)
+  {
+    if (postfx_open(t))
+    {
+      struct iw4x32_bloom_policy policy;
+
+      break_pass(t); // the passes below record into the frame's own command buffer
+      barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+      policy.quality = g_postfx.quality;
+      policy.tonemap = g_postfx.tonemap;
+      policy.threshold = IW4X32_BLOOM_THRESHOLD;
+      policy.knee = IW4X32_BLOOM_KNEE;
+      policy.intensity = IW4X32_BLOOM_INTENSITY;
+      policy.exposure = IW4X32_BLOOM_EXPOSURE;
+      if (iw4x32_bloom_run(&g_postfx.fx, t->cmd, t->colorView, &policy))
+      {
+        barrier_image(t, g_postfx.fx.out.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL,
+                      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        copy_whole(t, g_postfx.fx.out.image, t->colorImg);
+        barrier_image(t, g_postfx.fx.out.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        barrier_image(t, t->colorImg, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        g_postfx.frames++;
+      }
+      else
+      {
+        refuse("bloom: the chain refused to run");
+        g_postfx.broken = 1;
+      }
+    }
+  }
+  if (!smaa && !hdr)
+  {
+    pthread_mutex_unlock(&g_lock);
+    return;
+  }
+  // no command buffer: nothing was drawn. Already done: a second view of the same frame. A refused
+  // scenefx stays refused (once and for good, the module's rule) and does not reach the postfx above:
+  // SMAA/HDR dying says nothing about the bloom chain's own passes.
+  if (g_sfx.broken || g_sfx.sceneFrame == t->cost.frames + 1u || !scenefx_open(t))
   {
     pthread_mutex_unlock(&g_lock);
     return;

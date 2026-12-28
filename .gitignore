@@ -177,3 +177,14 @@ _scratch*/
 iw4x32/vkrender/tools/__pycache__/
 __pycache__/
 *.pyc
+### IW4x-32: the script engine crates (iw4x32/rust/gsc/*) are source, not run junk.
+# A $GIT_DIR/info/exclude on some machines lists an old symlink copy of every file
+# under these folders (one round left them as symlinks). These negations outrank
+# that local file, so the real files stay visible to git in every checkout.
+# target/ stays ignored: each crate's own .gitignore (deeper = higher priority) hides it.
+!iw4x32/rust/gsc/**
+
+### IW4x-32: a crate build folder under the script engine crates: the negation above
+# un-ignores everything under iw4x32/rust/gsc, and a crate whose own .gitignore is a
+# stale symlink would otherwise commit its whole target tree.
+iw4x32/rust/gsc/*/target/

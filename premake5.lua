@@ -340,6 +340,15 @@ workspace "iw4x"
       "iw4x32/vkrender/src/post/scenefx_vk.h",
       "iw4x32/vkrender/src/post/scenefx_spv.h",
 
+      -- IW4x-32 (feat/x64-modern-lighting-p4): the bloom chain and the tonemap, recorded by
+      -- backend/vk_target.c at scene_done - the 3D picture finished, the HUD not drawn yet. The
+      -- SPIR-V header is generated (tools/gen_bloom_tonemap_spv.py) and tracked like scenefx_spv.h.
+      -- These three files are TRACKED on this branch - not the private overlay's - so the note
+      -- below (mvfg_vk.c, landing 2026-12-10) does not apply to them: every tree has them.
+      "iw4x32/vkrender/src/post/bloom_vk.c",
+      "iw4x32/vkrender/src/post/bloom_vk.h",
+      "iw4x32/vkrender/src/post/bloom_tonemap_spv.h",
+
       -- IW4x-32: src/post is the private overlay's - a task worktree gets its files as links, and
       -- a fresh checkout of this branch (the tree the integration merges and builds in) has none
       -- of them. A files{} entry a tree does not have is not skipped, it is C1083 on that tree:

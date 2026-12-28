@@ -124,7 +124,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          name: "IW4x-32 ${{ github.ref_name }} - 32-player IW4x (64-bit)"
+          name: "IW4x-32 ${{ github.ref_name }} - 128-player IW4x (64-bit)"
           bodyFile: iw4x32/RELEASE_NOTES.md
           # latest.json + latest.json.sig: what every IW4x-32 launcher reads (releases/latest/download/latest.json);
           # IW4x-32.bat / IW4x-32.sh also work downloaded on their own - they fetch the rest of the release
