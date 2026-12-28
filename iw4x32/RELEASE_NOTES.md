@@ -107,13 +107,10 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 <summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v3.10-r5562
+### What's new in v3.11-r5562
 A kit / launcher update on the same official **IW4x r5562**, live-tested on a 128-slot server (127 bots + a real client), and 32 slots with 31 bots, 96 slots with 48 bots.
-- The start menu checks your IW4x and IW4x-32 versions first and shows progress bars while it works
-- The start menu is shorter. To host a server, start it with --server
-- The text on the graphics page no longer overlaps
-- IW4x Commander is greyed out in the main menu: coming soon
-- New option for big servers: cg_scoreboardCompact 1 makes the scoreboard rows smaller and sorts them by score. It is off by default
+- New bullet wounds on Vulkan: blood soaks into the clothes and gear where the bullet hit and stays on the body
+- The flat red wound stickers are gone on both renderers
 <!-- /whats-new -->
 
 </details>

@@ -30,6 +30,7 @@
 
 #include "vk_sys.h" // IW4x-32 step 2: the lock on both lines (vk_port.h here, POSIX there)
 #include "../vk_present_framegen.h" // IW4x-32: the UI-boundary capture and the generator's latches
+#include "../post/wounds_vk.h"
 #include "../post/fsr1_vk.h" // IW4x-32: the enlarging copy onto the window
 #include "../post/scenefx_vk.h" // IW4x-32: SMAA and the HDR output
 #include "../post/bloom_vk.h" // IW4x-32 (feat/x64-modern-lighting-p4): the bloom chain and the tonemap
@@ -38,6 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <math.h>
 #include <vulkan/vulkan.h>
 
 // Every entry point this layer calls, resolved once against the device. The resource layer's lesson
@@ -184,6 +186,7 @@ struct attach
   u32 level, layer, w, h;
 };
 
+#define VK_TARGET_WOUNDS 64u // the nearest that many
 #define VK_TARGET_ATT_VIEWS 128u
 #define VK_TARGET_FBS 128u
 struct att_view
@@ -511,6 +514,166 @@ void vk_target_set_postfx_policy(int quality, int tonemap)
 unsigned int vk_target_postfx_frames(void)
 {
   return g_postfx.frames;
+}
+
+// IW4x-32: bullet wounds on the bodies (post/wounds_vk.h). The list comes from the client's own thread, the view from
+// the draws of the picture they go on.
+static void barrier_image(struct vk_target* t, VkImage img, VkImageAspectFlags aspects, VkImageLayout from,
+                          VkImageLayout to);
+static VkViewport shifted_viewport(const struct vk_target* t);
+static void break_pass(struct vk_target* t);
+static void forget_bound(struct vk_target* t);
+static struct
+{
+  struct iw4x32_wounds fx;
+  VkImageView color; // what the framebuffer was made on
+  int broken, depthRead; // refused for good; the depth image was made for a shader to read
+  u32 count;             // read without the lock by every draw: 0 costs one test
+  struct iw4x32_wound list[VK_TARGET_WOUNDS];
+  float eye[3];                  // where the client says the camera is
+  struct iw4x32_wounds_view view; // ... and the draws' own word, the nearest to that
+  float off;                     // how near it is
+  int seen;
+  unsigned int drawn, frames;
+  unsigned int asked, unseen, looked; // pictures with a list, those whose view no draw told, draws looked at
+  float nearest;                       // the nearest miss of those
+} g_wounds;
+static pthread_mutex_t g_woundsLock = PTHREAD_MUTEX_INITIALIZER; // the list and the client's eye
+
+// The client's list for the frames from here on, and where the camera is.
+void vk_target_set_wounds(const struct iw4x32_wound* list, unsigned int count, const float* eye)
+{
+  pthread_mutex_lock(&g_woundsLock);
+  count = count < VK_TARGET_WOUNDS ? count : VK_TARGET_WOUNDS;
+  if (count)
+  {
+    memcpy(g_wounds.list, list, count * sizeof(*list));
+    memcpy(g_wounds.eye, eye, sizeof(g_wounds.eye));
+  }
+  g_wounds.count = g_wounds.broken ? 0u : count;
+  pthread_mutex_unlock(&g_woundsLock);
+}
+
+// 1 until the device has refused the pass. `drawn` counts wounds put into a picture since the start.
+int vk_target_wounds(unsigned int* drawn, unsigned int* frames)
+{
+  *drawn = g_wounds.drawn;
+  *frames = g_wounds.frames;
+  return !g_wounds.broken;
+}
+
+// A draw of the 3D picture tells how the picture is seen. The map's surfaces are drawn with a matrix that only takes
+// the eye's place away, so of the draws whose matrix only moves, the one that agrees with the client is the eye's.
+void vk_target_wounds_why(unsigned int* asked, unsigned int* unseen, unsigned int* looked, float* nearest)
+{
+  *asked = g_wounds.asked;
+  *unseen = g_wounds.unseen;
+  *looked = g_wounds.looked;
+  *nearest = g_wounds.nearest;
+}
+
+static void wounds_watch(struct vk_target* t, const struct vk_draw_bind* b)
+{
+  const float *m, *v;
+  float off = 0.0f;
+  int i, k;
+
+  if (b->vsWorld < 0 || b->vsViewProj < 0 || !b->vsConsts || t->rt.kind != VK_TARGET_MAIN ||
+      t->ds.kind != VK_TARGET_MAIN || t->vp.maxDepth < 0.1f || t->vp.width < 1.0f)
+  {
+    return;
+  }
+  m = b->vsConsts + (u32)b->vsWorld * 4u;
+  for (i = 0; i < 3; i++)
+  {
+    for (k = 0; k < 3; k++)
+    {
+      if (fabsf(m[i * 4 + k] - (i == k ? 1.0f : 0.0f)) > 1e-4f)
+      {
+        return;
+      }
+    }
+    off += fabsf(-m[i * 4 + 3] - g_wounds.eye[i]);
+  }
+  g_wounds.looked++;
+  g_wounds.nearest = !g_wounds.seen && (off < g_wounds.nearest || g_wounds.nearest == 0.0f) ? off : g_wounds.nearest;
+  if (off > 96.0f || (g_wounds.seen && off >= g_wounds.off))
+  {
+    return;
+  }
+  v = b->vsConsts + (u32)b->vsViewProj * 4u;
+  memcpy(g_wounds.view.clip, v, sizeof(g_wounds.view.clip));
+  for (i = 0; i < 3; i++)
+  {
+    g_wounds.view.eye[i] = -m[i * 4 + 3];
+  }
+  g_wounds.view.vp = shifted_viewport(t);
+  g_wounds.off = off;
+  g_wounds.seen = 1;
+}
+
+// The framebuffer and the view go; the pipeline stays. The queue is idle here.
+static void wounds_drop(void)
+{
+  iw4x32_wounds_drop(&g_wounds.fx);
+  g_wounds.color = VK_NULL_HANDLE;
+}
+
+// Paints them onto the finished 3D picture. Everything stays as it was when the device cannot.
+static void wounds_draw(struct vk_target* t)
+{
+  static struct iw4x32_wound list[VK_TARGET_WOUNDS]; // under g_lock
+  char err[200] = "the depth cannot be read by a shader";
+  int ok = g_wounds.depthRead;
+  u32 n;
+
+  pthread_mutex_lock(&g_woundsLock);
+  n = g_wounds.count;
+  memcpy(list, g_wounds.list, n * sizeof(list[0]));
+  pthread_mutex_unlock(&g_woundsLock);
+  g_wounds.asked += n != 0;
+  g_wounds.unseen += n && !g_wounds.seen;
+  if (!n || g_wounds.broken || !g_wounds.seen)
+  {
+    return;
+  }
+  g_wounds.seen = 0;
+  if (ok && g_wounds.fx.ready && g_wounds.fx.dev.device != t->dev)
+  {
+    memset(&g_wounds.fx, 0, sizeof(g_wounds.fx)); // built on a device that is gone, and its objects with it
+    g_wounds.color = VK_NULL_HANDLE;
+  }
+  if (ok && !g_wounds.fx.ready)
+  {
+    struct iw4x32_wounds_device dev;
+
+    dev.gipa = vk_res_instance_proc_addr(t->res);
+    dev.instance = vk_res_instance_handle(t->res);
+    dev.physical = vk_res_physical_handle(t->res);
+    dev.device = t->dev;
+    ok = iw4x32_wounds_init(&g_wounds.fx, &dev, t->colorFormat, err, sizeof(err));
+  }
+  if (ok && g_wounds.color != t->colorView) // free_target drops it with the colour it was made on
+  {
+    ok = iw4x32_wounds_size(&g_wounds.fx, t->colorView, t->depthImg, t->depthFormat, t->w, t->h, err, sizeof(err));
+    g_wounds.color = ok ? t->colorView : VK_NULL_HANDLE;
+  }
+  if (!ok)
+  {
+    refuse("wounds: %s", err);
+    g_wounds.broken = 1;
+    g_wounds.count = 0;
+    return;
+  }
+  break_pass(t); // the next draw opens it again and loads what is there
+  barrier_image(t, t->depthImg, aspect_of_format(t->depthFormat), VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  n = iw4x32_wounds_record(&g_wounds.fx, t->cmd, list, n, &g_wounds.view);
+  barrier_image(t, t->depthImg, aspect_of_format(t->depthFormat), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+  forget_bound(t); // it bound its own pipeline, viewport and scissor
+  g_wounds.drawn += n;
+  g_wounds.frames += n != 0;
 }
 
 // The images go; the pipelines stay. The queue is idle here.
@@ -1550,6 +1713,7 @@ static void free_target(struct vk_target* t)
   }
   fsr1_drop(t);
   window_drop(t);
+  wounds_drop();
   scenefx_drop();
   postfx_drop(); // its sets point at the colour that goes below
   fb_gone(t, VK_NULL_HANDLE); // the ones made with the attachments that go below
@@ -1720,11 +1884,14 @@ int vk_target_open(u32 width, u32 height, char* why, size_t whySize)
     pthread_mutex_unlock(&g_lock);
     return 0;
   }
+  g_wounds.depthRead = iw4x32_wounds_depth_ok(vk_res_instance_proc_addr(t->res), vk_res_instance_handle(t->res),
+                                              vk_res_physical_handle(t->res), t->depthFormat);
   if (!make_attachment(t, &t->colorImg, &t->colorMem, &t->colorView, t->colorFormat,
                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                            VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT) ||
       !make_attachment(t, &t->depthImg, &t->depthMem, &t->depthView, t->depthFormat,
-                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))
+                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                           (g_wounds.depthRead ? VK_IMAGE_USAGE_SAMPLED_BIT : 0u)))
   {
     set_why(t, "%s", t->why[0] ? t->why : "the target images could not be made");
     t->c.openRefused++;
@@ -3022,9 +3189,11 @@ void vk_target_scene_done(void)
   struct vk_target* t = &g_t;
   const int smaa = g_sfx.smaa, hdr = g_sfx.space != 0;
   const int postfx = g_postfx.quality || g_postfx.tonemap;
+
+  const u32 wounds = g_wounds.count;
   VkImage scene;
 
-  if (!smaa && !hdr && !postfx)
+  if (!smaa && !hdr && !postfx && !wounds)
   {
     return;
   }
@@ -3034,6 +3203,10 @@ void vk_target_scene_done(void)
   {
     pthread_mutex_unlock(&g_lock);
     return;
+  }
+  if (wounds)
+  {
+    wounds_draw(t); // first: the grading and SMAA are for the whole picture
   }
   // IW4x-32 (feat/x64-modern-lighting-p4): the bloom chain and the tonemap grade the drawn frame
   // BEFORE SMAA and the HDR output see it, and before the HUD is drawn on top. With both dvars at
@@ -3867,6 +4040,10 @@ int vk_target_draw(const struct vk_draw_bind* b, int indexed, u32 baseVertex, u3
     const VkViewport vp = shifted_viewport(t); // the rays start where the pixels are drawn
 
     vk_rtx_constants(b, &vp);
+  }
+  if (g_wounds.count)
+  {
+    wounds_watch(t, b);
   }
   write_srgb(t, b->srgbWrite);
   scissor_test(t, b->scissorTest);

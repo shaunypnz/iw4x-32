@@ -145,6 +145,13 @@ void vk_target_scene_done(void);
 // nothing. May come from any thread.
 void vk_target_set_postfx_policy(int quality, int tonemap);
 unsigned int vk_target_postfx_frames(void); // frames graded since the start
+// IW4x-32: bullet wounds on the bodies (post/wounds_vk.h), painted at scene_done. The list may come from any thread and
+// holds until the next one; an empty one costs nothing. wounds() answers 0 once the device has refused the pass.
+struct iw4x32_wound;
+void vk_target_set_wounds(const struct iw4x32_wound* list, unsigned int count, const float* eye);
+int vk_target_wounds(unsigned int* drawn, unsigned int* frames);
+// Why not: pictures with a list, those whose view no draw told, draws looked at, the nearest of them to the eye.
+void vk_target_wounds_why(unsigned int* asked, unsigned int* unseen, unsigned int* looked, float* nearest);
 int vk_target_hdr_wanted(void);        // asked for, and the passes for it have not been refused
 void vk_target_hdr_space(int space);   // what the window's swap chain takes: 0 SDR, 1 HDR10 (PQ), 2 scRGB
 float vk_target_hdr_peak(void);

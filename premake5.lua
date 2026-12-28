@@ -340,6 +340,13 @@ workspace "iw4x"
       "iw4x32/vkrender/src/post/scenefx_vk.h",
       "iw4x32/vkrender/src/post/scenefx_spv.h",
 
+      -- IW4x-32: bullet wounds on the bodies, painted onto the 3D picture by backend/vk_target.c. The SPIR-V
+      -- header is generated (tools/gen_wound_shaders.py) and tracked.
+      "iw4x32/vkrender/src/post/wound.h",
+      "iw4x32/vkrender/src/post/wounds_vk.c",
+      "iw4x32/vkrender/src/post/wounds_vk.h",
+      "iw4x32/vkrender/src/post/wounds_spv.h",
+
       -- IW4x-32 (feat/x64-modern-lighting-p4): the bloom chain and the tonemap, recorded by
       -- backend/vk_target.c at scene_done - the 3D picture finished, the HUD not drawn yet. The
       -- SPIR-V header is generated (tools/gen_bloom_tonemap_spv.py) and tracked like scenefx_spv.h.

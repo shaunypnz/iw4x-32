@@ -1,15 +1,23 @@
 #include "Gore.hpp"
-#include "GoreArt.hpp"
 #include "Command.hpp"
 #include "Dvar.hpp"
 #include "Events.hpp"
 #include "Logger.hpp"
-#include "Materials.hpp"
 #include "Scheduler.hpp"
 #include "Weapon.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+
+extern "C"
+{
+#include "../../../iw4x32/vkrender/src/post/wound.h"
+int vkrender_answered(void); // 1: our Vulkan renderer draws the game
+void vk_target_set_wounds(const struct iw4x32_wound* list, unsigned int count, const float* eye); // backend/vk_target.h
+int vk_target_wounds(unsigned int* drawn, unsigned int* frames);
+void vk_target_wounds_why(unsigned int* asked, unsigned int* unseen, unsigned int* looked, float* nearest);
+}
 
 namespace Components
 {
@@ -47,106 +55,6 @@ namespace Components
       static const Game::dvar_t* cached = nullptr;
       if (cached == nullptr) cached = Game::Dvar_FindVar("cg_blood"); // asked before the game made it: ask again
       return cached;
-    }
-
-    // ---------------------------------------------------------------- the art
-    //
-    // The sprites reach the renderer the one way x64 offers without a zone of its own:
-    // pixels compiled into the DLL (GoreArt.hpp, a deterministic downscale of the manifest
-    // art) into a GfxImage through the engine's own Image_Setup, into a Material through
-    // Components::Materials - the route upstream's Friends module uses for Steam avatars.
-    // Built once, on the first frame a level actually wants gore; when the device says no
-    // to the pixel lock, the console says so once and every sprite that needs it stays off.
-    //
-    struct Slot
-    {
-      const unsigned char* pixels; // 64*64 BGRA, GoreArt.hpp
-      Game::GfxImage* image;       // likewise; its texture goes with the device at a vid_restart
-      Game::Material* material;    // created once, kept for the life of the process
-      int made;                    // 0 never tried, 1 got a material, 2 the device said no
-    };
-
-    constexpr int TEX = 64;
-
-    Slot g_art[] = {
-        {GoreArtWoundSmall, nullptr, nullptr, 0},
-        {GoreArtWoundLarge, nullptr, nullptr, 0},
-        {GoreArtWoundHead, nullptr, nullptr, 0},
-        {GoreArtGibArm, nullptr, nullptr, 0},
-        {GoreArtGibLeg, nullptr, nullptr, 0},
-        {GoreArtGibHead, nullptr, nullptr, 0},
-        {GoreArtStump, nullptr, nullptr, 0},
-        {GoreArtBloodSpray, nullptr, nullptr, 0},
-        {GoreArtBloodMist, nullptr, nullptr, 0},
-    };
-    constexpr int ART_COUNT = static_cast<int>(sizeof(g_art) / sizeof(g_art[0]));
-    static_assert(ART_COUNT == 9, "GoreArt.hpp must carry one array per slot");
-
-    void ArtMake(Slot& slot, const char* name)
-    {
-      slot.made = 1;
-      try
-      {
-        auto* image = slot.image;
-        if (image == nullptr)
-        {
-          image = slot.image = Materials::CreateImage(name, TEX, TEX, 1, 0x1000003, D3DFMT_A8R8G8B8);
-        }
-        else
-        {
-          Game::Image_Setup(image, TEX, TEX, 1, 0x1000003, D3DFMT_A8R8G8B8);
-        }
-        if (image != nullptr && image->texture.map != nullptr)
-        {
-          D3DLOCKED_RECT locked{};
-          if (image->texture.map->LockRect(0, &locked, nullptr, 0) >= 0)
-          {
-            const auto* src = slot.pixels;
-            auto* dst = static_cast<unsigned char*>(locked.pBits);
-            for (int row = 0; row < TEX; ++row)
-            {
-              std::memcpy(dst + static_cast<size_t>(row) * locked.Pitch,
-                          src + static_cast<size_t>(row) * TEX * 4, TEX * 4);
-            }
-            image->texture.map->UnlockRect(0);
-            if (slot.material == nullptr)
-            {
-              slot.material = Materials::Create(name, image);
-            }
-          }
-        }
-      }
-      catch (...)
-      {
-        slot.material = nullptr;
-      }
-      if (slot.material == nullptr || !Materials::IsValid(slot.material))
-      {
-        slot.made = 2;
-        Logger::Print("gore: the art {} could not be made this session - the sprites that "
-                      "need it stay off\n", name);
-      }
-    }
-
-    Game::Material* ArtGet(const int index, const char* name)
-    {
-      auto& slot = g_art[index];
-      // made, but a vid_restart took the texture away (Materials drops it with the old device): fill it again
-      if (slot.made == 0 || (slot.made == 1 && !Materials::IsValid(slot.material)))
-      {
-        ArtMake(slot, name);
-      }
-      return slot.made == 1 ? slot.material : nullptr;
-    }
-
-    int ArtReady()
-    {
-      int n = 0;
-      for (const auto& slot : g_art)
-      {
-        n += slot.material != nullptr ? 1 : 0;
-      }
-      return n;
     }
 
     // ---------------------------------------------------------------- the little maths
@@ -276,24 +184,75 @@ namespace Components
              cent.nextState.clientNum == clientNum;
     }
 
-    // Nothing of this is drawn through a wall, or through somebody who stands in front of it. The
-    // viewer's own body does not count, and neither does what is hit right at the point: that is
-    // the body the wound is on.
+    // Where a bullet can have gone in: the bones a hit is hung on, and how thick the body is around each, in the
+    // game's inches.
     //
-    bool InSight(const float* eye, const float* point)
+    struct BodyPart
     {
-      Game::trace_t trace{};
-      Game::CG_LocationalTrace(&trace, eye, point, -1, 1 /* CONTENTS_SOLID */);
-      if (trace.fraction <= 0.97f)
+      const char* bone;
+      float thick;
+    };
+    constexpr BodyPart PARTS[] = {
+        {"j_head", 4.0f},        {"j_neck", 3.0f},        {"j_spineupper", 6.5f}, {"j_spinelower", 6.0f},
+        {"j_mainroot", 6.0f},    {"j_shoulder_le", 3.0f}, {"j_shoulder_ri", 3.0f}, {"j_elbow_le", 2.2f},
+        {"j_elbow_ri", 2.2f},    {"j_wrist_le", 1.8f},    {"j_wrist_ri", 1.8f},    {"j_hip_le", 4.0f},
+        {"j_hip_ri", 4.0f},      {"j_knee_le", 3.0f},     {"j_knee_ri", 3.0f},     {"j_ankle_le", 2.2f},
+        {"j_ankle_ri", 2.2f},    {"j_spine4", 6.5f},
+    };
+    constexpr int PARTS_COUNT = static_cast<int>(sizeof(PARTS) / sizeof(PARTS[0]));
+    constexpr int PART_HEAD = 0;
+    constexpr int PART_CHEST = 2;
+
+    // A bone's place and its three directions in the map. CG_DObjGetWorldTagPos (0x1400D4090) does this and hands
+    // out the place alone; these are the two calls it makes.
+    //
+    bool BoneFrame(const Game::centity_s& cent, const int part, float org[3], float axis[3][3])
+    {
+      using BoneIndex_t = int (*)(const Game::DObj* obj, unsigned int name, std::uint8_t* index);
+      using BoneMat_t = const Game::DObjAnimMat* (*)(const Game::centity_s* cent, const Game::DObj* obj, int index);
+      constexpr std::uintptr_t BONE_INDEX = 0x1402AA690, BONE_MAT = 0x1400D3C60;
+
+      const auto name = Game::SL_FindString(PARTS[part].bone);
+      const auto* obj = Game::Com_GetClientDObj(cent.nextState.number, 0);
+      std::uint8_t index = 0xFE;
+      if (name == 0 || obj == nullptr || reinterpret_cast<BoneIndex_t>(BONE_INDEX)(obj, name, &index) == 0)
       {
         return false;
       }
-      const auto* cg = Game::CL_GetLocalClientGlobals(0);
-      const float d[3] = {point[0] - eye[0], point[1] - eye[1], point[2] - eye[2]};
-      Game::trace_t body{};
-      Game::CG_LocationalTrace(&body, eye, point, cg != nullptr ? cg->predictedPlayerState.clientNum : -1,
-                               0x2000000 /* CONTENTS_BODY */);
-      return body.fraction >= 1.0f || (1.0f - body.fraction) * sqrtf(Dot(d, d)) < 0.75f * INCHES;
+      const auto* mat = reinterpret_cast<BoneMat_t>(BONE_MAT)(&cent, obj, index);
+      if (mat == nullptr)
+      {
+        return false;
+      }
+      // The bones are kept less the eye's place. Read through the client's own cg: IW4x32X64 moves the stock one, whose
+      // address reads 0 then - every wound was as far from its body as the eye is from the map's middle.
+      const auto* offset = Game::CL_GetLocalClientGlobals(0)->refdef.viewOffset;
+      for (int i = 0; i < 3; ++i)
+      {
+        org[i] = mat->trans[i] + offset[i];
+      }
+      const float x = mat->quat[0], y = mat->quat[1], z = mat->quat[2], w = mat->quat[3];
+      const float len = x * x + y * y + z * z + w * w;
+      if (!Finite3(org) || !(len > 1e-6f) || !isfinite(len))
+      {
+        return false;
+      }
+      const float s = 2.0f / len;
+      axis[0][0] = 1.0f - s * (y * y + z * z);
+      axis[0][1] = s * (x * y + z * w);
+      axis[0][2] = s * (x * z - y * w);
+      axis[1][0] = s * (x * y - z * w);
+      axis[1][1] = 1.0f - s * (x * x + z * z);
+      axis[1][2] = s * (y * z + x * w);
+      axis[2][0] = s * (x * z + y * w);
+      axis[2][1] = s * (y * z - x * w);
+      axis[2][2] = 1.0f - s * (x * x + y * y);
+      return true;
+    }
+
+    bool OnVulkan()
+    {
+      return vkrender_answered() == 1;
     }
 
     // ---------------------------------------------------------------- the level's counters
@@ -301,14 +260,16 @@ namespace Components
     int g_limbsCut;   // dismemberments this level, for goreStats
     int g_obituaries; // obituaries through the door this level
     int g_deaths;     // evidence lines printed this level (DEATH_LOG, below)
-    int g_woundsDrawn; // wound sprites the last renderer frame issued
-    // IW4x-32: wound sprites issued since the level loaded. The status line's drawn= is
+    unsigned int g_drawnBefore; // the renderer's own count when the level began
+    int g_woundsDrawn; // wounds the last frame handed to the renderer
+    // IW4x-32: wounds the renderer put into a picture since the level loaded. The status line's drawn= is
     // this, not the last frame's: a snapshot answers "is a corpse in view at the very
     // moment of the line" - a 5-min run with 18 wounds printed drawn=0 eleven times
     // because each 30 s line landed while the spectator looked away. The cumulative
     // answers what the line is asked: has the draw path ever actually handed one over.
     //
     int g_woundsDrawnRun;
+    unsigned int g_woundsHanded = 0, g_woundsAway = 0, g_woundsNoBone = 0, g_woundsBehind = 0;
     int g_statusAt;   // the last IW4X32_GORE line's cg time
     int g_lastTime;   // client clock at the last integration step
   }
@@ -777,12 +738,6 @@ namespace Components
           }
         }
 
-        // The fatal hit leaves its wound. Beyond the one headshot answer above the protocol
-        // names no bone for another player's death, so the wound sits on the torso.
-        //
-        Components::Gore::RecordHit(victim, head ? Gore::LIMB_HEAD : Gore::BONE_CHEST,
-                                    head ? Gore::WOUND_SIZE_HEAD : Gore::WOUND_SIZE_LARGE);
-
         // What hit him shows: a head goes on bleeding, a sniper rifle or a shotgun drives a second, heavier
         // burst out of his far side.
         //
@@ -793,6 +748,7 @@ namespace Components
         }
         const auto* const hitter = weaponKey < DEATH_MOD_BASE ? Game::BG_GetWeaponDef(weaponKey) : nullptr;
         const int killer = death[OBIT_KILLER];
+        Components::Gore::RecordDeath(victim, killer, head, blast);
         if (!blast && hitter != nullptr && killer >= 0 && killer < Game::MAX_CLIENTS && killer != victim &&
             (hitter->weapClass == Game::WEAPCLASS_SNIPER || hitter->weapClass == Game::WEAPCLASS_SPREAD))
         {
@@ -884,81 +840,175 @@ namespace Components
     return blood == nullptr || blood->current.integer != 0;
   }
 
-  void Gore::RecordHit(const int clientNum, const int bone, const int magnitude)
+  // A free slot, the oldest wound of this body making room when the body is full, the oldest anywhere when the scene
+  // is (owner: oldest dropped first). Bounded means bounded: nullptr when even that makes no room.
+  //
+  Gore::Wound* Gore::NewWound(const int clientNum)
   {
-    if (!WoundsActive() || clientNum < 0 || clientNum >= Game::MAX_CLIENTS)
-    {
-      return;
-    }
-    int size = magnitude;
-    if (size < WOUND_SIZE_SMALL)
-    {
-      size = WOUND_SIZE_SMALL;
-    }
-    if (size >= WOUND_SIZE_COUNT)
-    {
-      size = WOUND_SIZE_COUNT - 1;
-    }
-
-    // One bone, one wound: a repeat hit on the same spot enlarges rather than tiles, the
-    // way a real entry and its friends do not punch identical holes side by side.
-    //
-    for (auto& wound : Pool)
-    {
-      if (wound.used && wound.clientNum == clientNum && wound.bone == bone)
-      {
-        if (size > wound.size)
-        {
-          wound.size = size;
-        }
-        wound.stamp = ++Stamp;
-        return;
-      }
-    }
-
-    // Room first: the oldest wound of this body goes when the body is full, the oldest
-    // wound anywhere goes when the scene is full (owner: oldest dropped first). When even
-    // eviction cannot make room, the new hit simply does not get a slot - bounded means
-    // bounded.
-    //
-    bool room = true;
     while (BodyCount(clientNum) >= WOUNDS_PER_BODY)
     {
       if (!EvictOldest([clientNum](const Wound& wound) { return wound.clientNum == clientNum; }))
       {
-        room = false;
-        break;
+        return nullptr;
       }
     }
-    while (room && TotalUsed() >= WOUNDS_TOTAL)
+    while (TotalUsed() >= WOUNDS_TOTAL)
     {
       if (!EvictOldest([](const Wound&) { return true; }))
       {
-        room = false;
-        break;
+        return nullptr;
       }
     }
-    if (!room)
-    {
-      return;
-    }
-
     for (auto& wound : Pool)
     {
       if (!wound.used)
       {
+        wound = Wound{};
         wound.used = true;
         wound.clientNum = clientNum;
-        wound.bone = bone;
-        wound.size = size;
-        wound.stamp = ++Stamp;
         wound.entNum = -1;
-        wound.time = Game::CL_GetLocalClientGlobals(0)->time;
-        for (int i = 0; i < 3; ++i)
+        wound.diedAt = -1;
+        wound.stamp = ++Stamp;
+        unsigned seed = Stamp * 7919u + static_cast<unsigned>(clientNum);
+        wound.seed = Seed01(seed) * 1000.0f;
+        return &wound;
+      }
+    }
+    return nullptr;
+  }
+
+  // Hangs a wound on a bone: from here on it goes where the bone goes.
+  //
+  void Gore::RecordHit(const Game::centity_s& cent, const int part, const float* pos, const float* out, const int size,
+                       const int time)
+  {
+    float org[3], axis[3][3];
+    if (!Finite3(pos) || !Finite3(out) || !BoneFrame(cent, part, org, axis))
+    {
+      return;
+    }
+    const float rel[3] = {pos[0] - org[0], pos[1] - org[1], pos[2] - org[2]};
+    const float at[3] = {Dot(rel, axis[0]), Dot(rel, axis[1]), Dot(rel, axis[2])};
+    const bool corpse = cent.nextState.eType == Game::ET_PLAYER_CORPSE;
+    const int clientNum = corpse ? cent.nextState.clientNum : cent.nextState.number;
+    if (clientNum < 0 || clientNum >= Game::MAX_CLIENTS)
+    {
+      return;
+    }
+
+    // The same hole twice - one shot seen by the shooter's own game and then told by the server, or two bullets side
+    // by side - is one wound, the larger of the two.
+    //
+    for (auto& wound : Pool)
+    {
+      if (wound.used && wound.clientNum == clientNum && wound.part == part &&
+          wound.entNum == (corpse ? cent.nextState.number : -1))
+      {
+        const float d[3] = {wound.at[0] - at[0], wound.at[1] - at[1], wound.at[2] - at[2]};
+        if (Dot(d, d) < 2.0f * 2.0f)
         {
-          wound.died[i] = Game::cg_entitiesArray[clientNum].entity.pose.origin[i];
+          wound.size = std::max(wound.size, size);
+          wound.stamp = ++Stamp;
+          return;
         }
-        return;
+      }
+    }
+
+    auto* wound = NewWound(clientNum);
+    if (wound == nullptr)
+    {
+      return;
+    }
+    wound->part = part;
+    wound->size = size;
+    wound->time = time;
+    for (int i = 0; i < 3; ++i)
+    {
+      wound->at[i] = at[i];
+      wound->out[i] = Dot(out, axis[i]);
+      wound->died[i] = cent.pose.origin[i];
+    }
+    if (corpse)
+    {
+      wound->entNum = cent.nextState.number;
+      wound->diedAt = time;
+    }
+  }
+
+  // The obituary: every wound he has goes with his body, and the shot that killed him is the big one. The hits
+  // themselves were already seen (HitBlood); a death without one - a blast, a hit nobody's effect showed - gets
+  // wounds on the side the killer stands on.
+  //
+  void Gore::RecordDeath(const int clientNum, const int killer, const bool head, const bool blast)
+  {
+    const auto* cg = Game::CL_GetLocalClientGlobals(0);
+    if (cg == nullptr || !WoundsActive() || clientNum < 0 || clientNum >= Game::MAX_CLIENTS)
+    {
+      return;
+    }
+    const auto& cent = Game::cg_entitiesArray[clientNum].entity;
+    Wound* last = nullptr;
+    for (auto& wound : Pool)
+    {
+      if (!wound.used || wound.clientNum != clientNum || wound.diedAt >= 0)
+      {
+        continue;
+      }
+      wound.diedAt = cg->time;
+      for (int i = 0; i < 3; ++i)
+      {
+        wound.died[i] = cent.pose.origin[i];
+      }
+      if (cg->time - wound.time < 700 && (last == nullptr || wound.stamp > last->stamp))
+      {
+        last = &wound;
+      }
+    }
+    if (last != nullptr && last->size == WOUND_SIZE_SMALL)
+    {
+      last->size = WOUND_SIZE_LARGE;
+    }
+    if (!cent.nextValid || (last != nullptr && !blast))
+    {
+      return;
+    }
+
+    unsigned seed = Stamp * 40503u + static_cast<unsigned>(cg->time);
+    float toward[3] = {Seed01(seed) - 0.5f, Seed01(seed) - 0.5f, 0.1f};
+    if (killer >= 0 && killer < Game::MAX_CLIENTS && killer != clientNum &&
+        Game::cg_entitiesArray[killer].entity.nextValid)
+    {
+      const auto* from = Game::cg_entitiesArray[killer].entity.pose.origin;
+      toward[0] = from[0] - cent.pose.origin[0];
+      toward[1] = from[1] - cent.pose.origin[1];
+    }
+    const float len = sqrtf(toward[0] * toward[0] + toward[1] * toward[1]);
+    if (!(len > 0.01f))
+    {
+      return;
+    }
+    toward[0] /= len;
+    toward[1] /= len;
+    for (int n = 0; n < (blast ? 4 : 1); ++n)
+    {
+      const int part = head ? PART_HEAD
+                            : blast ? static_cast<int>(Seed01(seed) * static_cast<float>(PARTS_COUNT)) % PARTS_COUNT
+                                    : PART_CHEST;
+      float org[3], axis[3][3];
+      if (!BoneFrame(cent, part, org, axis))
+      {
+        continue;
+      }
+      const float out[3] = {toward[0] + (Seed01(seed) - 0.5f) * 0.8f, toward[1] + (Seed01(seed) - 0.5f) * 0.8f, 0.1f};
+      const float k = PARTS[part].thick / sqrtf(Dot(out, out));
+      const float pos[3] = {org[0] + out[0] * k, org[1] + out[1] * k, org[2] + out[2] * k + Seed01(seed) * 3.0f};
+      RecordHit(cent, part, pos, out, head ? WOUND_SIZE_HEAD : WOUND_SIZE_LARGE, cg->time);
+    }
+    for (auto& wound : Pool)
+    {
+      if (wound.used && wound.clientNum == clientNum && wound.diedAt < 0)
+      {
+        wound.diedAt = cg->time;
       }
     }
   }
@@ -971,9 +1021,64 @@ namespace Components
       return;
     }
     PlayBlood(pos, dir, true, cg->time); // the entry's own puff is the engine's; this is the heavier one behind it
-  }
+    if (!OnVulkan())
+    {
+      return;
+    }
 
-  // ---------------------------------------------------------------- p2: tearing and flying
+    // Whose body, and where on it: the bone nearest to the hit, of everybody close enough to have been hit.
+    //
+    const Game::centity_s* hit = nullptr;
+    int hitPart = 0;
+    float hitAway = 18.0f, hitOrg[3]{};
+    for (int e = 0; e < CORPSES_END; ++e)
+    {
+      const auto& cent = Game::cg_entitiesArray[e].entity;
+      if (!cent.nextValid || (cent.nextState.eType != Game::ET_PLAYER && cent.nextState.eType != Game::ET_PLAYER_CORPSE))
+      {
+        continue;
+      }
+      const float d[3] = {cent.pose.origin[0] - pos[0], cent.pose.origin[1] - pos[1], cent.pose.origin[2] - pos[2]};
+      if (!(Dot(d, d) < 110.0f * 110.0f))
+      {
+        continue;
+      }
+      for (int part = 0; part < PARTS_COUNT; ++part)
+      {
+        float org[3], axis[3][3];
+        if (!BoneFrame(cent, part, org, axis))
+        {
+          continue;
+        }
+        const float b[3] = {pos[0] - org[0], pos[1] - org[1], pos[2] - org[2]};
+        const float away = sqrtf(Dot(b, b)) - PARTS[part].thick * 0.5f;
+        if (away < hitAway)
+        {
+          hit = &cent;
+          hitPart = part;
+          hitAway = away;
+          std::memcpy(hitOrg, org, sizeof(hitOrg));
+        }
+      }
+    }
+    if (hit == nullptr)
+    {
+      return;
+    }
+
+    // The way out of the body there: between where the blood flies and straight away from the bone.
+    //
+    float away[3] = {pos[0] - hitOrg[0], pos[1] - hitOrg[1], pos[2] - hitOrg[2]};
+    const float awayLen = std::max(sqrtf(Dot(away, away)), 0.01f);
+    const float dirLen = std::max(sqrtf(Dot(dir, dir)), 0.01f);
+    const float side = Dot(away, dir) < 0.0f ? -1.0f : 1.0f;
+    float out[3];
+    for (int i = 0; i < 3; ++i)
+    {
+      out[i] = side * dir[i] / dirLen + 0.8f * away[i] / awayLen;
+    }
+    RecordHit(*hit, hitPart, pos, out, hitPart == PART_HEAD ? WOUND_SIZE_HEAD : WOUND_SIZE_SMALL, cg->time);
+  }
 
   void Gore::TearLimbs(const int clientNum, float* origin, const float* facing,
                        const char* const weapon, const int mod, const int time)
@@ -1192,6 +1297,8 @@ namespace Components
     }
     g_woundsDrawn = 0;
     g_woundsDrawnRun = 0;
+    unsigned int frames;
+    (void)vk_target_wounds(&g_drawnBefore, &frames);
     g_statusAt = 0;
     g_lastTime = 0;
   }
@@ -1241,137 +1348,136 @@ namespace Components
     g_statusAt = cg->time;
     Logger::Print("IW4X32_GORE;level={};wounds={};drawn={};limbs={};beats={}\n", CgGoreLevel.get<int>(),
                   ActiveWounds(), g_woundsDrawnRun, ActiveLimbs(), g_beats);
+    unsigned int asked, unseen, looked;
+    float nearest;
+    vk_target_wounds_why(&asked, &unseen, &looked, &nearest);
+    Logger::Print("IW4X32_WOUNDS;handed={};away={};nobone={};behind={};asked={};unseen={};looked={};nearest={}\n",
+                  g_woundsHanded, g_woundsAway, g_woundsNoBone, g_woundsBehind, asked, unseen, looked, nearest);
   }
 
-  namespace
-  {
-    // One projected billboard: a world point through the frame's own refdef, a sprite into
-    // the 2D stream the engine submits with it. False = behind the camera or off screen
-    // (the sprite is then not issued at all - the honest meaning of "drawn").
-    //
-    bool ProjectSprite(const Game::refdef_t& refdef, const float* world, const float size,
-                       float out[4])
-    {
-      const auto& view = refdef.view;
-      if (!Finite3(world) || !Finite3(view.org))
-      {
-        return false; // see Finite3: a NaN through here is an infinity on the GPU
-      }
-      const float rel[3] = {world[0] - view.org[0], world[1] - view.org[1], world[2] - view.org[2]};
-      // IW4x-32: the refdef camera is CoD's, not OpenGL's: axis[0] is forward, axis[1]
-      // left, axis[2] up - read exactly as the game's own debug projection reads it
-      // (R_ProjectDebugPoint, src/Game/Functions.cpp). Forward in axis[2] - what this had
-      // - measures the body's HEIGHT over the eye, not its distance: near everything fell
-      // under the 0.1 plane test and no sprite was ever issued (drawn=0 in every status
-      // line of the 2026-12-24 live run, 18 wounds in the pool the whole time).
-      //
-      const float fwd = Dot(rel, view.axis[0]);
-      if (fwd < 4.0f)
-      {
-        return false;
-      }
-      const float ndcX = Dot(rel, view.axis[1]) / (fwd * view.tanHalfFovX);
-      const float ndcY = Dot(rel, view.axis[2]) / (fwd * view.tanHalfFovY);
-      if (ndcX < -1.25f || ndcX > 1.25f || ndcY < -1.25f || ndcY > 1.25f)
-      {
-        return false;
-      }
-      // axis[1] is LEFT: the screen x runs against it, the way R_ProjectDebugPoint's
-      // halfWidth * (1 - left/(forward*tan)) does.
-      //
-      const float px = static_cast<float>(refdef.x) + (0.5f - ndcX * 0.5f) * static_cast<float>(refdef.width);
-      const float py = static_cast<float>(refdef.y) + (0.5f - ndcY * 0.5f) * static_cast<float>(refdef.height);
-      const float halfPx = (size / (fwd * view.tanHalfFovY)) * static_cast<float>(refdef.height) * 0.5f;
-      out[0] = px - halfPx;
-      out[1] = py - halfPx;
-      out[2] = halfPx * 2.0f;
-      out[3] = halfPx * 2.0f;
-      return true;
-    }
-
-    constexpr float WOUND_SIZE[Gore::WOUND_SIZE_COUNT] = {0.045f * INCHES, 0.07f * INCHES, 0.08f * INCHES};
-    const char* const WOUND_NAME[Gore::WOUND_SIZE_COUNT] = {
-        "iw4x32/gore/wound_small", "iw4x32/gore/wound_large", "iw4x32/gore/wound_head"};
-  }
-
+  // The wounds of this frame go to our Vulkan renderer, which paints them onto the bodies in the finished 3D picture
+  // (iw4x32/vkrender/src/post/wounds_vk.h). Direct3D 9 keeps the original game's look: no wounds on the bodies there.
+  //
   void Gore::DrawFrame()
   {
-    g_woundsDrawn = 0;
+    constexpr int LIVE_MS = 14000; // a man who lives is patched up after this long, as his health is
+    constexpr float RADIUS[WOUND_SIZE_COUNT] = {4.4f, 6.4f, 3.8f};
+    static iw4x32_wound list[WOUNDS_TOTAL];
+    static float eye[3];
 
-    if (!Game::CL_IsCgameInitialized() || !WoundsActive())
+    if (!OnVulkan())
     {
       return;
     }
-    const auto* cg = Game::CL_GetLocalClientGlobals(0);
+    const auto* cg = Game::CL_IsCgameInitialized() && WoundsActive() ? Game::CL_GetLocalClientGlobals(0) : nullptr;
     if (cg == nullptr || cg->time <= 0)
     {
+      if (g_woundsDrawn != 0)
+      {
+        vk_target_set_wounds(list, 0, eye);
+        g_woundsDrawn = 0;
+      }
       return;
     }
 
     const auto now = cg->time;
-
-    const auto& refdef = cg->refdef;
-    // a 2D picture gets no light from the map: at full strength it glows on a body in the shade
-    const float color[4] = {0.42f, 0.42f, 0.42f, 0.8f};
-
-    // The wounds: each on its bone of the body it was made on - the player until the server puts
-    // his corpse down, that corpse for as long as it lies there.
-    //
-    bool retired[Pool.size()]{};
-    for (size_t w = 0; w < Pool.size(); ++w)
+    const auto& view = cg->refdef.view;
+    unsigned int count = 0;
+    for (auto& wound : Pool)
     {
-      auto& wound = Pool[w];
-      if (!wound.used || wound.clientNum < 0 || wound.clientNum >= Game::MAX_CLIENTS)
+      if (!wound.used)
       {
         continue;
       }
-      if (wound.entNum < 0)
+      float strength = 1.0f;
+      if (wound.entNum >= 0)
+      {
+        if (!IsCorpseOf(wound.entNum, wound.clientNum))
+        {
+          wound.used = false; // the corpse is gone, its wounds go with it
+          continue;
+        }
+      }
+      else if (wound.diedAt >= 0)
       {
         if (const auto* corpse = FindCorpse(wound.clientNum, wound.died))
         {
           wound.entNum = corpse->nextState.number;
         }
-        else if (now - wound.time > 1500 || now < wound.time)
+        else if (now - wound.diedAt > 1500 || now < wound.diedAt)
         {
-          retired[w] = true; // no corpse came: he left, or died where bodies vanish
+          wound.used = false; // no corpse came: he left, or died where bodies vanish
           continue;
         }
       }
-      else if (!IsCorpseOf(wound.entNum, wound.clientNum))
+      else
       {
-        retired[w] = true; // the corpse is gone, its wounds go with it
-        continue;
+        const int age = now - wound.time;
+        if (age < 0 || age >= LIVE_MS)
+        {
+          wound.used = false;
+          continue;
+        }
+        strength = std::min(1.0f, static_cast<float>(LIVE_MS - age) / 3000.0f);
       }
       const auto& cent = Game::cg_entitiesArray[wound.entNum < 0 ? wound.clientNum : wound.entNum].entity;
-      if (!cent.nextValid)
+      float org[3], axis[3][3];
+      if (!cent.nextValid || (wound.entNum < 0 && wound.clientNum == cg->predictedPlayerState.clientNum) ||
+          !BoneFrame(cent, wound.part, org, axis))
       {
+        ++(cent.nextValid ? g_woundsNoBone : g_woundsAway);
+        continue; // out of what the server tells us, or the viewer's own eyes
+      }
+      auto& to = list[count];
+      for (int i = 0; i < 3; ++i)
+      {
+        to.pos[i] = org[i] + wound.at[0] * axis[0][i] + wound.at[1] * axis[1][i] + wound.at[2] * axis[2][i];
+        to.out[i] = wound.out[0] * axis[0][i] + wound.out[1] * axis[1][i] + wound.out[2] * axis[2][i];
+      }
+      const float rel[3] = {to.pos[0] - view.org[0], to.pos[1] - view.org[1], to.pos[2] - view.org[2]};
+      if (!Finite3(rel) || Dot(rel, view.axis[0]) < -8.0f)
+      {
+        ++g_woundsBehind;
         continue;
       }
-      auto* material = ArtGet(wound.size, WOUND_NAME[wound.size]);
-      if (material == nullptr)
-      {
-        continue;
-      }
-      float world[3];
-      float quad[4];
-      if (!BodyPoint(cent, wound.bone, world) ||
-          !ProjectSprite(refdef, world, WOUND_SIZE[wound.size], quad) || !InSight(refdef.view.org, world))
-      {
-        continue;
-      }
-      Game::R_AddCmdDrawStretchPic(quad[0], quad[1], quad[2], quad[3], 0.0f, 0.0f, 1.0f, 1.0f,
-                                   color, material);
-      ++g_woundsDrawn;
-      ++g_woundsDrawnRun;
-    }
-    for (size_t w = 0; w < Pool.size(); ++w)
-    {
-      if (retired[w])
-      {
-        Pool[w].used = false;
-      }
+      to.radius = RADIUS[wound.size];
+      to.age = static_cast<float>(std::max(now - wound.time, 0)) * 0.001f;
+      to.seed = wound.seed;
+      to.strength = strength;
+      to.kind = wound.size;
+      ++count;
     }
 
+    std::memcpy(eye, view.org, sizeof(eye));
+    constexpr unsigned int NEAREST = 64; // VK_TARGET_WOUNDS
+    if (count > NEAREST)
+    {
+      const auto away = [](const iw4x32_wound& w)
+      {
+        const float d[3] = {w.pos[0] - eye[0], w.pos[1] - eye[1], w.pos[2] - eye[2]};
+        return Dot(d, d);
+      };
+      std::nth_element(list, list + NEAREST, list + count,
+                       [&](const iw4x32_wound& a, const iw4x32_wound& b) { return away(a) < away(b); });
+      count = NEAREST;
+    }
+    g_woundsHanded += count;
+    if (count != 0 || g_woundsDrawn != 0)
+    {
+      vk_target_set_wounds(list, count, eye);
+    }
+    g_woundsDrawn = static_cast<int>(count);
+    unsigned int drawn, frames;
+    if (vk_target_wounds(&drawn, &frames) == 0)
+    {
+      static bool said = false;
+      if (!said)
+      {
+        said = true;
+        Logger::Print("gore: this device cannot draw the wounds - bodies stay clean\n");
+      }
+    }
+    g_woundsDrawnRun = static_cast<int>(drawn - g_drawnBefore);
   }
 
   // ---------------------------------------------------------------- dvars, command, component
@@ -1406,9 +1512,9 @@ namespace Components
                   (StockBlood() && StockBlood()->current.integer == 0) ? "off" : "on",
                   ActiveWounds(), WOUNDS_TOTAL, WOUNDS_PER_BODY, Dropped, g_limbsCut,
                   ActiveLimbs(), GIBS_TOTAL);
-    Logger::Print("gore: drawn last frame {} ({} since the level load), art "
-                  "ready {}/{}, frames {}, obituaries seen {}, beats {}\n",
-                  g_woundsDrawn, g_woundsDrawnRun, ArtReady(), ART_COUNT, Frames,
+    Logger::Print("gore: drawn last frame {} ({} since the level load), frames {}, "
+                  "obituaries seen {}, beats {}\n",
+                  g_woundsDrawn, g_woundsDrawnRun, Frames,
                   g_obituaries, g_beats);
   }
 

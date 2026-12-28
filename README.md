@@ -5,7 +5,7 @@ Modern Warfare 2 (2009) multiplayer with up to <!--iw4x32:slots-->128<!--/iw4x32
 It's a modified version of [IW4x](https://github.com/iw4x/iw4x-client) for the 64-bit Steam game. The maps, guns and killstreaks are the ones you know, and
 you can still join normal IW4x servers with it.
 
-Current version: <!--iw4x32:version-->v3.10-r5562<!--/iw4x32:version-->, built on IW4x <!--iw4x32:iw4x-->r5562<!--/iw4x32:iw4x-->. [Release notes](https://github.com/shaunypnz/iw4x-32/releases/latest)
+Current version: <!--iw4x32:version-->v3.11-r5562<!--/iw4x32:version-->, built on IW4x <!--iw4x32:iw4x-->r5562<!--/iw4x32:iw4x-->. [Release notes](https://github.com/shaunypnz/iw4x-32/releases/latest)
 
 ## Install
 
@@ -34,7 +34,7 @@ Vulkan you get:
 - SMAA for smooth edges, and HDR if your screen has it
 - sharper sun shadows, and moving shadows, where the sun drifts slowly and the shadows move with it
 
-Blood and gore can be changed or turned off with either renderer.
+Blood and gore can be changed or turned off with either renderer. Bullet wounds on bodies need Vulkan.
 
 Vulkan and ray tracing are new. If something looks wrong, switch back to Direct3D 9 and
 [tell us about it](https://github.com/shaunypnz/iw4x-32/issues).

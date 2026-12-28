@@ -17,10 +17,10 @@ namespace Components
   // master or another player can see, and a stock client joining ours sees exactly what it
   // always saw.
   //
-  // What the client is NOT told, and so what this module does not do: which bone a hit took
-  // (an obituary names none), where a hit landed, and whether a man is back from the death
-  // that made a wound. A wound therefore sits on the torso, or on the head where the client
-  // is told it was a headshot, and it stays on the man it marked.
+  // A bullet that strikes a body is shown to every client as a puff of blood, and that is where a wound goes: on the
+  // bone nearest to it, turned the way it came, and from there on it moves with that bone. A death without such a hit
+  // gets its wound on the side the killer stood on. The wounds are painted by our Vulkan renderer onto the bodies
+  // themselves; Direct3D 9 keeps the original game's look.
   //
   // Settings: cg_goreLevel 0 off / 1 wounds / 2 wounds + dismemberment. The stock
   // cg_blood 0 wins over all of it.
@@ -73,12 +73,12 @@ namespace Components
 
     Gore();
 
-    // The one entry point of the wound store: a hit landed on clientNum's bone. magnitude
-    // is 0..2 (WOUND_SIZE_*). The oldest wound of that body is evicted when its cap is
-    // full, and the oldest wound anywhere when the total cap is full. No-op while gore is
-    // off.
+    // The two entries of the wound store. RecordHit hangs a wound of size WOUND_SIZE_* on one of the body's parts (the
+    // list is in Gore.cpp); RecordDeath is the obituary: the wounds a man has go with his corpse. The oldest wound of
+    // a body is evicted when its cap is full, and the oldest anywhere when the total cap is full.
     //
-    static void RecordHit(int clientNum, int bone, int magnitude);
+    static void RecordHit(const Game::centity_s& cent, int part, const float* pos, const float* out, int size, int time);
+    static void RecordDeath(int clientNum, int killer, bool head, bool blast);
 
     // True when wounds should exist at all right now: cg_goreLevel >= 1 and the stock
     // cg_blood is not 0. Read fresh each call so a mid-match cg_blood 0 takes effect.
@@ -91,7 +91,7 @@ namespace Components
 
     // What the store holds, for the goreStats command, the IW4X32_GORE status line and the
     // frame-time before/after evidence: active wounds, the limbs still bound for the pool,
-    // the wound sprites the last frame handed to the renderer, and the total evicted by the
+    // the wounds the last frame handed to the renderer, and the total evicted by the
     // caps since the level loaded. (The status line's drawn= is the run-total instead - a
     // per-frame snapshot answers only "is a corpse in view at the moment of the line"; see
     // g_woundsDrawnRun in Gore.cpp.)
@@ -106,12 +106,16 @@ namespace Components
     {
       bool used;
       int clientNum;
-      int bone;
-      int size;    // WOUND_SIZE_*
-      unsigned stamp; // client frames, for oldest-first eviction
+      int part;       // which bone, an index of Gore.cpp's PARTS
+      int size;       // WOUND_SIZE_*
+      unsigned stamp; // for oldest-first eviction
       int entNum;     // the corpse it sits on, -1 until the server has put one down
       int time;       // cg time ms of the hit
+      int diedAt;     // cg time ms of his death, -1 while he lives
       float died[3];  // where he stood then: tells his corpses apart
+      float at[3];    // the hit in the bone's own directions
+      float out[3];   // and the way out of the body
+      float seed;     // 0..1000
     };
 
     // One limb in flight. Its own gravity and bounce stand in for the engine's phys system
@@ -136,7 +140,7 @@ namespace Components
     static void RegisterDvars();
     static void ClearWounds();          // level change / disconnect: nothing survives it
     static void Frame();                // client frame tick: the stamp + status line
-    static void DrawFrame();            // renderer frame: wounds, stumps, gibs, blood
+    static void DrawFrame();            // renderer frame: the wounds, handed to our Vulkan renderer
     static void PrintStats();           // the goreStats console command
 
   public:
@@ -156,6 +160,7 @@ namespace Components
     static void AdvanceGibs(int now, int last);
     static void FreeOldestGib();
 
+    static Wound* NewWound(int clientNum);
     static int BodyCount(int clientNum);
     static int TotalUsed();
     template<typename Predicate>
