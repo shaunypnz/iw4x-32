@@ -5,7 +5,7 @@ Modern Warfare 2 (2009) multiplayer with up to <!--iw4x32:slots-->128<!--/iw4x32
 It's a modified version of [IW4x](https://github.com/iw4x/iw4x-client) for the 64-bit Steam game. The maps, guns and killstreaks are the ones you know, and
 you can still join normal IW4x servers with it.
 
-Current version: <!--iw4x32:version-->v3.9-r5562<!--/iw4x32:version-->, built on IW4x <!--iw4x32:iw4x-->r5562<!--/iw4x32:iw4x-->. [Release notes](https://github.com/shaunypnz/iw4x-32/releases/latest)
+Current version: <!--iw4x32:version-->v3.10-r5562<!--/iw4x32:version-->, built on IW4x <!--iw4x32:iw4x-->r5562<!--/iw4x32:iw4x-->. [Release notes](https://github.com/shaunypnz/iw4x-32/releases/latest)
 
 ## Install
 
@@ -18,7 +18,7 @@ You need Call of Duty: Modern Warfare 2 (2009) from Steam. The Microsoft Store v
 The first time, it finds your game, installs IW4x with the [official launcher](https://github.com/iw4x/launcher), adds
 IW4x-32 and makes a shortcut. After that, use the shortcut. It checks for updates every time you start it.
 
-The shortcut opens a small menu where you can play IW4x-32, play normal IW4x, host a server or uninstall. If you don't
+The shortcut first looks for updates to IW4x and IW4x-32, then opens a small menu where you can play IW4x-32, play normal IW4x, change the renderer or uninstall. If you don't
 press anything it starts IW4x-32 after 5 seconds.
 
 ## Graphics
@@ -41,7 +41,7 @@ Vulkan and ray tracing are new. If something looks wrong, switch back to Direct3
 
 ## Host a server
 
-Pick "Host" in the menu and choose how many players: 32, 64, 96 or <!--iw4x32:slots-->128<!--/iw4x32:slots-->. The first start creates `userraw\server_iw4x32.cfg` in your game folder. Set
+Run `IW4x-32.bat --server` (on Linux `./IW4x-32.sh --server`) and choose how many players: 32, 64, 96 or <!--iw4x32:slots-->128<!--/iw4x32:slots-->. The first start creates `userraw\server_iw4x32.cfg` in your game folder. Set
 the server name, rcon password and maps there, then restart the server.
 
 Forward UDP port 28960 on your router so other people can join. To add bots, type `spawnBot 10` in the server console.
