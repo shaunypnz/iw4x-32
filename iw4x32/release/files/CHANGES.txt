@@ -1,4 +1,6 @@
 v3.8-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+v3.9-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+
 
 v3.7-r5562: IW4x r5562 (now up to 128 players) - this kit is built for official IW4x r5562 and passed the live 128-player test.
     - You can join servers with more than 18 slots over the internet again. From v2.57 to v3.6 they turned away every player who wasn't on the same PC

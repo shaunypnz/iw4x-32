@@ -49,6 +49,7 @@
 #include "Modules/IW4x32ScriptPool.hpp"
 #include "Modules/IW4x32Endon.hpp"
 #include "Modules/IW4x32Scoreboard.hpp"
+#include "Modules/ScoreboardCompact.hpp"
 #include "Modules/IW4x32X64.hpp"
 #include "Modules/ForceUAV.hpp"
 // IW4x-32: the aimresponse command - PR-453's fourteen stick curves, measured.
@@ -175,6 +176,7 @@ namespace Components
     Register(new IW4x32ScriptPool()); // IW4x-32: before anything runs a script
     Register(new IW4x32Endon());
     Register(new IW4x32Scoreboard());
+    Register(new ScoreboardCompact()); // IW4x-32: cg_scoreboardCompact - the compact row geometry, default off
 
     // High priority
     //
