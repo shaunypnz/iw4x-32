@@ -11,6 +11,8 @@ You need Call of Duty: Modern Warfare 2 (2009) from Steam.
 That file downloads everything else and makes a shortcut. If you'd rather have a zip, take `IW4x-32-@VERSION@.zip`.
 
 ### Newest changes
+- **New bullet wounds with Vulkan.** Blood soaks into the clothes and gear where the bullet hit, moves with the body and stays on it. The
+  flat red stickers on dead players are gone with both renderers. Direct3D 9 keeps the game's own blood sprays.
 - **The start menu checks for updates first.** It looks for a new IW4x and a new IW4x-32 before you pick anything, shows both versions, and
   shows what it downloads and how far along it is. A new IW4x-32 is in before the menu opens.
 - **A shorter start menu.** Hosting is no longer in it. To host, run `IW4x-32.bat --server`, or `./IW4x-32.sh --server` on Linux.
@@ -107,10 +109,8 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 <summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v3.11-r5562
+### What's new in v3.12-r5562
 A kit / launcher update on the same official **IW4x r5562**, live-tested on a 128-slot server (127 bots + a real client), and 32 slots with 31 bots, 96 slots with 48 bots.
-- New bullet wounds on Vulkan: blood soaks into the clothes and gear where the bullet hit and stays on the body
-- The flat red wound stickers are gone on both renderers
 <!-- /whats-new -->
 
 </details>

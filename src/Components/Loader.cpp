@@ -49,6 +49,7 @@
 #include "Modules/IW4x32ScriptPool.hpp"
 #include "Modules/IW4x32Endon.hpp"
 #include "Modules/IW4x32Scoreboard.hpp"
+#include "Modules/IW4x32Squads.hpp"
 #include "Modules/ScoreboardCompact.hpp"
 #include "Modules/ScoreboardSort.hpp"
 #include "Modules/IW4x32X64.hpp"
@@ -177,6 +178,7 @@ namespace Components
     Register(new IW4x32ScriptPool()); // IW4x-32: before anything runs a script
     Register(new IW4x32Endon());
     Register(new IW4x32Scoreboard());
+    Register(new IW4x32Squads()); // IW4x-32: sv_squads - squads of four above 18 slots, off by default
     Register(new ScoreboardCompact()); // IW4x-32: cg_scoreboardCompact - the compact row geometry, default off
     Register(new ScoreboardSort()); // IW4x-32: cg_scoreboardCompact=1 - rows sorted team-then-score before the draw, default off
 
