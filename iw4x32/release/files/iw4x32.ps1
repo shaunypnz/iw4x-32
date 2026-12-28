@@ -28,7 +28,8 @@
 # Versions: IW4x-32's iw4x.dll is built for one IW4x release (x, e.g. r5278); your official IW4x is y. Both are read
 # from the dlls themselves. x = y: all good. Otherwise vanilla IW4x runs y and IW4x-32 runs its own x build; a y
 # older than x is updated with the official launcher first.
-# Every start: checks GitHub for a new IW4x-32 (5 s, no network = just start) and installs it only from a latest.json
+# Every start: checks GitHub for a new IW4x and a new IW4x-32 - before the start menu, which shows both (5 s, no
+# network = just start). IW4x itself is only ever updated by the official launcher. IW4x-32 is installed only from a latest.json
 # signed by a key on the release key list, with every file's SHA-256 checked (all checked before any is swapped in;
 # never an older release). A signed manifest is still refused when a files/legacy path leaves the kit folder, its
 # base_url is not this repo on GitHub (https), its "expires" is in the past, or its "issued" predates the last
@@ -36,7 +37,7 @@
 # runs when it is needed (it checks GitHub, which allows 60 requests an hour): to install or update IW4x, or for
 # vanilla IW4x - at most every 15 minutes with its online check, in between with --skip-remote.
 # A crash: a hung game or its crash reporter keeps Steam saying MW2 is running. Before every start they are
-# closed (a game that still runs only after a yes); [6] in the menu / --fix does it on its own.
+# closed (a game that still runs only after a yes); [4] in the menu / --fix does it on its own.
 # Test hooks: IW4X32_GAME, IW4X32_STEAM, IW4X32_UPDATE_URL, IW4X32_LAUNCHER_RELEASE_URL,
 # IW4X32_NO_START=1 (print the command, start nothing), IW4X32_NO_SHORTCUTS=1, IW4X32_YES=1 (uninstall without asking).
 # IW4X32_TEST_RELEASE_KEY / IW4X32_TEST_X64_EXE_SHA are honoured only with an http://127.0.0.1: update URL (kit_test.sh).
@@ -83,6 +84,8 @@ if ($TestHost -and "$env:IW4X32_TEST_RELEASE_KEY") {
 }
 if ($TestHost -and "$env:IW4X32_TEST_X64_EXE_SHA" -match '^[0-9a-f]{64}$') { $X64_EXE_SHA = $env:IW4X32_TEST_X64_EXE_SHA }
 $LauncherRelease = if ($env:IW4X32_LAUNCHER_RELEASE_URL) { $env:IW4X32_LAUNCHER_RELEASE_URL } else { 'https://api.github.com/repos/iw4x/launcher/releases/latest' }
+# where GitHub sends "latest" names the newest official IW4x (.../releases/tag/r5562); no API call, no hourly limit
+$Iw4xLatest = if ($env:IW4X32_IW4X_LATEST_URL) { $env:IW4X32_IW4X_LATEST_URL } elseif ($TestHost) { '' } else { 'https://github.com/iw4x/iw4x-client/releases/latest' }
 $MW2 = 'Call of Duty Modern Warfare 2'
 $Files = Split-Path -Parent $MyInvocation.MyCommand.Path      # <kit>\files: the program, backup\ and mode.txt
 $Kit = Split-Path -Parent $Files                              # the IW4x-32 folder
@@ -126,19 +129,93 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     else { $GameArgs += $a }
 }
 
-function Say($m) { Write-Host "[IW4x-32] $m" }
+# ---- the look: colours, a box and live bars in a console; plain lines in a log or a pipe ------------------------------
+# the characters are named by number: Windows PowerShell 5 reads this file as ANSI
+$Live = $false; $Cols = 80
+try { if (-not [Console]::IsOutputRedirected) { $Cols = [Console]::WindowWidth; $Live = $Cols -ge 72 } } catch { }
+if ($Cols -lt 40) { $Cols = 80 }                        # a terminal that does not say how wide it is
+$BoxChars = if ($Live) { [char[]](0x250C, 0x2510, 0x2514, 0x2518, 0x2500, 0x2502) } else { [char[]]'++++-|' }
+$Full = if ($Live) { [string][char]0x2588 } else { '#' }
+$Empty = if ($Live) { [string][char]0x2591 } else { '-' }
+$Tick = 'x'
+$checked = $false; $FoundManifest = $null               # the update check of this start is done; what it found
+function Put($text, $colour = 'Gray') { Write-Host -NoNewline $text -ForegroundColor $colour }
+function Say($m) { Put '[IW4x-32] ' 'Cyan'; Write-Host "$m" }
 function Warn($m) { $script:Warned = $true; Write-Host "[IW4x-32] WARNING: $m" -ForegroundColor Yellow }
+function Size($n) { if ($n -ge 1048576) { '{0:0.0} MB' -f ($n / 1048576) } else { "$([Math]::Max(1, [Math]::Round($n / 1024))) KB" } }
+function Clear-Live { if ($Live) { Write-Host -NoNewline ("`r" + (' ' * ($Cols - 1)) + "`r") } }
+function Show-Live($before, $part, $after, $width = 24) {
+    # the console's current line, drawn again: text, a bar, text (nothing outside a console)
+    if (-not $Live) { return }
+    $n = [int][Math]::Floor([Math]::Min(1.0, [Math]::Max(0.0, $part)) * $width + 0.5)
+    $room = [Math]::Max(0, $Cols - 1 - $before.Length - $width - 2)
+    $after = "$after"; if ($after.Length -gt $room) { $after = $after.Substring(0, $room) }
+    Put "`r$before"; Put ($Full * $n) 'Green'; Put ($Empty * ($width - $n)) 'DarkGray'; Put ('  ' + $after.PadRight($room))
+}
+function Show-Banner {
+    # the box on top: what this is and which version
+    $w = [Math]::Min(74, $Cols - 4); $h = [string]$BoxChars[4] * $w
+    Write-Host ''
+    Write-Host "  $($BoxChars[0])$h$($BoxChars[1])" -ForegroundColor Cyan
+    foreach ($l in @(@('I W 4 x - 3 2', "$(Installed-Version)  64-bit", 'White'), @("Modern Warfare 2 - up to $Players players", '', 'DarkGray'))) {
+        Put "  $($BoxChars[5])  " 'Cyan'; Put $l[0] $l[2]
+        Put (' ' * [Math]::Max(1, $w - 4 - $l[0].Length - $l[1].Length)); Put $l[1] 'Green'
+        Write-Host "  $($BoxChars[5])" -ForegroundColor Cyan
+    }
+    Write-Host "  $($BoxChars[2])$h$($BoxChars[3])" -ForegroundColor Cyan
+}
+function Show-Heading($t) { Write-Host ''; Write-Host "  $t" -ForegroundColor Cyan }
+function Show-Check($box, $name, $version, $text, $colour = 'Green') {
+    # [x] name  version  what the check found
+    if (-not $version) { $version = '-' }
+    Put '   ['; Put $box $colour; Put ('] ' + $name.PadRight(9) + ' ' + "$version".PadRight(12) + ' '); Write-Host $text -ForegroundColor $colour
+}
 function P($dir, $name) { Join-Path $dir ($name -replace '[\\/]', [IO.Path]::DirectorySeparatorChar) }
 function F($name) { P $script:Files $name }
 function G($name) { P $script:Game $name }
 function Sha($p) { if ($p -and (Test-Path -LiteralPath $p -PathType Leaf)) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower() } else { $null } }
 function ShaBytes($b) { -join ([Security.Cryptography.SHA256]::Create().ComputeHash($b) | ForEach-Object { $_.ToString('x2') }) }
-function Get-Bytes($url, $timeoutSec = 5) {   # 5 s: a version check must never hold up a game start
+function Get-Bytes($url, $timeoutSec = 5, $label = '') {   # $label: a live bar with that name. 5 s: a version check must never hold up a game start
     $req = [Net.HttpWebRequest]::Create($url)
     $req.UserAgent = 'iw4x32-updater'; $req.Timeout = $timeoutSec * 1000; $req.ReadWriteTimeout = $timeoutSec * 1000
     $req.Headers.Add('Cache-Control', 'no-cache')
     $resp = $req.GetResponse()
-    try { $ms = New-Object IO.MemoryStream; $resp.GetResponseStream().CopyTo($ms); return , $ms.ToArray() } finally { $resp.Close() }
+    try {
+        $ms = New-Object IO.MemoryStream
+        if (-not $label) { $resp.GetResponseStream().CopyTo($ms); return , $ms.ToArray() }
+        $in = $resp.GetResponseStream(); $buf = New-Object byte[] 65536; $total = $resp.ContentLength
+        $clock = [Diagnostics.Stopwatch]::StartNew(); $drawn = -1000
+        $name = if ($label.Length -gt 34) { $label.Substring(0, 31) + '...' } else { $label.PadRight(34) }
+        while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+            $ms.Write($buf, 0, $n)
+            if ($Live -and $total -gt 0 -and ($clock.ElapsedMilliseconds - $drawn -ge 80 -or $ms.Length -eq $total)) {
+                $drawn = $clock.ElapsedMilliseconds
+                $speed = Size ($ms.Length / [Math]::Max(0.05, $clock.Elapsed.TotalSeconds))
+                Show-Live "   $name " ($ms.Length / $total) ('{0,3}%  {1}  {2}/s' -f [int][Math]::Floor(100 * $ms.Length / $total), (Size $total), $speed) 16
+            }
+        }
+        if ($total -gt 0 -and $ms.Length -ne $total) { throw "the download stopped after $(Size $ms.Length) of $(Size $total)" }
+        return , $ms.ToArray()
+    } finally { if ($label) { Clear-Live }; $resp.Close() }
+}
+function Start-AskIw4x {
+    # the newest official IW4x, asked while the IW4x-32 check runs: GitHub's answer comes with End-AskIw4x
+    if (-not $Iw4xLatest) { return $null }
+    try {
+        $req = [Net.HttpWebRequest]::Create($Iw4xLatest); $req.Method = 'HEAD'; $req.UserAgent = 'iw4x32-updater'
+        return @($req, $req.BeginGetResponse($null, $null))
+    } catch { return $null }
+}
+function End-AskIw4x($ask) {
+    # "r5562"; $null = could not be found out
+    if (-not $ask) { return $null }
+    try {
+        if (-not $ask[1].AsyncWaitHandle.WaitOne(5000)) { $ask[0].Abort(); return $null }
+        $resp = $ask[0].EndGetResponse($ask[1])
+        try { $m = [regex]::Match("$($resp.ResponseUri)", '/tag/(r\d+)/?$') } finally { $resp.Close() }
+        if ($m.Success) { return $m.Groups[1].Value }
+    } catch { }
+    return $null
 }
 function HexBytes($h) { if ($h.Length % 2) { $h = '0' + $h }; [byte[]](0..($h.Length / 2 - 1) | ForEach-Object { [Convert]::ToByte($h.Substring($_ * 2, 2), 16) }) }
 function Safe-KitPath($p) {
@@ -419,7 +496,7 @@ function Ensure-Launcher {
     try {
         $rel = Get-Json $LauncherRelease
         $asset = @($rel.assets | Where-Object { $_.name -like '*-x86_64-windows.zip' }) | Select-Object -First 1
-        $data = Get-Bytes $asset.browser_download_url 120
+        $data = Get-Bytes $asset.browser_download_url 120 'official IW4x launcher'
     } catch { Say 'the official IW4x launcher is not in the game folder and could not be downloaded - no internet?'; return $null }
     if (('sha256:' + (ShaBytes $data)) -ne "$($asset.digest)".ToLower()) { Say 'download check failed for the IW4x launcher'; return $null }
     $tmp = P $Files ('.launcher-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -504,25 +581,37 @@ function Update-Iw4x {
 function Update-Kit($m) {
     # every file of the release whose SHA-256 differs: download all, check all, then swap them in
     $skip = @(@($m.legacy) | Where-Object { $_ -ne 'files/iw4x.dll' })   # "legacy" only keeps the 32-bit launchers off the x64 dll
-    $todo = @($m.files.PSObject.Properties | Where-Object { $skip -notcontains $_.Name -and (Sha (P $Kit $_.Name)) -ne $_.Value })
+    $all = @($m.files.PSObject.Properties); $n = 0
+    $todo = @(foreach ($t in $all) {
+        $n++; Show-Live '   checking files  ' ($n / $all.Count) "$n of $($all.Count)  $($t.Name)"
+        if ($skip -notcontains $t.Name -and (Sha (P $Kit $t.Name)) -ne $t.Value) { $t }
+    })
+    Clear-Live
     # README.txt says which version this is: last, so that a swap that breaks off half way is done again at the next start
     $todo = @($todo | Where-Object { $_.Name -ne 'README.txt' }) + @($todo | Where-Object { $_.Name -eq 'README.txt' })
     Say "IW4x-32 $($m.version): downloading $($todo.Count) file(s) ..."
     $stage = P $Files ('.update-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     try {
+        $n = 0
         foreach ($t in $todo) {
+            $n++; $step = "[$("$n".PadLeft("$($todo.Count)".Length))/$($todo.Count)] $($t.Name)"
             $url = $m.base_url + ((($t.Name -split '/') | ForEach-Object { [Uri]::EscapeDataString($_) }) -join '/')
-            $data = Get-Bytes $url 120
+            $data = Get-Bytes $url 120 $step
             if ((ShaBytes $data) -ne $t.Value) { throw "download check failed for $($t.Name) - nothing was changed" }
             $dst = P $stage $t.Name
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
             [IO.File]::WriteAllBytes($dst, $data)
+            if ($Live) { Put "   $step  "; Write-Host "$(Size $data.Length) - SHA-256 checked" -ForegroundColor DarkGray }
         }
+        $n = 0
         foreach ($t in $todo) {   # all verified: swap in (this script is already loaded; the .bat is one line)
             $dst = P $Kit $t.Name
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
             Move-Item -LiteralPath (P $stage $t.Name) -Destination $dst -Force
+            $n++; Show-Live '   installing      ' ($n / $todo.Count) "$n of $($todo.Count)"
         }
+        Clear-Live
+        if ($Live) { Write-Host "   installed $($todo.Count) file(s)" -ForegroundColor Green }
     } finally { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
 }
 function Finish-X64Update($m) {
@@ -536,27 +625,62 @@ function Finish-X64Update($m) {
     Update-Kit $m
     Record-Issued $m
 }
-function Do-Update {
-    # a new IW4x-32: every changed file downloaded and checked, then IW4x-32 is put (back) in
+function Show-Iw4xCheck($latest) {
+    # what the check says about the official IW4x: the official launcher is the one that updates it
+    $x = Built-For; $y = Iw4x-Version
+    if ($y -and (VNum $y) -lt (VNum $x)) { Show-Check '!' 'IW4x' $y "old - the official launcher updates it to $x or newer" 'Yellow' }
+    elseif (-not $latest) { Show-Check '-' 'IW4x' $y 'not checked (no internet?)' 'Yellow' }
+    elseif ($y -and (VNum $y) -ge (VNum $latest)) { Show-Check $Tick 'IW4x' $y 'up to date' }
+    else { Show-Check '!' 'IW4x' $y "$latest is out - playing vanilla IW4x updates it" 'Yellow' }
+}
+function Check-Updates {
+    # before the start menu (or before a --play): is there a new IW4x, a new IW4x-32? A new IW4x-32 is installed here,
+    # every changed file downloaded and checked. Returns why it could not be, $null = fine.
+    $script:checked = $true
     $have = Installed-Version
-    $m = $null
-    if (-not $NoUpdate) {
-        try { $m = Get-Manifest }
-        catch {
-            $em = "$($_.Exception.Message)"
-            if ($em -like 'UNSIGNED:*') { Say "update refused: $($em.Substring(10)) - starting IW4x-32 $have as it is" }
-            elseif ($em -like 'REFUSED:*') { Say "update refused: $($em.Substring(9)) - starting IW4x-32 $have as it is" }
-            else { Say "no update check (no internet?) - starting IW4x-32 $have" }
-        }
+    $m = $null; $note = $null; $failed = $null
+    $before = "$env:IW4X32_UPDATED_FROM"; $env:IW4X32_UPDATED_FROM = $null   # the old launcher just updated and started this one
+    Show-Banner
+    Show-Heading 'CHECKING FOR UPDATES'
+    if ($NoUpdate -and -not $before) {
+        Show-Check '-' 'IW4x' (Iw4x-Version) 'check skipped' 'DarkGray'
+        Show-Check '-' 'IW4x-32' $have 'check skipped' 'DarkGray'
+        return $null
     }
-    if ($m -and (KVer $m.version) -lt (KVer $have)) { Say "the release on GitHub ($($m.version)) is older than this IW4x-32 ($have) - not downgrading" }
-    if ($m -and (KVer $m.version) -gt (KVer $have) -and (Game-Running)) { Say 'the game is running - updating next time'; $m = $null }
-    Finish-X64Update $m
-    # the update before the repair: a launcher whose own check is wrong (v2.57 - v2.60 looked for the wrong file) must
-    # still be able to fetch the one that is right. A failed download changes nothing and is said after the repair.
-    $failed = $null
+    if ($Live) { Put '   asking GitHub about IW4x and IW4x-32 ...' 'Yellow' }
+    $ask = Start-AskIw4x
+    if ($before) {
+        $latest = End-AskIw4x $ask
+        Clear-Live
+        Show-Iw4xCheck $latest
+        Show-Check $Tick 'IW4x-32' $have "updated just now ($before -> $have)"
+        return $null
+    }
+    $row = $null
+    try { $m = Get-Manifest }
+    catch {
+        $em = "$($_.Exception.Message)"
+        if ($em -like 'UNSIGNED:*' -or $em -like 'REFUSED:*') {
+            $row = @('!', 'update refused', 'Red'); $note = "update refused: $($em.Substring($em.IndexOf(':') + 2)) - starting IW4x-32 $have as it is"
+        } else { $row = @('-', 'not checked (no internet?)', 'Yellow'); $note = "no update check (no internet?) - starting IW4x-32 $have" }
+    }
+    $latest = End-AskIw4x $ask
+    if ($m) {
+        if ((KVer $m.version) -lt (KVer $have)) {
+            $row = @($Tick, 'newer than the release on GitHub', 'Green')
+            $note = "the release on GitHub ($($m.version)) is older than this IW4x-32 ($have) - not downgrading"
+        } elseif ((KVer $m.version) -eq (KVer $have)) { $row = @($Tick, 'up to date', 'Green') }
+        elseif (Game-Running) { $row = @('!', "$($m.version) is out", 'Yellow'); $note = 'the game is running - updating next time'; $m = $null }
+        else { $row = @('!', "$($m.version) is out - updating now", 'Yellow') }
+    }
+    Clear-Live
+    Show-Iw4xCheck $latest
+    Show-Check $row[0] 'IW4x-32' $have $row[1] $row[2]
+    if ($note) { Say $note }
+    $script:FoundManifest = $m
     if ($m -and (KVer $m.version) -gt (KVer $have)) {
         $me = Sha (F 'iw4x32.ps1')
+        Write-Host ''
         try {
             Update-Kit $m
             Record-Issued $m                     # the replay floor moves with every install
@@ -564,15 +688,26 @@ function Do-Update {
             Say "updated to IW4x-32 $($m.version) (built for IW4x $(Built-For))"
         } catch { $failed = $_ }
         if (-not $failed -and (Sha (F 'iw4x32.ps1')) -ne $me) {
-            # the update brought a new launcher: that one does the rest of this start, not the old one still in memory
+            # the update brought a new launcher: that one does the rest of this start, not the old one still in memory -
+            # the start menu too, when nothing was picked yet
             $again = @($Argv)
-            if (-not @($again | Where-Object { "$_" -in '--play', '--iw4x32', '--server' }).Count) { $again += $(if ($Mode -eq 'server') { '--server' } else { '--play' }) }
+            if ($Mode -and -not @($again | Where-Object { "$_" -in '--play', '--iw4x32', '--server' }).Count) { $again += $(if ($Mode -eq 'server') { '--server' } else { '--play' }) }
             $again += '--no-update'
+            $env:IW4X32_UPDATED_FROM = $have
             & (F 'iw4x32.ps1') @again | Out-Host
             exit $LASTEXITCODE
         }
     }
-    Repair $m                                    # iw4x.dll in; an IW4x older than it is built for: updated
+    return $failed
+}
+function Do-Update {
+    # a new IW4x-32 (unless the start menu looked already), then IW4x-32 is put (back) in
+    # the update before the repair: a launcher whose own check is wrong (v2.57 - v2.60 looked for the wrong file) must
+    # still be able to fetch the one that is right. A failed download changes nothing and is said after the repair.
+    $failed = $null
+    if (-not $script:checked) { $failed = Check-Updates }
+    Finish-X64Update $script:FoundManifest
+    Repair $script:FoundManifest                 # iw4x.dll in; an IW4x older than it is built for: updated
     if ($failed) { throw $failed }
 }
 
@@ -778,43 +913,54 @@ function Start-Args {
     }
     return $out
 }
+function Show-Choice($n, $name, $text) { Put '   ['; Put $n 'Green'; Put ('] ' + $name.PadRight(24) + ' '); Write-Host $text -ForegroundColor DarkGray }
+function Show-Renderer($n) { Put '   ['; Put '3' 'Green'; Put '] Renderer: '; Put $Renderers[$n].Name 'White'; Write-Host '   (3 changes it)' -ForegroundColor DarkGray }
 function Select-Mode {
-    $modes = @('iw4x32', 'vanilla', 'server', 'vanilla-server', 'uninstall', 'fix')
+    $menu = @('iw4x32', 'vanilla', $null, 'fix', 'uninstall')      # [1] ... [5]; $null: the renderer. Hosting: --server
     $def = Read-Mode
     if ($env:IW4X32_NO_MENU -eq '1' -or -not (Interactive)) { return $def }
-    $d = [array]::IndexOf($modes, $def) + 1
-    Write-Host ''
-    Write-Host "  IW4x-32 $(Installed-Version) (x64) - Modern Warfare 2 with up to $Players players"
-    Write-Host "  game: $Game"
-    Write-Host "  $(Version-Status)"
-    Write-Host ''
-    Write-Host "  [1] Play IW4x-32          IW4x-32 servers up to $Players players, and normal ones"
-    Write-Host '  [2] Play vanilla IW4x     the official IW4x'
-    Write-Host "  [3] Host a $(Read-Slots)-player server   (port $Port; it asks how many)"
-    Write-Host "  [4] Host a normal IW4x server (port $Port)"
-    Write-Host '  [5] Uninstall IW4x-32'
-    Write-Host '  [6] Game crashed / stuck?  closes what is left of it, so Steam can start it again'
+    if (-not $script:checked -and -not $Dry) {
+        $e = Check-Updates
+        if ($e) { Say "the update did not work: $e" }              # nothing was changed: play what is here
+        $y = Iw4x-Version
+        if ($y -and (VNum $y) -lt (VNum (Built-For)) -and -not $NoUpdate -and (Pe-Machine (G $X64_EXE)) -eq 'x64' -and -not (Game-Running)) { Update-Iw4x }
+    } elseif ($Dry) { Show-Banner }
+    if ((Built-For) -ne (Iw4x-Version)) { Write-Host ''; Write-Host "  $(Version-Status)" }
+    $d = [array]::IndexOf($menu, $def) + 1; if ($d -lt 1) { $d = 1 }   # a "server" picked in an older menu: play
     $rend = Read-Renderer
-    Write-Host "  [7] Renderer: $($Renderers[$rend].Name)   (7 changes it)"
-    Write-Host -NoNewline "  Press 1-7 - or wait: [$d] starts in 5 s "
-    $end = (Get-Date).AddSeconds(5); $pick = $d
+    Show-Heading 'PLAY'
+    Show-Choice 1 'Play IW4x-32' "servers up to $Players players, and normal ones"
+    Show-Choice 2 'Play vanilla IW4x' 'the official IW4x'
+    Show-Heading 'OPTIONS'
+    Show-Renderer $rend
+    Show-Choice 4 'Game crashed / stuck?' 'closes what is left, so Steam can start it again'
+    Show-Choice 5 'Uninstall IW4x-32' 'puts the official files back'
+    Write-Host ''
+    Write-Host "  game: $Game" -ForegroundColor DarkGray
+    Write-Host ''
+    if (-not $Live) { Write-Host -NoNewline "  Press 1-5 - or wait: [$d] starts in 5 s " }
+    $wait = 5; $end = (Get-Date).AddSeconds($wait); $pick = $d
     while ((Get-Date) -lt $end) {
+        $left = ($end - (Get-Date)).TotalSeconds
+        Show-Live ('  Press 1-5 - or wait: [{0}] starts in {1,2} s  ' -f $d, [int][Math]::Ceiling($left)) ($left / $wait) ''
         if (-not [Console]::KeyAvailable) { Start-Sleep -Milliseconds 100; continue }
         $k = [Console]::ReadKey($true)
         if ($k.Key -eq [ConsoleKey]::Enter) { break }
-        if ("$($k.KeyChar)" -match '^[1-6]$') { $pick = [int]"$($k.KeyChar)"; break }
-        if ("$($k.KeyChar)" -eq '7') {
+        if ("$($k.KeyChar)" -match '^[1245]$') { $pick = [int]"$($k.KeyChar)"; break }
+        if ("$($k.KeyChar)" -eq '3') {
             $rend = ($rend + 1) % $Renderers.Count; Save-Renderer $rend
-            Write-Host 7
-            Write-Host "  [7] Renderer: $($Renderers[$rend].Name)   (7 changes it)"
-            Write-Host -NoNewline "  Press 1-7 - or wait: [$d] starts in 15 s "
-            $end = (Get-Date).AddSeconds(15); continue   # time to look, and to press 7 again
-        }
-        $end = (Get-Date).AddSeconds(30)                 # a key that is no choice: wait for one
+            Clear-Live
+            if (-not $Live) { Write-Host '' }
+            Show-Renderer $rend
+            $wait = 15                                   # time to look, and to press 3 again
+        } else { $wait = 30 }                            # a key that is no choice: somebody is reading
+        $end = (Get-Date).AddSeconds($wait)
     }
-    Write-Host $pick
-    $m = $modes[$pick - 1]
-    if ($m -ne 'uninstall' -and $m -ne 'fix') { try { Set-Content -LiteralPath (F 'mode.txt') -Value $m -Encoding ASCII } catch { } }
+    Clear-Live
+    Put '  > ' 'Green'; Write-Host "[$pick]"
+    Write-Host ''
+    $m = $menu[$pick - 1]
+    if ($m -in 'iw4x32', 'vanilla') { try { Set-Content -LiteralPath (F 'mode.txt') -Value $m -Encoding ASCII } catch { } }
     return $m
 }
 
@@ -977,7 +1123,7 @@ try {
     } elseif ($migrated) { Make-Shortcuts }
     if ($Mode -eq 'fix') { exit (Do-Fix) }
     if (-not $Mode) { $Mode = Select-Mode }
-    while ($Mode -eq 'fix') { Do-Fix | Out-Null; $Mode = Select-Mode }   # [6] in the menu: clean up, then the menu again
+    while ($Mode -eq 'fix') { Do-Fix | Out-Null; $Mode = Select-Mode }   # [4] in the menu: clean up, then the menu again
     switch ($Mode) {
         'vanilla' {
             Restore-Official

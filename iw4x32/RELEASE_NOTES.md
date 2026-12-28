@@ -10,6 +10,13 @@ You need Call of Duty: Modern Warfare 2 (2009) from Steam.
 
 That file downloads everything else and makes a shortcut. If you'd rather have a zip, take `IW4x-32-@VERSION@.zip`.
 
+### Newest changes
+- **The start menu checks for updates first.** It looks for a new IW4x and a new IW4x-32 before you pick anything, shows both versions, and
+  shows what it downloads and how far along it is. A new IW4x-32 is in before the menu opens.
+- **A shorter start menu.** Hosting is no longer in it. To host, run `IW4x-32.bat --server`, or `./IW4x-32.sh --server` on Linux.
+- **The graphics page is readable again.** The help text was drawn over the last settings. It now sits below them.
+- **Commander is greyed out** in the main menu until it is finished.
+
 ### New in v3.7
 - **You can join big servers over the internet again.** From v2.57 to v3.6, a server with more than 18 slots turned away every player who
   wasn't on the same PC. That was our mistake: the game never told the server it was IW4x-32, and our tests all ran on one machine. Sorry.
@@ -100,8 +107,13 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 <summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v3.9-r5562
+### What's new in v3.10-r5562
 A kit / launcher update on the same official **IW4x r5562**, live-tested on a 128-slot server (127 bots + a real client), and 32 slots with 31 bots, 96 slots with 48 bots.
+- The start menu checks your IW4x and IW4x-32 versions first and shows progress bars while it works
+- The start menu is shorter. To host a server, start it with --server
+- The text on the graphics page no longer overlaps
+- IW4x Commander is greyed out in the main menu: coming soon
+- New option for big servers: cg_scoreboardCompact 1 makes the scoreboard rows smaller and sorts them by score. It is off by default
 <!-- /whats-new -->
 
 </details>

@@ -105,11 +105,13 @@ namespace Components
 }
 )IW4X32CMD";
 
+    // Greyed out and "coming soon" (owner, 2026-12-28): the game's own disabled button, as Create a Class has while
+    // it is locked. Manage and Join are not built yet; the page itself stays reachable with openmenu for the tests.
     // The button our main-menu patch adds, and the rows it shifts: changelog 10, COMMANDER 11,
     // website 11 -> 12, separator 12 -> 13, quit 12 -> 13.
     constexpr const char* COMMANDER_ROW =
-        "MENU_CHOICE_BUTTON_VIS(11, button_11, \"IW4X-32 COMMANDER\", open iw4x32_commander;, "
-        "\"Host, manage and join IW4x-32 servers.\", 1)";
+        "MENU_CHOICE_DBUTTON_VIS(11, button_11, \"COMMANDER - COMING SOON\", "
+        "\"Host, manage and join servers from here. Coming soon.\", 1)";
 
     // Converts a file path to a lowercase string and replaces backslashes with forward slashes for normalization.
     std::string Normalized(const std::string& file)

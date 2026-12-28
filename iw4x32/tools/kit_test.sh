@@ -107,10 +107,11 @@ menu_keys() {
     local k=$1 out=$2 keys=$3; shift 3
     if [ "$IMPL" = py ]; then set -- python3 "$k/files/iw4x32.py" "$@"; else set -- "$PWSH" -NoProfile -File "$k/files/iw4x32.ps1" "$@"; fi
     MENU_KEYS=$keys TERM=xterm IW4X32_GAME="$GAME" IW4X32_NO_MENU=0 IW4X32_NO_START=1 python3 - "$out" "$@" <<'EOF'
-import os, pty, re, select, sys, time
+import fcntl, os, pty, re, select, struct, sys, termios, time
 out, cmd, keys = sys.argv[1], sys.argv[2:], list(os.environ["MENU_KEYS"])
 pid, fd = pty.fork()
 if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 0, 0))    # a real window's size: bars and all
     os.execvp(cmd[0], cmd)
 buf, seen, end = b"", 0, time.time() + 60
 while time.time() < end:
@@ -124,7 +125,7 @@ while time.time() < end:
         buf += d
         if b"\x1b[6n" in d:
             os.write(fd, b"\x1b[1;1R")             # pwsh asks the terminal where its cursor is
-    asked = len(re.findall(rb"Press 1-7", buf))
+    asked = len(re.findall(rb"\] Renderer: ", re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", buf)))   # the menu, and each renderer change
     if keys and asked > seen:
         seen = asked
         time.sleep(0.5)
@@ -218,7 +219,7 @@ for IMPL in "${IMPLS[@]}"; do
     hasnt "$R/2.out" "downloading" "second start downloads nothing"
     has "$R/2.out" "command:" "second start starts the game"
 
-    # 2b. the renderer: --renderer for one start; the start menu's [7] (pressed here in a real terminal) writes the
+    # 2b. the renderer: --renderer for one start; the start menu's [3] (pressed here in a real terminal) writes the
     # game's own config, changes nothing else in it, and wins over a shortcut's own +set
     run "$K" "$R/2b.out" --play --renderer vulkan-rt +connect 1.2.3.4
     has "$R/2b.out" "+set r_backend vulkan +set r_rtEffects 7 +connect 1.2.3.4" "renderer: --renderer vulkan-rt reaches the game, first"
@@ -226,19 +227,30 @@ for IMPL in "${IMPLS[@]}"; do
     has "$R/2c.out" "+set r_backend vulkan" "renderer: a shortcut's own +set is passed on"
     mkdir -p "$GAME/players"
     printf 'seta name "Caf\351"\r\nseta r_backend "d3d9"\r\nseta r_rtEffects "3"\r\nseta r_mode "1920x1080"' > "$GAME/players/iw4x_config.cfg"
-    menu_keys "$K" "$R/2d.out" 71 +set r_backend d3d9 +set cg_blood 1
-    has "$R/2d.out" "[7] Renderer: Direct3D 9" "renderer: the menu shows what the game's config says"
-    has "$R/2d.out" "[7] Renderer: Vulkan " "renderer: 7 goes to Vulkan"
+    menu_keys "$K" "$R/2d.out" 31 +set r_backend d3d9 +set cg_blood 1
+    has "$R/2d.out" "[3] Renderer: Direct3D 9" "renderer: the menu shows what the game's config says"
+    has "$R/2d.out" "[3] Renderer: Vulkan " "renderer: 3 goes to Vulkan"
     has "$R/2d.out" "+set r_backend vulkan +set r_rtEffects 0 +set cg_blood 1" "renderer: the choice wins over the shortcut's, the rest stays"
     printf 'seta name "Caf\351"\r\nseta r_backend "vulkan"\r\nseta r_rtEffects "0"\r\nseta r_mode "1920x1080"' > "$R/2d.want"
     same "$GAME/players/iw4x_config.cfg" "$R/2d.want" "renderer: only its two lines of the game's config changed"
-    menu_keys "$K" "$R/2e.out" 71
-    has "$R/2e.out" "[7] Renderer: Vulkan + ray tracing" "renderer: the next 7 adds ray tracing"
-    menu_keys "$K" "$R/2f.out" 71
+    menu_keys "$K" "$R/2e.out" 31
+    has "$R/2e.out" "[3] Renderer: Vulkan + ray tracing" "renderer: the next 3 adds ray tracing"
+    menu_keys "$K" "$R/2f.out" 31
     grep -q 'r_backend "d3d9"' "$GAME/players/iw4x_config.cfg" && ok "renderer: and back to Direct3D 9" || bad "renderer: not back to Direct3D 9"
     menu_keys "$K" "$R/2g.out" 1
-    grep "command:" "$R/2g.out" | grep -q r_backend && bad "renderer: passed though nobody changed it" || ok "renderer: not touched when nobody presses 7"
+    grep "command:" "$R/2g.out" | grep -q r_backend && bad "renderer: passed though nobody changed it" || ok "renderer: not touched when nobody presses 3"
     rm -rf "$GAME/players"
+    # the top of the menu: both versions checked before anything is picked; hosting is not in the menu any more
+    has "$R/2g.out" "[-] IW4x      $X" "menu: IW4x is checked at the top (this GitHub does not know it: said)"
+    has "$R/2g.out" "] IW4x-32   " "menu: IW4x-32 is checked at the top"
+    hasnt "$R/2g.out" "Host" "menu: no hosting in it"
+    mkdir -p "$WEB/iw4x/tag/$X" "$WEB/iw4x/tag/r9999"
+    IW4X32_IW4X_LATEST_URL="$URL/iw4x/tag/$X" menu_keys "$K" "$R/2h.out" 1
+    has "$R/2h.out" "] IW4x      $X        up to date" "menu: IW4x up to date"
+    awk '/up to date/ && !u {u=NR} /Play IW4x-32/ && !p {p=NR} END {exit !(u && p && u < p)}' "$R/2h.out" && ok "menu: the check comes before the choices" || bad "menu: checked after the choices"
+    IW4X32_IW4X_LATEST_URL="$URL/iw4x/tag/r9999" menu_keys "$K" "$R/2i.out" 1
+    has "$R/2i.out" "r9999 is out" "menu: a newer IW4x is said"
+    has "$R/2i.out" "command:" "menu: and the game still starts"
 
     # 3. the IW4x launcher's file check put the official dll back
     printf '%s' "$OFF" > "$GAME/iw4x.dll"
@@ -263,7 +275,7 @@ for IMPL in "${IMPLS[@]}"; do
     has "$R/4.out" "party_maxplayers $H" "server: party_maxplayers follows the slots"
     has "$R/4.out" "IW4x-32 server - $H players" "server: the label says $H players"
     has "$R/4.out" "needs IW4x-32 v3.7 or newer" "server: says which version friends need"
-    grep -qE "Host a server for .*$P players" "$KIT0/README.txt" && ok "host: the start menu offers hosting $P" || bad "host: the README menu does not offer hosting $P"
+    grep -qE "slots 32, 64, 96 or $P" "$KIT0/README.txt" && ok "host: the README says how to host $P" || bad "host: the README does not say how to host $P"
     # IW4x-32: hosting takes a slot count, a rung of the ladder (32 -> 64 -> 96 -> 128), and remembers it. Nothing
     # the kit's own iw4x.dll cannot hold ever reaches sv_maxclients: on the x64 line the ladder's ceiling is PLAYERS.
     for N in 64 96 128; do
@@ -370,8 +382,19 @@ for IMPL in "${IMPLS[@]}"; do
     run "$G4/IW4x-32" "$R/5z2.out" --play
     hasnt "$R/5z2.out" "getting the new version" "from v2.56: that happens once"
 
-    # 6. a new release
+    # 6-. a new release, met by the start menu: installed before anything is picked, and the menu then shows it
     manifest rel99 "v9.9-$X"
+    rm -rf "$R/keep"; cp -a "$K" "$R/keep"
+    menu_keys "$K" "$R/6m.out" 1
+    has "$R/6m.out" "v9.9-$X is out - updating now" "menu update: a new IW4x-32 is found at the top"
+    has "$R/6m.out" "SHA-256 checked" "menu update: every file is shown"
+    has "$R/6m.out" "installed " "menu update: installed"
+    head -1 "$K/README.txt" | grep -q "v9.9-$X " && ok "menu update: the kit is v9.9" || bad "menu update: README is not v9.9"
+    [ "$(grep -c 'Play vanilla IW4x' "$R/6m.out")" = 1 ] && ok "menu update: one menu, after it" || bad "menu update: the menu was shown $(grep -c 'Play vanilla IW4x' "$R/6m.out") times"
+    has "$R/6m.out" "command:" "menu update: the picked game starts"
+    rm -rf "$K"; mv "$R/keep" "$K"
+
+    # 6. a new release
     run "$K" "$R/6.out" --play
     head -1 "$K/README.txt" | grep -q "v9.9-$X " && ok "update: the kit is now v9.9" || bad "update: README is not v9.9"
     same "$K/files/CHANGES.txt" "$WEB/rel99/files/CHANGES.txt" "update: changed file downloaded"

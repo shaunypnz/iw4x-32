@@ -65,6 +65,11 @@ namespace Components
 
 #define PC_OPTIONS_ROW_MEM							ui_row_iw4x32_graphics
 
+// the stock hint text starts at row 12 and this page has 17 rows: it was drawn over them. The stock one is moved
+// off the screen; our own (hint_area_iw4x32) sits under the values, clear of the back button and the renderer line.
+#undef PC_OPTIONS_HINT_RECT
+#define PC_OPTIONS_HINT_RECT						-4000 -120 206 200
+
 #define MENU_NAME									"iw4x32_graphics"
 #define MENU_TITLE									"IW4X-32 GRAPHICS"
 
@@ -125,6 +130,18 @@ namespace Components
 		#include "ui_mp/bg.inc"
 
 		#include "ui_mp/leftside_options.inc"
+
+		itemDef
+		{
+			name									"hint_area_iw4x32"
+			rect									224 374 300 80 HORIZONTAL_ALIGN_LEFT VERTICAL_ALIGN_TOP
+			foreColor								CHOICE_TEXTCOLOR
+			textScale								CHOICE_TEXTSIZE
+			decoration
+			autoWrapped
+			visible									when(localVarBool(ui_hint_display))
+			exp										text(localVarString(ui_hint_text))
+		}
 
 		PC_OPTIONS_SECTION_TITLE(MENU_TITLE)
 

@@ -1,3 +1,10 @@
+v3.10-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+    - The start menu checks your IW4x and IW4x-32 versions first and shows progress bars while it works
+    - The start menu is shorter. To host a server, start it with --server
+    - The text on the graphics page no longer overlaps
+    - IW4x Commander is greyed out in the main menu: coming soon
+    - New option for big servers: cg_scoreboardCompact 1 makes the scoreboard rows smaller and sorts them by score. It is off by default
+
 v3.8-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
 v3.9-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
 

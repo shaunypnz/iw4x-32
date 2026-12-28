@@ -13,7 +13,7 @@ this file. IW4x-32.sh runs it. Windows: iw4x32.ps1 next to it does the same step
   --no-update  skip the update check     --dry  only print what would be started
   --self-test  check this launcher's own logic (setup, the x64 gates, updates); starts no game
   --direct     Steam install: only the game's own Proton, never the official launcher as the fallback
-  --renderer d3d9|vulkan|vulkan-rt      what draws this start (the start menu's [7] keeps it)
+  --renderer d3d9|vulkan|vulkan-rt      what draws this start (the start menu's [3] keeps it)
   --slots N    host this many players (up to what files/iw4x.dll is built for)
   anything else goes to the game, e.g.  +connect 1.2.3.4:28960
 
@@ -34,7 +34,8 @@ entries.
 Versions: IW4x-32's iw4x.dll is built for one IW4x release (x); your official IW4x is y. Both are read from the dlls
 themselves. x = y: all good. Otherwise vanilla IW4x runs y and IW4x-32 runs its own x build; a y older than x is
 updated with the official launcher first.
-Every start: checks GitHub for a new IW4x-32 (5 s, no network = just start) and installs it only from a latest.json
+Every start: checks GitHub for a new IW4x and a new IW4x-32 - before the start menu, which shows both (5 s, no
+network = just start). IW4x itself is only ever updated by the official launcher. IW4x-32 is installed only from a latest.json
 signed by a key on the release key list, every file's SHA-256 checked, all downloaded and checked before any is
 swapped in; an older release than the installed one is never installed. A signed manifest is still refused when a
 "files"/"legacy" path leaves the kit folder, its base_url is not this repo on GitHub (https), its "expires" is in
@@ -44,7 +45,7 @@ Test hooks: IW4X32_GAME, IW4X32_STEAM, IW4X32_UPDATE_URL, IW4X32_LAUNCHER_RELEAS
 IW4X32_NO_START=1 (print the command, start nothing), IW4X32_NO_SHORTCUTS=1, IW4X32_YES=1 (uninstall without asking),
 IW4X32_DESKTOP_DIR=<dir> (where the menu entries go). IW4X32_TEST_RELEASE_KEY / IW4X32_TEST_X64_EXE_SHA are honoured
 only with an http://127.0.0.1: update URL (kit_test.sh's and --self-test's fake GitHub)."""
-import base64, glob, hashlib, io, json, os, re, select, shlex, shutil, signal, subprocess, sys, tarfile, tempfile, time
+import base64, contextlib, glob, hashlib, io, json, os, re, select, shlex, shutil, signal, subprocess, sys, tarfile, tempfile, time
 import urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -86,6 +87,9 @@ if MANIFEST.startswith("http://127.0.0.1:"):          # kit_test.sh's / --self-t
     if re.fullmatch(r"[0-9a-f]{64}", os.environ.get("IW4X32_TEST_X64_EXE_SHA", "")):
         X64_EXE_SHA = os.environ["IW4X32_TEST_X64_EXE_SHA"]
 LAUNCHER_RELEASE = os.environ.get("IW4X32_LAUNCHER_RELEASE_URL") or "https://api.github.com/repos/iw4x/launcher/releases/latest"
+# where GitHub sends "latest" names the newest official IW4x (.../releases/tag/r5562); no API call, no hourly limit
+IW4X_LATEST = os.environ.get("IW4X32_IW4X_LATEST_URL") or (
+    "https://github.com/iw4x/iw4x-client/releases/latest" if not MANIFEST.startswith("http://127.0.0.1:") else "")
 MW2 = "Call of Duty Modern Warfare 2"
 FILES = os.path.dirname(os.path.abspath(__file__))        # <kit>/files: the program, backup/ and mode.txt
 KIT = os.path.dirname(FILES)                              # the IW4x-32 folder
@@ -119,6 +123,8 @@ class Opts:
     warned = False
     detached = False
     renderer = None                      # picked for this start: an index into RENDERERS
+    checked = False                      # the update check of this start is done
+    manifest = None                      # ... and the signed latest.json it found
     slots = None                         # this start only: --slots (files/slots.txt is the standing choice)
 
 
@@ -168,13 +174,92 @@ def parse(argv):
         i += 1
 
 
+# ---- the look: colours, boxes and live bars in a terminal; plain lines in a log, a pipe or an old terminal ----------
+LIVE = (sys.stdout.isatty() and os.environ.get("TERM", "dumb") != "dumb"
+        and shutil.get_terminal_size((80, 24)).columns >= 72)
+COLOUR = LIVE and "NO_COLOR" not in os.environ
+UTF8 = LIVE and "utf" in (sys.stdout.encoding or "").lower()
+TICK, CROSS, FULL, EMPTY, ARROW = ("✓", "✗", "█", "░", "→") if UTF8 else ("x", "!", "#", "-", "->")
+SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" if UTF8 else "|/-\\"
+COLOURS = {"green": "1;32", "yellow": "1;33", "red": "1;31", "cyan": "1;36", "dim": "2", "bold": "1"}
+
+
+def paint(text, colour):
+    return f"\033[{COLOURS[colour]}m{text}\033[0m" if COLOUR and colour else text
+
+
+def columns():
+    return max(40, shutil.get_terminal_size((80, 24)).columns)
+
+
 def say(msg):
-    print(f"[IW4x-32] {msg}", flush=True)
+    print(f"{paint('[IW4x-32]', 'cyan')} {msg}", flush=True)
 
 
 def warn(msg):
     O.warned = True
-    print(f"[IW4x-32] WARNING: {msg}", flush=True)
+    print(f"{paint('[IW4x-32] WARNING:', 'yellow')} {msg}", flush=True)
+
+
+def live(text=""):
+    """the terminal's current line, drawn again (nothing outside a terminal); '' clears it"""
+    if LIVE:
+        print("\r\033[2K" + text, end="", flush=True)
+
+
+def bar(part, width=24):
+    n = int(min(1.0, max(0.0, part)) * width + 0.5)
+    return paint(FULL * n, "green") + paint(EMPTY * (width - n), "dim")
+
+
+def size(n):
+    return f"{n / 1048576:.1f} MB" if n >= 1048576 else f"{max(1, round(n / 1024))} KB"
+
+
+def banner():
+    """the box on top: what this is and which version"""
+    w = min(74, columns() - 4)
+    tl, tr, bl, br, h, v = "╭╮╰╯─│" if UTF8 else "++++-|"
+    ver = f"{installed_version()}  64-bit"
+    print("\n  " + paint(tl + h * w + tr, "cyan"))
+    for left, right, colour in (("I W 4 x - 3 2", ver, "bold"),
+                                (f"Modern Warfare 2 - up to {PLAYERS} players", "", "dim")):
+        gap = max(1, w - 4 - len(left) - len(right))
+        print(f"  {paint(v, 'cyan')}  {paint(left, colour)}{' ' * gap}{paint(right, 'green')}  {paint(v, 'cyan')}")
+    print("  " + paint(bl + h * w + br, "cyan"))
+
+
+def heading(text):
+    print(f"\n  {paint(text, 'cyan')}")
+
+
+def check_row(box, name, version, text, colour="green"):
+    """[x] name  version  what the check found"""
+    return f"   [{paint(box, colour)}] {name:<9} {version or '-':<12} {paint(text, colour)}"
+
+
+class Download:
+    """get()'s progress: one live line with a bar, how much, how fast"""
+    def __init__(self, name, before=""):
+        self.name, self.before, self.t0, self.drawn, self.done = name, before, time.time(), 0.0, 0
+
+    def __call__(self, done, total):
+        self.done, now = done, time.time()
+        if not LIVE or (now - self.drawn < 0.08 and done != total):
+            return
+        self.drawn = now
+        speed = done / max(0.05, now - self.t0)
+        amount = f"{100 * done // total:3d}%  {size(done)} of {size(total)}" if total else size(done)
+        name = self.name if len(self.name) <= 26 else "..." + self.name[-23:]
+        room = columns() - 1 - (3 + len(self.before) + 27 + 2 + len(amount) + 15)
+        live(f"   {self.before}{name:<26} " + (bar(done / total, min(24, room)) + "  " if total and room >= 8 else "")
+             + f"{amount}  {size(speed)}/s")
+
+    def finish(self, ok, text=""):
+        live()
+        if LIVE:
+            print(f"   {self.before}{paint(TICK if ok else CROSS, 'green' if ok else 'red')} {self.name}  "
+                  + paint(f"{size(self.done)}{text}", "dim"), flush=True)
 
 
 def F(name):
@@ -193,9 +278,32 @@ def sha(p):
         return None
 
 
-def get(url, timeout=5):        # 5 s: a version check must never hold up a game start
+def get(url, timeout=5, progress=None):   # 5 s: a version check must never hold up a game start
     req = urllib.request.Request(url, headers={"User-Agent": "iw4x32-updater", "Cache-Control": "no-cache"})
-    return urllib.request.urlopen(req, timeout=timeout).read()
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        if not progress:
+            return resp.read()
+        total, parts, done = int(resp.headers.get("Content-Length") or 0), [], 0
+        while True:
+            part = resp.read(65536)
+            if not part:
+                break
+            parts.append(part)
+            done += len(part)
+            progress(done, total)
+        if total and done != total:                      # read(n) does not say that the connection broke off
+            raise OSError(f"the download stopped after {size(done)} of {size(total)}")
+        return b"".join(parts)
+
+
+def latest_iw4x(timeout=5):
+    """the newest official IW4x release ("r5562"); None = could not be found out"""
+    if not IW4X_LATEST:
+        return None
+    req = urllib.request.Request(IW4X_LATEST, method="HEAD", headers={"User-Agent": "iw4x32-updater"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        m = re.search(r"/tag/(r\d+)/?$", resp.geturl())
+    return m.group(1) if m else None
 
 
 class Unsigned(Exception):
@@ -574,8 +682,11 @@ def ensure_launcher():
     try:
         rel = json.loads(get(LAUNCHER_RELEASE))
         asset = next(a for a in rel["assets"] if a["name"].endswith("-x86_64-linux-glibc.tar.xz"))
-        data = get(asset["browser_download_url"], timeout=120)
+        dl = Download("official IW4x launcher")
+        data = get(asset["browser_download_url"], timeout=120, progress=dl)
+        dl.finish(True)
     except Exception as e:
+        live()
         say(f"the official IW4x launcher is not in the game folder and could not be downloaded ({type(e).__name__})")
         return None
     if "sha256:" + hashlib.sha256(data).hexdigest() != (asset.get("digest") or "").lower():
@@ -690,26 +801,40 @@ def kit_exec(p):
 def update_kit(m):
     """every file of the release whose SHA-256 differs: download all, check all, then swap them in"""
     skip = set(m.get("legacy") or []) - {"files/iw4x.dll"}   # "legacy" only keeps the 32-bit launchers off the x64 dll
-    todo = [p for p, h in m["files"].items() if p not in skip and sha(os.path.join(KIT, p)) != h]
+    todo = []
+    for i, (p, h) in enumerate(m["files"].items(), 1):
+        live(f"   checking files  {bar(i / len(m['files']))}  {i} of {len(m['files'])}  "
+             + os.path.basename(p)[:max(0, columns() - 62)])
+        if p not in skip and sha(os.path.join(KIT, p)) != h:
+            todo.append(p)
+    live()
     todo.sort(key=lambda p: p == "README.txt")           # it says which version this is: last, so that a swap that
                                                          # breaks off half way is done again at the next start
     say(f"IW4x-32 {m['version']}: downloading {len(todo)} file(s) ...")
     os.makedirs(FILES, exist_ok=True)
     stage = tempfile.mkdtemp(prefix=".update-", dir=FILES)
     try:
-        for p in todo:
-            data = get(m["base_url"] + urllib.parse.quote(p), timeout=120)
-            if hashlib.sha256(data).hexdigest() != m["files"][p]:
+        for i, p in enumerate(todo, 1):
+            dl = Download(p, f"[{i:>{len(str(len(todo)))}}/{len(todo)}] ")
+            data = get(m["base_url"] + urllib.parse.quote(p), timeout=120, progress=dl)
+            good = hashlib.sha256(data).hexdigest() == m["files"][p]
+            dl.finish(good, " - SHA-256 checked" if good else " - the wrong SHA-256")
+            if not good:
                 raise RuntimeError(f"download check failed for {p} - nothing was changed")
             dst = os.path.join(stage, p)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             open(dst, "wb").write(data)
-        for p in todo:                                   # all verified: swap in (rename = safe for a running script)
+        for i, p in enumerate(todo, 1):                  # all verified: swap in (rename = safe for a running script)
             dst = os.path.join(KIT, p)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             os.replace(os.path.join(stage, p), dst)
             os.chmod(dst, 0o755 if kit_exec(p) else 0o644)
+            live(f"   installing      {bar(i / len(todo))}  {i} of {len(todo)}")
+        live()
+        if LIVE:
+            print(f"   {paint(TICK, 'green')} installed {len(todo)} file(s)", flush=True)
     finally:
+        live()
         shutil.rmtree(stage, ignore_errors=True)
 
 
@@ -730,28 +855,99 @@ def finish_x64_update(m):
     record_issued(m)
 
 
-def do_update():
-    """a new IW4x-32: every changed file downloaded and checked, then IW4x-32 is put (back) in"""
-    have = installed_version()
-    m = None
-    if not O.no_update:
+def ask_both():
+    """GitHub, both at once: the newest official IW4x and the signed latest.json of IW4x-32 - each is what it found or
+    the exception. Two rows with a spinner while it runs."""
+    import threading
+    found = {}
+
+    def ask(name, what):
         try:
-            m = get_manifest()
-        except (Unsigned, Refused) as e:
-            say(f"update refused: {e} - starting IW4x-32 {have} as it is")
+            found[name] = what()
         except Exception as e:
-            say(f"no update check ({type(e).__name__}) - starting IW4x-32 {have}")
-    if m and kver(m["version"]) < kver(have):
-        say(f"the release on GitHub ({m['version']}) is older than this IW4x-32 ({have}) - not downgrading")
-    if m and kver(m["version"]) > kver(have) and game_running():
-        say("the game is running - updating next time")
-        m = None
-    finish_x64_update(m)
-    # the update before the repair: a launcher whose own check is wrong (v2.57 - v2.60 looked for the wrong file) must
-    # still be able to fetch the one that is right. A failed download changes nothing and is said after the repair.
-    failed = None
+            found[name] = e
+    todo = [threading.Thread(target=ask, args=a, daemon=True) for a in (("iw4x", latest_iw4x), ("ours", get_manifest))]
+    for t in todo:
+        t.start()
+    if LIVE:
+        print("\n")
+        n = 0
+        while True:
+            print("\033[2A", end="")
+            for key, name, have in (("iw4x", "IW4x", iw4x_version()), ("ours", "IW4x-32", installed_version())):
+                box = TICK if key in found else SPIN[n % len(SPIN)]
+                live(check_row(box, name, have, "asked GitHub" if key in found else "asking GitHub ...", "yellow") + "\n")
+            if not any(t.is_alive() for t in todo):
+                break
+            n += 1
+            time.sleep(0.08)
+        print("\033[2A", end="")
+    for t in todo:
+        t.join()
+    return found["iw4x"], found["ours"]
+
+
+def iw4x_row(latest):
+    """what the check says about the official IW4x: the official launcher is the one that updates it"""
+    x, y = built_for(), iw4x_version()
+    if y and vtuple(y) < vtuple(x):
+        return check_row("!", "IW4x", y, f"old - the official launcher updates it to {x} or newer", "yellow")
+    if not isinstance(latest, str):
+        return check_row("-", "IW4x", y, "not checked (no internet?)", "yellow")
+    if y and vtuple(y) >= vtuple(latest):
+        return check_row(TICK, "IW4x", y, "up to date")
+    return check_row("!", "IW4x", y, f"{latest} is out - playing vanilla IW4x updates it", "yellow")
+
+
+def check_updates():
+    """before the start menu (or before a --play): is there a new IW4x, a new IW4x-32? A new IW4x-32 is installed here,
+    every changed file downloaded and checked. Returns why it could not be, None = fine."""
+    O.checked = True
+    have, m, note, failed = installed_version(), None, None, None
+    before = os.environ.pop("IW4X32_UPDATED_FROM", "")   # the old launcher just updated and started this one
+    banner()
+    heading("CHECKING FOR UPDATES")
+    if O.no_update and not before:
+        print(check_row("-", "IW4x", iw4x_version(), "check skipped", "dim"))
+        print(check_row("-", "IW4x-32", have, "check skipped", "dim"), flush=True)
+        return None
+    if before:
+        try:
+            latest = latest_iw4x()
+        except Exception as e:
+            latest = e
+        print(iw4x_row(latest))
+        print(check_row(TICK, "IW4x-32", have, f"updated just now ({before} {ARROW} {have})"), flush=True)
+        return None
+    latest, m = ask_both()
+    if isinstance(m, Exception):
+        e, m = m, None
+        if isinstance(e, (Unsigned, Refused)):
+            row = check_row(CROSS, "IW4x-32", have, "update refused", "red")
+            note = f"update refused: {e} - starting IW4x-32 {have} as it is"
+        else:
+            row = check_row("-", "IW4x-32", have, "not checked (no internet?)", "yellow")
+            note = f"no update check ({type(e).__name__}) - starting IW4x-32 {have}"
+    elif kver(m["version"]) < kver(have):
+        row = check_row(TICK, "IW4x-32", have, "newer than the release on GitHub")
+        note = f"the release on GitHub ({m['version']}) is older than this IW4x-32 ({have}) - not downgrading"
+    elif kver(m["version"]) == kver(have):
+        row = check_row(TICK, "IW4x-32", have, "up to date")
+    elif game_running():
+        row = check_row("!", "IW4x-32", have, f"{m['version']} is out", "yellow")
+        note, m = "the game is running - updating next time", None
+    else:
+        row = check_row("!", "IW4x-32", have, f"{m['version']} is out - updating now", "yellow")
+    live()
+    print(iw4x_row(latest))
+    live()
+    print(row, flush=True)
+    if note:
+        say(note)
+    O.manifest = m
     if m and kver(m["version"]) > kver(have):
         me = sha(F("iw4x32.py"))
+        print()
         try:
             update_kit(m)
             record_issued(m)                             # the replay floor moves with every install
@@ -760,16 +956,27 @@ def do_update():
         except Exception as e:
             failed = e
         if not failed and sha(F("iw4x32.py")) != me:
-            restart_updated()
-    repair(m)                                            # iw4x.dll in; an IW4x older than it is built for: updated
+            restart_updated(have)
+    return failed
+
+
+def do_update():
+    """a new IW4x-32 (unless the start menu looked already), then IW4x-32 is put (back) in"""
+    # the update before the repair: a launcher whose own check is wrong (v2.57 - v2.60 looked for the wrong file) must
+    # still be able to fetch the one that is right. A failed download changes nothing and is said after the repair.
+    failed = None if O.checked else check_updates()
+    finish_x64_update(O.manifest)
+    repair(O.manifest)                                   # iw4x.dll in; an IW4x older than it is built for: updated
     if failed:
         raise failed
 
 
-def restart_updated():
-    """the update brought a new launcher: that one does the rest of this start, not the old one still in memory"""
+def restart_updated(before):
+    """the update brought a new launcher: that one does the rest of this start, not the old one still in memory - the
+    start menu too, when nothing was picked yet"""
     asked = any(a in ("--play", "--iw4x32", "--server") for a in sys.argv[1:])
-    args = sys.argv[1:] + ([] if asked else ["--play" if O.mode == "iw4x32" else "--" + str(O.mode or "play")])
+    args = sys.argv[1:] + ([] if asked or not O.mode else ["--play" if O.mode == "iw4x32" else "--" + O.mode])
+    os.environ["IW4X32_UPDATED_FROM"] = before
     sys.stdout.flush()
     os.execv(sys.executable, [sys.executable, F("iw4x32.py")] + args + ["--no-update"])
 
@@ -1108,56 +1315,99 @@ def ask_slots(default):
     return n
 
 
-def read_key(timeout, keys="\r\n123456"):
-    """one key press (no Enter needed), '' after timeout s; a key that is no choice waits 30 s more"""
+@contextlib.contextmanager
+def single_keys():
+    """the terminal hands over every key press at once, unseen; back to normal afterwards"""
     import termios, tty
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     try:
-        tty.setcbreak(fd)
+        tty.setcbreak(fd, termios.TCSADRAIN)             # DRAIN: a key pressed meanwhile is kept
+        yield
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+def read_key(timeout, keys="\r\n", patient=True):
+    """one key press (no Enter needed), '' after timeout s; a key that is no choice waits 30 s more (patient) or is
+    None"""
+    with single_keys():
         end = time.time() + timeout
         while True:
             if not select.select([sys.stdin], [], [], max(0, end - time.time()))[0]:
                 return ""
-            c = sys.stdin.read(1)
+            c = os.read(sys.stdin.fileno(), 1).decode("latin-1")
             if keys is None or c.lower() in keys:
                 return c.lower()
+            if not patient:
+                return None
             end = time.time() + 30
-    finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+MENU = ["iw4x32", "vanilla", None, "fix", "uninstall"]   # [1] ... [5]; None: the renderer. Hosting: --server
 
 
 def select_mode():
     """the start menu"""
     if os.environ.get("IW4X32_NO_MENU") == "1" or not interactive():
         return read_mode()
-    lines_ = [f"  [1] Play IW4x-32          IW4x-32 servers up to {PLAYERS} players, and normal ones",
-              "  [2] Play vanilla IW4x     the official IW4x",
-              f"  [3] Host a {read_slots()}-player server   (port {O.port})",
-              f"  [4] Host a normal IW4x server (port {O.port})",
-              "  [5] Uninstall IW4x-32",
-              "  [6] Game crashed / stuck?  closes what is left of it, so Steam can start it again"]
-    rend = read_renderer()
-    print(f"\n  IW4x-32 {installed_version()} (x64) - Modern Warfare 2 with up to {PLAYERS} players\n  game: {GAME}")
-    print(f"  {version_status()}\n")
-    for l in lines_:
-        print(l)
-    d = MODES.index(read_mode())
-    wait = 5
-    while True:
-        print(f"  [7] Renderer: {RENDERERS[rend][1]}   (7 changes it)")
-        print(f"  Press 1-7 - or wait: [{d + 1}] starts in {wait} s ", end="", flush=True)
-        try:
-            c = read_key(wait, "\r\n1234567")
-        except Exception:                               # no real terminal: a line, then
-            c = sys.stdin.readline().strip()[:1].lower() if select.select([sys.stdin], [], [], wait)[0] else ""
-        print(c if c.isdigit() else "")
-        if c != "7":
-            break
-        rend, wait = (rend + 1) % len(RENDERERS), 15     # time to look, and to press 7 again
-        save_renderer(rend)
-    mode = MODES[int(c) - 1] if c.isdigit() and 1 <= int(c) <= len(lines_) else MODES[d]
-    if mode in MODES[:4]:
+    if not O.checked and not O.dry:
+        e = check_updates()
+        if e:                                            # nothing was changed: play what is here
+            say(f"the update did not work: {e}")
+        y = iw4x_version()
+        if y and vtuple(y) < vtuple(built_for()) and not O.no_update and pe_machine(G(X64_EXE)) == "x64" and not game_running():
+            update_iw4x()
+    elif O.dry:
+        banner()
+    if built_for() != iw4x_version():
+        print(f"\n  {version_status()}")
+    rend, mode, wait = read_renderer(), read_mode(), 5
+    d = MENU.index(mode) + 1 if mode in MENU else 1      # a "server" picked in an older menu: play
+
+    def row(n, name, text):
+        return f"   [{paint(n, 'green')}] {name:<24} {paint(text, 'dim')}"
+
+    def renderer_row():
+        return f"   [{paint(3, 'green')}] Renderer: {paint(RENDERERS[rend][1], 'bold')}   {paint('(3 changes it)', 'dim')}"
+    heading("PLAY")
+    print(row(1, "Play IW4x-32", f"servers up to {PLAYERS} players, and normal ones"))
+    print(row(2, "Play vanilla IW4x", "the official IW4x"))
+    heading("OPTIONS")
+    print(renderer_row())
+    print(row(4, "Game crashed / stuck?", "closes what is left, so Steam can start it again"))
+    print(row(5, "Uninstall IW4x-32", "puts the official files back"))
+    print(f"\n  {paint(('game: ' + GAME)[:columns() - 4], 'dim')}\n", flush=True)
+    end, c = time.time() + wait, ""
+    if not LIVE:
+        print(f"  Press 1-5 - or wait: [{d}] starts in {wait} s ", end="", flush=True)
+    with single_keys() if LIVE else contextlib.nullcontext():
+        while True:
+            left = end - time.time()
+            if left <= 0:
+                break
+            live(f"  Press 1-5 - or wait: [{d}] starts in {int(left) + 1:>2} s  {bar(left / wait, min(24, columns() - 48))}")
+            try:
+                c = read_key(0.1 if LIVE else left, "\r\n12345", patient=False)
+            except Exception:                                # no real terminal: a line, then
+                c = sys.stdin.readline().strip()[:1].lower() if select.select([sys.stdin], [], [], left)[0] else ""
+            if c is None:                                    # a key that is no choice: somebody is reading
+                wait = 30
+                end = time.time() + wait
+            elif c == "3":
+                rend, wait = (rend + 1) % len(RENDERERS), 15  # time to look, and to press 3 again
+                save_renderer(rend)
+                end = time.time() + wait
+                if LIVE:                                     # the row is six lines up: draw it again in place
+                    print("\r\033[6A\033[2K" + renderer_row() + "\033[6B\r", end="", flush=True)
+                else:
+                    print("\n" + renderer_row())
+            elif c:
+                break
+    live()
+    mode = MENU[int(c) - 1] if c and c in "1245" else MENU[d - 1]
+    print(f"  {paint('>', 'green')} [{MENU.index(mode) + 1}]\n", flush=True)
+    if mode in MODES[:2]:
         try:
             open(F("mode.txt"), "w").write(mode + "\n")
         except OSError:
@@ -1787,7 +2037,7 @@ def main():
     if O.mode == "fix":
         return do_fix()
     mode = O.mode or select_mode()
-    while mode == "fix":                                 # [6] in the menu: clean up, then the menu again
+    while mode == "fix":                                 # [4] in the menu: clean up, then the menu again
         do_fix()
         mode = select_mode()
     O.mode = mode

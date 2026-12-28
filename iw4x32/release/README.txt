@@ -1,4 +1,4 @@
-IW4x-32 v3.9-r5562 - Modern Warfare 2 (2009) multiplayer with up to 128 players instead of 18
+IW4x-32 v3.10-r5562 - Modern Warfare 2 (2009) multiplayer with up to 128 players instead of 18
 ==================================================================================
 
   WINDOWS:  double-click  IW4x-32.bat
@@ -9,15 +9,14 @@ That is all. The first time, it:
   2. installs official IW4x with the official IW4x launcher if you do not have it,
   3. installs IW4x-32 and puts an "IW4x-32" shortcut on your desktop
      (Linux: in your applications menu).
-After that the shortcut opens this menu - press a number, or wait 5 seconds:
+After that the shortcut checks for a new IW4x and a new IW4x-32, shows both, installs a new
+IW4x-32 and opens this menu - press a number, or wait 5 seconds:
   [1] Play IW4x-32            IW4x-32 servers up to 128 players, and normal ones
   [2] Play vanilla IW4x       the official IW4x
-  [3] Host a server for 32, 64, 96 or 128 players
-  [4] Host a normal IW4x server
+  [3] Renderer: Direct3D 9, Vulkan, or Vulkan + ray tracing - 3 goes to the next one
+  [4] Game crashed / stuck
   [5] Uninstall IW4x-32
-  [6] Game crashed / stuck
-  [7] Renderer: Direct3D 9, Vulkan, or Vulkan + ray tracing - 7 goes to the next one
-It updates IW4x-32 (and IW4x) by itself. Without internet the game just starts.
+Without internet the game just starts.
 
 You need: Call of Duty: Modern Warfare 2 (2009) from Steam. Nothing else.
 
@@ -37,7 +36,9 @@ WHAT IT IS
   are kept in IW4x-32\files\backup-x86\.
 
 HOSTING A SERVER
-  Pick [3] in the menu (Linux: ./IW4x-32.sh --server; it runs under Wine).
+  In a terminal:  IW4x-32.bat --server  (Linux: ./IW4x-32.sh --server; it runs under Wine).
+  It asks how many players; or say it: --slots 32, 64, 96 or 128. A normal 18-player IW4x
+  server: --vanilla-server
   The first start makes userraw\server_iw4x32.cfg in your game folder: set the server
   name, an rcon password and the map rotation there, then restart the server.
   Forward the port (UDP 28960) on your router. Bots: type  spawnBot 10  in the console.
