@@ -109,8 +109,9 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 <summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v3.12-r5562
+### What's new in v3.13-r5562
 A kit / launcher update on the same official **IW4x r5562**, live-tested on a 128-slot server (127 bots + a real client), and 32 slots with 31 bots, 96 slots with 48 bots.
+- Groundwork for later versions. Nothing changes in play in this one
 <!-- /whats-new -->
 
 </details>

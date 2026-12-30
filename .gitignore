@@ -188,3 +188,18 @@ __pycache__/
 # un-ignores everything under iw4x32/rust/gsc, and a crate whose own .gitignore is a
 # stale symlink would otherwise commit its whole target tree.
 iw4x32/rust/gsc/*/target/
+
+### IW4x-32: the anti-cheat crates (iw4x32/rust/anticheat, iw4x32/rust/acffi) are source like
+# the bots crate. The same stale info/exclude listed every one of their files (a round left
+# them as symlinks to the shared copy), so the crate never reached a commit and every CHECK
+# read a tree this branch did not carry. The negations outrank that local file; each crate's
+# own .gitignore (/target, deeper = higher priority) keeps its build folder out.
+!iw4x32/rust/anticheat/**
+!iw4x32/rust/acffi/**
+### IW4x-32: every Rust target/ dir under iw4x32/rust stays out of the branch: the
+# negation above un-ignores everything under iw4x32/rust/gsc, a crate .gitignore
+# reached through a symlink chain may not be readable (ELOOP in some checkouts),
+# and $GIT_DIR/info/exclude lists only old exact paths. The .d/.json files under
+# target/ quote this machine's absolute paths - staging them fails
+# git-privacy-check (2026-12-30).
+iw4x32/rust/**/target/

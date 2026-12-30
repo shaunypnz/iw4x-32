@@ -18,6 +18,7 @@
 #include "Modules/Buttons.hpp"
 #include "Modules/Bots.hpp"
 #include "Modules/IW4x32NativeBots.hpp"
+#include "Modules/IW4x32AntiCheat.hpp"
 #include "Modules/Branding.hpp"
 #include "Modules/BuildStat.hpp"
 #include "Modules/Bullet.hpp"
@@ -234,6 +235,8 @@ namespace Components
     Register(new Buttons());
     Register(new Bots());
     Register(new IW4x32NativeBots()); // IW4x-32 task 1014: bot_native
+    Register(new IW4x32AntiCheat()); // IW4x-32 anti-cheat: sv_antiCheat / sv_acSelfTest
+    Register(new GSC::NewEngine()); // IW4x-32 script engine rewrite: script_engine (after Dvar, like bot_native)
     Register(new Branding());
     Register(new Bullet());
     Register(new CardTitles());

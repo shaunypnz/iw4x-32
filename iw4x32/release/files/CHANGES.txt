@@ -1,4 +1,7 @@
 v3.12-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+v3.13-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+    - Groundwork for later versions. Nothing changes in play in this one
+
 
 v3.11-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
     - New bullet wounds on Vulkan: blood soaks into the clothes and gear where the bullet hit and stays on the body
