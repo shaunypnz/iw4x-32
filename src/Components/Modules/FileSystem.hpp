@@ -174,6 +174,13 @@ namespace Components
     static void FS_InitFilesystem_SEH_InitLanguage_Hk();
     static void Com_Init_Live_Init_Hk();
     static void Com_Init_SND_InitDriver_Hk();
+
+    // IW4x-32: what the command line set before the file system started, and
+    // where the mod it named stands (see StartupReport()).
+    //
+    static Dvar::Var IW4x32StartupReportAuto;
+
+    static void StartupReport();
     static void FsStartupSync(const char* a1);
     static void FsRestartSync(int localClientNum, int checksumFeed);
     static bool FS_ConditionalRestart(int localClientNum, int checksumFeed);

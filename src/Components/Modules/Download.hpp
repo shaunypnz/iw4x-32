@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Command.hpp" // IW4x-32: upstream PR-467 feature - the dlstat command
 
 struct mg_connection;
 struct mg_http_message;
@@ -29,6 +30,15 @@ namespace Components
 
     static Dvar::Var SV_wwwDownload;
     static Dvar::Var SV_wwwBaseUrl;
+
+    // IW4x-32: "dl_verify" console lines, off by default
+    static Dvar::Var IW4x32_dlVerifyLog;
+
+    // IW4x-32: upstream PR-467 feature - dlstat counts the /file transfers and, while the dvar is
+    // on, lists the ones in flight (off by default)
+    static Dvar::Var IW4x32_dlstat;
+
+    static void DlStatPrint(const Command::Params* params);
 
     static Dvar::Var UIDlTimeLeft;
     static Dvar::Var UIDlProgress;

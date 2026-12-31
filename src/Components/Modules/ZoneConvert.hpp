@@ -29,5 +29,23 @@ namespace Components
     //
     static std::optional<std::string>
     UserZoneSearchPath (const std::filesystem::path& file);
+
+    // The "ffstat" command: what the conversion above decided, read back from
+    // a running game. Without an argument it gives the revision the copies
+    // under converted_root were made with and one line per group - how many
+    // fastfiles it found there and how many of each reason it left alone. With
+    // a name it says where that fastfile stands, place by place, in the order
+    // the game reads it, and what each copy is.
+    //
+    // This is a read-only report: the walk itself logs what it did and never
+    // what it refused, and "why does the game read the old copy" is a question
+    // about the refusals.
+    //
+    static void Stat (const Command::Params* params);
+
+  private:
+    // iw4x32_ffstat_all: the long form, one line per fastfile. Off.
+    //
+    static Dvar::Var IW4x32FfStatAll;
   };
 }

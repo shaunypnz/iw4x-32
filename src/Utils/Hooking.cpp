@@ -22,6 +22,19 @@ namespace Utils
     std::mutex RelayMutex;
     std::vector<RelayPage> RelayPages;
 
+    // IW4x-32: the sites this build rewrote, for the hookmap command. A hook
+    // that is backed out leaves its place in the list, which is why the command
+    // prints what is at the site right now next to what we put there.
+    //
+    std::mutex SitesMutex;
+    std::vector<Hook::Site> PatchedSites;
+
+    void RecordSite(void* place, const void* stub, std::size_t length, Hook::SiteKind kind)
+    {
+      std::lock_guard<std::mutex> _(SitesMutex);
+      PatchedSites.push_back({place, stub, length, kind});
+    }
+
     // Allocate size bytes with protection, rounded up to whole pages, such
     // that a 32-bit displacement from place reaches each of them. Throw
     // std::runtime_error if there is no free spot in range.
@@ -266,6 +279,8 @@ namespace Utils
 
     FlushInstructionCache(GetCurrentProcess(), this->place, sizeof(this->buffer));
 
+    RecordSite(this->place, this->stub, sizeof(this->buffer), Hook::SiteKind::Hook);
+
     return this;
   }
 
@@ -313,6 +328,11 @@ namespace Utils
 
     VirtualProtect(place, length, oldProtect, &oldProtect);
     FlushInstructionCache(GetCurrentProcess(), place, length);
+
+    // IW4x-32: a blank is a rewrite of the site too, and the one a hook can sit
+    // inside without anything saying so, so it belongs in the same list.
+    //
+    RecordSite(place, nullptr, length, Hook::SiteKind::Nop);
   }
 
   void Hook::Nop(uintptr_t place, size_t length)
@@ -393,6 +413,8 @@ namespace Utils
     VirtualProtect(code, length, protection, &protection);
     FlushInstructionCache(GetCurrentProcess(), code, length);
 
+    RecordSite(reinterpret_cast<void*>(place), stub, length, Hook::SiteKind::Detour);
+
     return t;
   }
 
@@ -441,6 +463,14 @@ namespace Utils
     }
 
     Set<uint32_t>(place + field, to);
+  }
+
+  // IW4x-32: a copy, so the caller can sort it while the game keeps installing.
+  //
+  std::vector<Hook::Site> Hook::Sites()
+  {
+    std::lock_guard<std::mutex> _(SitesMutex);
+    return PatchedSites;
   }
 
   void* Hook::Relay(uintptr_t next, void* target)

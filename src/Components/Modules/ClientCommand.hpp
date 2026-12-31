@@ -50,6 +50,13 @@ namespace Components
     static void Cmd_Noclip_f(Game::gentity_s* ent, const Command::ServerParams* params);
     static void Cmd_UFO_f(Game::gentity_s* ent, const Command::ServerParams* params);
 
+    // IW4x-32: upstream PR-463 - the Suicide guard. See AddScriptMethods.
+    static bool SuicideSkipped(const Game::gentity_s* ent);
+    static void SuicideStat();
+    static Dvar::Var SuicideGuardDvar;
+    static std::array<bool, Game::MAX_GENTITIES> SuicideSkippedEnts;
+    static unsigned int SuicideSkipCount;
+
     static void GiveMaxAmmo(Game::gentity_s* ent);
     static void GiveAllWeapons(Game::gentity_s* ent);
     static void SetOffhandClass(Game::gentity_s* ent, unsigned int weaponIndex);

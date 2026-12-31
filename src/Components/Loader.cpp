@@ -20,6 +20,7 @@
 #include "Modules/IW4x32NativeBots.hpp"
 #include "Modules/IW4x32AntiCheat.hpp"
 #include "Modules/Branding.hpp"
+#include "Modules/BuildStat.hpp"
 #include "Modules/Bullet.hpp"
 #include "Modules/CardTitles.hpp"
 #include "Modules/Ceg.hpp"
@@ -30,6 +31,8 @@
 #include "Modules/ConnectProtocol.hpp"
 #include "Modules/Console.hpp"
 #include "Modules/Controller.hpp"
+// IW4x-32: the crashstat command - the crash reporter's own state, read back on demand
+#include "Modules/CrashStat.hpp"
 #include "Modules/D3D9Ex.hpp"
 #include "Modules/Debug.hpp"
 #include "Modules/Dedicated.hpp"
@@ -39,6 +42,8 @@
 #include "Modules/Compatibility/IW3/DroppedAmmo.hpp"
 #include "Modules/Compatibility/IW3/Sound.hpp"
 #include "Modules/Compatibility/IW3/Weapon.hpp"
+// IW4x-32: the dvarflags command - the archive-flag audit PR-464 is one instance of
+#include "Modules/DvarFlags.hpp"
 #include "Modules/Elevators.hpp"
 #include "Modules/Events.hpp"
 #include "Modules/FastFiles.hpp"
@@ -55,6 +60,9 @@
 #include "Modules/IW4x32X64.hpp"
 #include "Modules/ForceUAV.hpp"
 #include "Modules/Gamma.hpp"
+// IW4x-32: the aimresponse command - PR-453's fourteen stick curves, measured.
+#include "Modules/AimResponse.hpp"
+#include "Modules/HookMap.hpp"
 #include "Modules/HudElemStrings.hpp"
 #include "Modules/Huffman.hpp"
 // IW4x-32: the HD texture cache, part 1: it owns no patch site and does nothing at
@@ -80,6 +88,7 @@
 #include "Modules/Missile.hpp"
 #include "Modules/ModList.hpp"
 #include "Modules/ModelCache.hpp"
+#include "Modules/ModelStat.hpp"
 #include "Modules/NetModelFields.hpp"
 // IW4x-32: cl_netStats - the connection numbers of the local client, read on the client frame
 // and drawn in the upper left corner. Nothing is sent; the read stays local.
@@ -96,6 +105,7 @@
 #include "Modules/Party.hpp"
 #include "Modules/PerfGovernor.hpp"
 #include "Modules/PlayerCommands.hpp"
+#include "Modules/PlayerDataStat.hpp"
 #include "Modules/PlayerMovement.hpp"
 #include "Modules/PlayerName.hpp"
 #include "Modules/Playlist.hpp"
@@ -192,6 +202,9 @@ namespace Components
     // Dvar::Dvar()).
     //
     Register(new Dvar());
+    // IW4x-32: the dvarflags audit. It reads the pool the component above made and changes no
+    // flag, so it can sit right next to it; its dvar lands on OnDvarInit like every other.
+    Register(new DvarFlags());
     Register(new Auth());
     Register(new Command());
     Register(new Exception());
@@ -200,6 +213,29 @@ namespace Components
     Register(new Compatibility());
     Register(new Logger());
     Register(new Sentry());
+    // IW4x-32: reads the reporter the line above just made, so it comes after it. Nothing here
+    // runs until someone types crashstat, and its dvar lands on OnDvarInit like every other.
+    Register(new CrashStat());
+    // IW4x-32: reads this binary's own build stamp and the third-party libraries it was
+    // compiled against, so it needs nothing that any other component makes. Its dvar lands
+    // on OnDvarInit like every other.
+    Register(new BuildStat());
+    // IW4x-32: the hookmap command. It only reads what the hooking layer recorded, so
+    // where it sits in the list says nothing about the sites; its dvar lands on
+    // OnDvarInit like every other.
+    Register(new HookMap());
+    // IW4x-32: reads our own player data back (the buffer the setPlayerData menu script and our
+    // own command write, per PR-441). It reads the stats block and the filesystem and registers
+    // nothing the game does not already have, so its place here only has to be before the first
+    // console line someone could type.
+    //
+    Register(new PlayerDataStat());
+    // IW4x-32: the aimresponse command. It reads the controller subsystem's own dvars
+    // when it is typed, not when it is registered, so its place here only has to be
+    // before the first console line someone could type; its dvar lands on OnDvarInit
+    // like every other.
+    //
+    Register(new AimResponse());
     Register(new UIScript());
     Register(new ConfigStrings());
     Register(new arena());
@@ -272,6 +308,11 @@ namespace Components
     Register(new Missile());
     Register(new ModList());
     Register(new ModelCache());
+    // IW4x-32: the read-only view of the pool ModelCache just grew - the command someone types when a
+    // model index allocation fails. Registered here, next to the grow, because it reads exactly what
+    // ModelCache() sets up (and its modelsHaveBeenReallocated answer). Nothing runs until the command
+    // does, and its dvar lands on OnDvarInit like every other dvar in this tree.
+    Register(new ModelStat());
     // IW4x-32: the model-index netfields outside the clientState table, which ModelCache's own list
     // never reached, plus the command that prints what every one of them sends. Off by default - the
     // widths it can change are the wire format, so a server and a client both need the switch.

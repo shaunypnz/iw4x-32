@@ -18,6 +18,11 @@ namespace Components
   std::unordered_map<std::uintptr_t, ClientCommand::GiveAllSite> ClientCommand::GiveAllSites;
   Game::dvar_t ClientCommand::GiveAllDvar;
 
+  // IW4x-32: upstream PR-463 - the Suicide guard.
+  Dvar::Var ClientCommand::SuicideGuardDvar;
+  std::array<bool, Game::MAX_GENTITIES> ClientCommand::SuicideSkippedEnts;
+  unsigned int ClientCommand::SuicideSkipCount;
+
   ClientCommand::CheatsScopedLock::CheatsScopedLock()
   {
     CheatsEnabled = true;
@@ -322,6 +327,64 @@ namespace Components
     });
   }
 
+  // IW4x-32: upstream PR-463 - the state the stock Suicide leaves behind.
+  //
+  // The engine's PlayerCmd_Suicide (pinned x64 image 0x140197D20, verified with gdec against the
+  // image the tables json pins, and it decompiles line for line like our own "kill" command above)
+  // clears FL_GODMODE | FL_DEMI_GODMODE, zeroes the health and ps.stats[0], and only then calls
+  // player_die - and player_die (0x14019C4C0) answers players whose ps.pm_type is neither 0/1 nor
+  // PM_LASTSTAND before it does anything, so a noclip or ufo player keeps the zeroed health and
+  // never dies: the broken state this returns true for. The flags are checked next to pm_type like
+  // upstream does: pm_type is what player_die itself goes by and it lags behind a flag toggle, so
+  // either one alone leaves a window where the health is zeroed but player_die still ignores the
+  // player.
+  //
+  bool ClientCommand::SuicideSkipped(const Game::gentity_s* ent)
+  {
+    const auto* client = ent->client;
+
+    if ((client->flags & (Game::CF_BIT_NOCLIP | Game::CF_BIT_UFO)) != 0)
+      return true;
+
+    return client->ps.pm_type == Game::PM_NOCLIP || client->ps.pm_type == Game::PM_UFO;
+  }
+
+  // IW4x-32: suicidestat - who sits in that state right now, and which players a guarded Suicide
+  // skipped since the level started. Server-side and console-only, like the dump commands above.
+  //
+  void ClientCommand::SuicideStat()
+  {
+    if (!Dedicated::IsRunning())
+    {
+      Logger::Print("This command needs a running server.\n");
+      return;
+    }
+
+    Logger::Print("suicidestat: guard {}\n", SuicideGuardDvar.get<bool>() ? "on" : "off (stock: Suicide zeroes the health of noclip/ufo players)");
+    Logger::Print("suicidestat: {} Suicide call(s) skipped since the level started\n", SuicideSkipCount);
+
+    auto broken = 0;
+    for (std::size_t i = 0; i < Game::MAX_GENTITIES; ++i)
+    {
+      const auto* ent = &Game::g_entities[i];
+      if (!ent->client || ent->client->sess.connected == Game::CON_DISCONNECTED)
+        continue;
+
+      const auto skipped = SuicideSkippedEnts[i];
+      const auto state = ent->health <= 0 && SuicideSkipped(ent);
+      if (!skipped && !state)
+        continue;
+
+      Logger::Print("suicidestat: ent {} health {} flags {} pm_type {}{}\n", i, ent->health,
+        ent->client->flags, ent->client->ps.pm_type, state ? " - BROKEN: no health, would never die" : "");
+
+      if (state)
+        ++broken;
+    }
+
+    Logger::Print("suicidestat: {} player(s) in the broken state\n", broken);
+  }
+
   void ClientCommand::AddScriptMethods()
   {
     GSC::Script::AddMethod("Noclip", [](const Game::scr_entref_t entref) // gsc: self Noclip();
@@ -340,25 +403,32 @@ namespace Components
       Cmd_UFO_f(ent, nullptr);
     });
 
-    // PlayerCmd_Suicide zeroes the health before calling player_die, which
-    // ignores players in noclip or ufo, so they end up with no health but never
-    // die. The stock scripts do this to anyone touching a trigger_hurt.
+    // IW4x-32: upstream PR-463 - don't let Suicide zero the health of a noclip/ufo player. The
+    // engine's PlayerCmd_Suicide zeroes the health before player_die, and player_die ignores
+    // noclip/ufo players (see SuicideSkipped), so a noclip player any trigger_hurt runs Suicide
+    // on ends up with no health yet never dies. Skip those; everyone else falls through to the
+    // stock engine code. The raw call target 0x140197D20 is PlayerCmd_Suicide verified against the
+    // pinned x64 image of x64_engine_tables.json (gdec: flags &= ~3, health = 0, ps.stats[0] = 0,
+    // player_die(..., MOD_SUICIDE, ...) - the same line for line as our "kill" command), and
+    // g_entities, gclient_s::flags and ps.pm_type are exactly the layout that verification read.
     //
-    // Skip these players instead, the same as G_Damage does. Also check pm_type,
-    // which is what player_die goes by, since it lags behind the flags.
+    // iw4x32_suicide_guard is the off switch (0 = the stock pre-fix behavior). It is on by default,
+    // like the upstream fix itself: the skip needs no client and changes no protocol, userinfo or
+    // checksum, so it cannot keep a stock client out of the server it is on.
     //
     GSC::Script::AddMethod("Suicide", [](const Game::scr_entref_t entref) // gsc: self Suicide();
     {
-      const auto* ent = GSC::Script::Scr_GetPlayerEntity(entref);
-      const auto* client = ent->client;
+      auto* ent = GSC::Script::Scr_GetPlayerEntity(entref);
 
-      if ((client->flags & (Game::CF_BIT_NOCLIP | Game::CF_BIT_UFO)) ||
-          client->ps.pm_type == Game::PM_NOCLIP || client->ps.pm_type == Game::PM_UFO)
+      if (SuicideGuardDvar.get<bool>() && SuicideSkipped(ent))
       {
+        SuicideSkippedEnts[entref.entnum] = true;
+        SuicideSkipCount++;
+        Logger::Debug("Suicide skipped for entity {} (noclip/ufo)", ent->s.number);
         return;
       }
 
-      Utils::Hook::Call<void(Game::scr_entref_t)>(0x140197D20)(entref); // PlayerCmd_Suicide
+      Utils::Hook::Call<void(Game::scr_entref_t)>(0x140197D20)(entref);
     }, false, true);
   }
 
@@ -428,7 +498,7 @@ namespace Components
     {
       const char* line = EntInfoLine(static_cast<int>(i));
       assert(line);
-      Logger::Print(channel, "%s", line);
+      Logger::Print(channel, "{}", line);
     }
 
     Logger::Print(channel, "(end entity dump)============\n");
@@ -1063,6 +1133,22 @@ namespace Components
 
     PatchGiveAll();
     AddCheatCommands();
+
+    // IW4x-32: the Suicide guard (upstream PR-463) and its report command. The dvar lands on
+    // OnDvarInit - the dvar system is not initialised yet here (the same note as in HookMap).
+    SuicideSkippedEnts.fill(false);
+    SuicideSkipCount = 0;
+    Events::OnDvarInit([]
+    {
+      SuicideGuardDvar = Dvar::Register<bool>("iw4x32_suicide_guard", true, Game::DVAR_NONE,
+        "0 = stock: Suicide zeroes the health of noclip/ufo players instead of skipping them");
+    });
+    Events::OnVMShutdown([]
+    {
+      SuicideSkippedEnts.fill(false);
+      SuicideSkipCount = 0;
+    });
+    Command::Add("suicidestat", SuicideStat); // console-only, like snapstat and buildstat
 
     if (Dedicated::IsEnabled())
     {

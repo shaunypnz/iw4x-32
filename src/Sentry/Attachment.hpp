@@ -51,6 +51,15 @@ namespace Sentry
                    const char* name,
                    std::string_view data);
 
+  // IW4x-32: Where an attachment of this name is kept. Everything we take,
+  // follow or generate ends up in one folder of the database, and someone
+  // reading the set back (the crashstat command) has to look in the same
+  // place we write to, so the convention stays in one file.
+  //
+  std::filesystem::path
+  prepared_path (const std::filesystem::path& database,
+                 const char* name);
+
   void
   attach (const context&,
           const std::filesystem::path& base,

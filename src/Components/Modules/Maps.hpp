@@ -118,6 +118,8 @@ namespace Components
     static std::vector<std::string> FoundCustomMaps;
 
     static Dvar::Var RListSModels;
+    // IW4x-32: log what the .ents override did on map load, off by default
+    static Dvar::Var IW4x32EntsLog;
 
     static void ForceRefreshArenas();
 

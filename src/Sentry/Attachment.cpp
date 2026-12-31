@@ -38,16 +38,19 @@ namespace Sentry
     };
 
     std::filesystem::path
-    prepared_path (const std::filesystem::path& database, const char* name)
-    {
-      return database / "attachments" / name;
-    }
-
-    std::filesystem::path
     snapshot_path (const std::filesystem::path& database, const snapshot& s)
     {
       return prepared_path (database, s.name);
     }
+  }
+
+  // IW4x-32: no longer internal - see Attachment.hpp. The folder is ours, so a
+  // report is never short a file because two places spelled it differently.
+  //
+  std::filesystem::path
+  prepared_path (const std::filesystem::path& database, const char* name)
+  {
+    return database / "attachments" / name;
   }
 
   std::span<const generated>

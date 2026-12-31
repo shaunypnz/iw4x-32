@@ -1,6 +1,7 @@
 #include <Utils/InfoString.hpp>
 #include <Utils/WebIO.hpp>
 
+#include "Command.hpp"
 #include "Discovery.hpp"
 #include "Events.hpp"
 #include "Maps.hpp"
@@ -90,6 +91,7 @@ namespace Components
   Dvar::Var ServerList::NETServerQueryLimit;
   Dvar::Var ServerList::NETServerFrames;
   Dvar::Var ServerList::NETServerDeadTimeout;
+  Dvar::Var ServerList::IW4x32BrowsersStatLog; // IW4x-32: the browsersstat long form
 
   std::vector<ServerList::ServerInfo>* ServerList::GetList()
   {
@@ -517,6 +519,7 @@ namespace Components
     {
       std::lock_guard _(RefreshContainer.mutex);
       RefreshContainer.servers.clear();
+      RefreshContainer.lastRefresh = Game::Sys_Milliseconds(); // IW4x-32: browsersstat
 
       // Record that the visible set must be rebuilt after the first discovery
       // pass when starting without a cache. Note that in this situation the
@@ -1589,6 +1592,109 @@ namespace Components
     return Game::Menu_IsVisible(Game::uiContext, menu);
   }
 
+  void ServerList::PrintBrowserStat()
+  {
+    // IW4x-32: the server browser, read back. The lists say what the user sees
+    // and the refresh queue says what is still in flight and which source each
+    // in-flight server was filed under. The filed-under-another-source count is
+    // the signature of a list reply that crossed a source switch (PR-452): the
+    // whole online list filed under the favourites, or the reverse.
+    //
+    // Read-only: it walks what the browser already holds and sends nothing, so
+    // it reads the same on a native server as on ours.
+    //
+    if (!(*Game::ui_netSource))
+    {
+      Logger::Print("browsersstat: the browser is a client feature and there is no ui_netSource here\n");
+      return;
+    }
+
+    // The ui_netSource values, named. Not the IsOnlineList() and friends: those
+    // answer for the source showing now, and the queue carries every source.
+    //
+    const auto sourceName = [](int sourceList) -> const char*
+      {
+        return sourceList == 0 ? "offline" : sourceList == 1 ? "online"
+             : sourceList == 2 ? "favourites" : "unknown";
+      };
+
+    const auto source = (*Game::ui_netSource)->current.integer;
+
+    {
+      std::lock_guard _(RefreshContainer.mutex);
+
+      Logger::Print("browsersstat: showing {} (ui_netSource {})\n", sourceName(source), source);
+      Logger::Print("browsersstat: lists: offline {}, online {}, favourites {}, visible {}\n",
+                    OfflineList.size(), OnlineList.size(), FavouriteList.size(), VisibleList.size());
+
+      constexpr std::size_t LIST_LIMIT = 50;
+
+      std::size_t filed[3] = {0, 0, 0};
+      std::size_t sent = 0;
+      std::size_t otherSource = 0;
+
+      for (const auto& c : RefreshContainer.servers)
+      {
+        if (c.sourceList >= 0 && c.sourceList < 3)
+        {
+          ++filed[c.sourceList];
+        }
+
+        if (c.sent)
+        {
+          ++sent;
+        }
+
+        if (c.sourceList != source)
+        {
+          ++otherSource;
+        }
+      }
+
+      const auto queue = RefreshContainer.servers.size();
+      Logger::Print("browsersstat: queue: {} ({} sent, {} pending), filed under: offline {}, online {}, favourites {}\n",
+                    queue, sent, queue - sent, filed[0], filed[1], filed[2]);
+      Logger::Print("browsersstat: filed under another source: {}\n", otherSource);
+
+      if (RefreshContainer.awaitingList)
+      {
+        Logger::Print("browsersstat: awaiting a list: yes ({} s)\n",
+                      (Game::Sys_Milliseconds() - RefreshContainer.awaitTime) / 1000);
+      }
+      else if (RefreshContainer.lastRefresh)
+      {
+        Logger::Print("browsersstat: awaiting a list: no (last refresh {} s ago)\n",
+                      (Game::Sys_Milliseconds() - RefreshContainer.lastRefresh) / 1000);
+      }
+      else
+      {
+        Logger::Print("browsersstat: awaiting a list: no (no refresh yet)\n");
+      }
+
+      const auto host = RefreshContainer.host.isValid() ? RefreshContainer.host.getString() : std::string("none");
+      Logger::Print("browsersstat: master server: {}, host {}\n",
+                    UseMasterServer ? "enabled" : "node system (fallback)", host);
+
+      // The long form names the queue, capped: one master list is a few hundred
+      // entries and the console is not a dump.
+      //
+      if (IW4x32BrowsersStatLog.get<bool>())
+      {
+        for (std::size_t i = 0; i < queue && i < LIST_LIMIT; ++i)
+        {
+          const auto& c = RefreshContainer.servers[i];
+          Logger::Print("browsersstat: queue entry: {} (filed {}, {})\n",
+                        c.target.getString(), sourceName(c.sourceList), c.sent ? "sent" : "pending");
+        }
+
+        if (queue > LIST_LIMIT)
+        {
+          Logger::Print("browsersstat: {} more in the queue\n", queue - LIST_LIMIT);
+        }
+      }
+    }
+  }
+
   ServerList::ServerList()
   {
     OnlineList.clear();
@@ -1616,7 +1722,18 @@ namespace Components
           Game::DVAR_NONE, "Filter the server browser by server name");
         Dvar::Register<bool>("ui_browserShowColors", true,
           Game::DVAR_ARCHIVE, "Show server name colors in the server browser");
+
+        // IW4x-32: the browsersstat long form, off. The short form prints when
+        // someone types the command; the long form names the queue entries.
+        //
+        IW4x32BrowsersStatLog = Dvar::Register<bool>("iw4x32_browsersstat_log", false, Game::DVAR_NONE,
+                                                     "The browsersstat command also names every server in the refresh queue");
       });
+
+    // IW4x-32: the command is the feature - nothing here runs unless someone
+    // types it, so there is no per-frame cost and nothing to switch off.
+    //
+    Command::Add("browsersstat", PrintBrowserStat);
 
     // Fix ui_netsource dvar
     Utils::Hook::Nop(0x14026EF7C, 5); // Don't reset the netsource when gametypes aren't loaded
