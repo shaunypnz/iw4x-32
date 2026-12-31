@@ -1,3 +1,7 @@
+v3.14-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+    - Mod and map downloads from a server no longer hang forever: one that stops moving for a minute is ended
+    - For server owners: sending mods and maps to many players takes far less memory. Type dlstat in the server console to see the downloads
+
 v3.12-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
 v3.13-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
     - Groundwork for later versions. Nothing changes in play in this one

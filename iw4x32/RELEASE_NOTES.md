@@ -10,7 +10,12 @@ You need Call of Duty: Modern Warfare 2 (2009) from Steam.
 
 That file downloads everything else and makes a shortcut. If you'd rather have a zip, take `IW4x-32-@VERSION@.zip`.
 
-### Newest changes
+### New in v3.14
+- **Safer mod and map downloads from servers.** If a download stops moving for a minute, the server now ends it. Before, it could hang forever.
+- **For server owners:** sending a mod or map to many players at once takes far less memory, and the server no longer re-reads the same files
+  for every player who joins. Type `dlstat` in the server console to see what is being downloaded.
+
+### New in v3.10 to v3.12
 - **New bullet wounds with Vulkan.** Blood soaks into the clothes and gear where the bullet hit, moves with the body and stays on it. The
   flat red stickers on dead players are gone with both renderers. Direct3D 9 keeps the game's own blood sprays.
 - **The start menu checks for updates first.** It looks for a new IW4x and a new IW4x-32 before you pick anything, shows both versions, and
@@ -60,8 +65,8 @@ We tested 128 with 127 bots and one real player. We haven't had 128 real people 
   width and height of the originals. They're on when you use Vulkan, and you can switch them off.
 - **Vulkan is about 20% faster.** On a Radeon RX 570 with 17 bots on Rust, the same view went from 3,049 to 3,678 frames in 30 seconds. The old 85 fps limit is now 333 with Vulkan.
 - **A sharper Vulkan picture.** Vulkan drew everything half a pixel off, which blurred the whole scene. That's fixed.
-- **Better blood.** New blood pictures with Vulkan. With either renderer, torn limbs and headshots pump blood for a few
-  seconds, body parts splash where they land, and sniper rifles and shotguns hit harder. Your gore setting still applies.
+- **Better blood.** New blood pictures with Vulkan. With either renderer, headshots and heavy hits pump blood for a few seconds, and
+  sniper rifles and shotguns hit harder. Your gore setting still applies.
 - **Detail setting.** Floors and walls stay clean when you look along them, and grass and props keep their shape further away.
 - **The Sharpening setting was labelled backwards.** "Off" sharpened the most and "Max" the least. It now says what it does,
   and that it goes with FSR 1.
@@ -109,9 +114,10 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 <summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v3.13-r5562
+### What's new in v3.14-r5562
 A kit / launcher update on the same official **IW4x r5562**, live-tested on a 128-slot server (127 bots + a real client), and 32 slots with 31 bots, 96 slots with 48 bots.
-- Groundwork for later versions. Nothing changes in play in this one
+- Mod and map downloads from a server no longer hang forever: one that stops moving for a minute is ended
+- For server owners: sending mods and maps to many players takes far less memory. Type dlstat in the server console to see the downloads
 <!-- /whats-new -->
 
 </details>
