@@ -41,10 +41,15 @@
 #include "Modules/Events.hpp"
 #include "Modules/FastFiles.hpp"
 #include "Modules/Fonts.hpp"
+#include "Modules/Feed.hpp"
+// IW4x-32: the minimap dots at 32 players - a draw filter on Wide's seam, no address of its own.
+#include "Modules/Minimap.hpp"
 #include "Modules/IW4x32ScriptPool.hpp"
 #include "Modules/IW4x32Endon.hpp"
 #include "Modules/IW4x32Scoreboard.hpp"
 #include "Modules/IW4x32Squads.hpp"
+#include "Modules/ScoreboardCompact.hpp"
+#include "Modules/ScoreboardSort.hpp"
 #include "Modules/IW4x32X64.hpp"
 #include "Modules/ForceUAV.hpp"
 #include "Modules/Gamma.hpp"
@@ -70,6 +75,9 @@
 #include "Modules/ModList.hpp"
 #include "Modules/ModelCache.hpp"
 #include "Modules/NetModelFields.hpp"
+// IW4x-32: cl_netStats - the connection numbers of the local client, read on the client frame
+// and drawn in the upper left corner. Nothing is sent; the read stays local.
+#include "Modules/NetStats.hpp"
 #include "Modules/NetworkDebug.hpp"
 #include "Modules/News.hpp"
 #include "Modules/Node.hpp"
@@ -120,6 +128,7 @@
 // the dvars exist whatever the renderer is, so a player's config keeps them.
 #include "Modules/SceneUpscale.hpp"
 #include "Modules/UpscalePass.hpp"
+#include "Modules/Wide.hpp"
 #include "Modules/VisionFile.hpp"
 #include "Modules/Voice.hpp"
 #include "Modules/Vote.hpp"
@@ -156,6 +165,8 @@ namespace Components
     Register(new IW4x32Endon());
     Register(new IW4x32Scoreboard());
     Register(new IW4x32Squads()); // IW4x-32: sv_squads - squads of four above 18 slots, off by default
+    Register(new ScoreboardCompact()); // IW4x-32: cg_scoreboardCompact - the compact row geometry, default off
+    Register(new ScoreboardSort()); // IW4x-32: cg_scoreboardCompact=1 - rows sorted team-then-score before the draw, default off
 
     // High priority
     //
@@ -205,6 +216,15 @@ namespace Components
     Register(new Elevators());
     Register(new Events());
     Register(new FastFiles());
+    // IW4x-32: the kill feed door. It hooks a client notice path and reads nothing but the image's
+    // own bytes at load, so it sits with the client-side HUD pieces rather than near the renderer.
+    //
+    Register(new Feed());
+    // IW4x-32: the map half of the same problem. It registers no hook of its own - Wide hands out the
+    // 2D draw filter - so it sits next to the feed rather than with the renderer pieces, and it must
+    // be in before the first frame because the filter list is not written while the game runs.
+    //
+    Register(new Minimap());
     Register(new FileSystem());
     Register(new Fonts());
     Register(new ForceUAV());
@@ -235,6 +255,11 @@ namespace Components
     // never reached, plus the command that prints what every one of them sends. Off by default - the
     // widths it can change are the wire format, so a server and a client both need the switch.
     Register(new NetModelFields());
+    // IW4x-32: the net graph's numbers. Its dvar lands on OnDvarInit (a dvar made at load
+    // time hangs the x64 game on the uninitialised CopyString allocator), so all this registers
+    // the client-frame read and the netStats command - the draw lives on Debug's CG_Draw2D() hook.
+    // With cl_netStats 0 the loop returns after one dvar read and the draw returns after the same.
+    Register(new NetStats());
     Register(new NetworkDebug());
     Register(new News());
     Register(new Node());
@@ -274,6 +299,9 @@ namespace Components
     // r_renderScale through the engine's r_scaleViewport, and the bilinear / FSR 1 pass back to full size.
     Register(new UpscalePass());
     Register(new Scheduler());
+    // IW4x-32: after Scheduler() because the safe area is applied once a frame on its main
+    // pipeline, and it reads the plane the renderer laid out for that frame.
+    Register(new Wide());
     Register(new Security());
     Register(new ServerCommands());
     Register(new ServerDemo());

@@ -1,5 +1,6 @@
 #include "Debug.hpp"
 #include "Events.hpp"
+#include "NetStats.hpp"
 #include "TextRenderer.hpp"
 #include "Vote.hpp"
 
@@ -618,6 +619,12 @@ namespace Components
     Game::CG_DrawEntityCount(localClientNum);
     Game::CG_DrawServerBandwidth(localClientNum);
     Game::CG_DrawServerKillcamData(localClientNum);
+
+    // IW4x-32: the connection numbers of cl_netStats, down the upper left corner.
+    // This is the one place this build draws 2D text the engine compiled out of
+    // x64, so this is where the overlay hangs too.
+    //
+    NetStats::Draw(localClientNum);
 
     if (const auto drawMaterialType = (*Game::cg_drawMaterial)->current.integer)
     {
