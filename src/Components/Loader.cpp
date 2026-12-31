@@ -41,6 +41,8 @@
 #include "Modules/Download.hpp"
 // IW4x-32: the dvarflags command - the archive-flag audit PR-464 is one instance of
 #include "Modules/DvarFlags.hpp"
+// IW4x-32: the clipbrushstat command - the clip brush census PR-468's r_drawClipBrushes draws
+#include "Modules/ClipBrushStat.hpp"
 #include "Modules/Elevators.hpp"
 #include "Modules/Events.hpp"
 #include "Modules/FastFiles.hpp"
@@ -195,6 +197,7 @@ namespace Components
     // IW4x-32: the dvarflags audit. It reads the pool the component above made and changes no
     // flag, so it can sit right next to it; its dvar lands on OnDvarInit like every other.
     Register(new DvarFlags());
+    Register(new ClipBrushStat()); // IW4x-32: clipbrushstat - the clip brush census, PR-468's data in text
     Register(new Auth());
     Register(new Command());
     Register(new Exception());
