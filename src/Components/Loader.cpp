@@ -63,6 +63,10 @@
 #include "IW4x32Vk.hpp"
 #include "Modules/Lean.hpp"
 #include "Modules/Localization.hpp"
+// IW4x-32: r_maxFramesInFlight, r_fpsLimit and the input-to-present numbers. It works only at the
+// swap boundary and on the input the frame is about to send, so it adds no patch site - and at its
+// default dvar it asks the renderer for nothing.
+#include "Modules/Gore.hpp"
 #include "Modules/LowLatency.hpp"
 #include "Modules/MapDump.hpp"
 #include "Modules/MapRotation.hpp"
@@ -135,6 +139,10 @@
 #include "Modules/Weapon.hpp"
 #include "Modules/Window.hpp"
 #include "Modules/IW4x32SunShadow.hpp"
+#include "Modules/IW4x32BloodProbe.hpp"
+// IW4x-32: the ragdoll probe - deaths / ragdolls started / bodies simulating, per 30 s (owner:
+// "wheres ragdoll" on x64). Reads the engine's own paths; it adds no behaviour.
+#include "Modules/IW4x32RagdollProbe.hpp"
 #include "Modules/Iw4x32Ident.hpp"
 #include "Modules/Renderer.hpp"
 #include "Modules/Sound.hpp"
@@ -243,6 +251,9 @@ namespace Components
     // IW4x-32: after the renderer component, whose swap-boundary signal this is the frame limit,
     // the pacer and the measuring stick of.
     Register(new LowLatency());
+    // IW4x-32: wounds that stay on the body (client-only, x64; feat/x64-gore-p1).
+    //
+    Register(new Gore());
     Register(new MapDump());
     Register(new MapRotation());
     Register(new Maps());
@@ -337,6 +348,8 @@ namespace Components
     Register(new Weapon());
     Register(new Window());
     Register(new IW4x32SunShadow());
+    Register(new IW4x32BloodProbe());
+    Register(new IW4x32RagdollProbe());
 
     Register(new GSC::GSC());
     Register(new ViewModelFxSetup::Setup());
