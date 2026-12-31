@@ -1,0 +1,14 @@
+PDCurses (upstream/pdcurses, linked into iw4x.dll)
+
+Origin:   https://github.com/wmcbrine/PDCurses
+Commit:   e9af89a7e7fc69d5b194b5432df57eefb6d83505 (the submodule pin)
+Licence:  public domain. Its README.md, "Legal Stuff":
+
+    The core package and most ports are in the public domain, but a few files
+    in the demos and X11 directories are subject to copyright
+    under licenses described there.
+
+    This software is provided AS IS with NO WARRANTY whatsoever.
+
+iw4x.dll builds only the core and the Windows console port (upstream/premake/pdcurses.lua) -
+none of the demos or X11 files.

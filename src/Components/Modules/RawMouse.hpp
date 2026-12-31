@@ -56,5 +56,12 @@ namespace Components
     static BOOL IN_ClipCursor();
     static void IN_UnclipCursor();
     static BOOL IN_RecenterMouse();
+
+    // IW4x-32: mousestat / iw4x32_mousestat_log.
+    //
+    static Dvar::Var MouseStatLog;
+    static bool MouseStatLogReady;
+    static void MouseStat();
+    static void MouseStatLogFrame();
   };
 }

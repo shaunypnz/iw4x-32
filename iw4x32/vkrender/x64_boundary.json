@@ -1,0 +1,61 @@
+{
+  "file": "x64_boundary.json",
+  "generated_by": "iw4x32/vkrender/tools/make_x64_boundary.py",
+  "notes": [
+    "The x64 half of the Vulkan boundary: the ONE import of the Steam x64 game that r_backend=vulkan takes over, and the exe it was read from. Recorded, not typed: tools/make_x64_boundary.py finds the IAT slot in the exe's import directory and every call that reaches it, and check_x64_vk.py re-reads the same bytes from the exe by hash.",
+    "The 32-bit loader's IAT and call-site addresses are NOT reused here and cannot be: the x64 exe is a different binary with a different layout, and on x64 there is one calling convention, so a slot's arity is all the boundary has to carry.",
+    "The hook does not write a jump over these call sites: it replaces the value of the IAT slot with a function of ours, which is why the slot is the only address the runtime needs and the call sites are evidence, not inputs.",
+    "The x64 linker routes an imported function through a 6-byte jmp thunk (kind jmp below) and the game's code calls THAT (kind call_thunk below), so a scan for calls that reach the IAT slot directly finds none - the chain slot <- thunk <- caller is the shape, and replacing the slot's value answers every caller at once.",
+    "Nothing runs the game: this tool only reads the exe."
+  ],
+  "exe": {
+    "name": "iw4mp.exe",
+    "sha256": "926f8a47959f2b24420898d07f599883e0866050d42d5289f94eef546a4a3492",
+    "machine": "0x8664",
+    "optional_header_magic": "0x20b",
+    "image_base": "0x140000000",
+    "size_bytes": 6254136
+  },
+  "import": {
+    "module": "d3d9.dll",
+    "function": "Direct3DCreate9",
+    "iat_va": "0x1403519d0",
+    "thunk_rva": "0x401e9e",
+    "name_va": "0x140401ea0",
+    "hint": 9
+  },
+  "call_sites": [],
+  "jmp_thunks": [
+    "0x1402bbaec"
+  ],
+  "thunk_callers": [
+    "0x140032656",
+    "0x140290fd4"
+  ],
+  "recorded": [
+    {
+      "what": "the exe's IAT slot for d3d9.dll!Direct3DCreate9 (an RVA until the loader binds it)",
+      "kind": "iat",
+      "va": "0x1403519d0",
+      "bytes": "9e 1e 40 00 00 00 00 00"
+    },
+    {
+      "what": "import jmp thunk in .text (0-byte prefix before FF 25 [rip+disp32])",
+      "kind": "jmp",
+      "va": "0x1402bbaec",
+      "bytes": "ff 25 de 5e 09 00 ff 25 58 55"
+    },
+    {
+      "what": "near call of the import thunk, in .text",
+      "kind": "call_thunk",
+      "va": "0x140032656",
+      "bytes": "e8 91 94 28 00 48 89 05 86"
+    },
+    {
+      "what": "near call of the import thunk, in .text",
+      "kind": "call_thunk",
+      "va": "0x140290fd4",
+      "bytes": "e8 13 ab 02 00 48 8b f8 48"
+    }
+  ]
+}

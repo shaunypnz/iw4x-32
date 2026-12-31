@@ -50,8 +50,15 @@
 #include "Modules/Gamma.hpp"
 #include "Modules/HudElemStrings.hpp"
 #include "Modules/Huffman.hpp"
+// IW4x-32: the HD texture cache, part 1: it owns no patch site and does nothing at
+// texture-upload time - one dvar (r_texturePack, on; Vulkan only), registered at dvar-init.
+#include "Modules/HdTextures.hpp"
+// IW4x-32: the r_backend switch. It lives with the renderer it switches (iw4x32/vkrender)
+// rather than with the modules, and this is all the modules list carries of it.
+#include "IW4x32Vk.hpp"
 #include "Modules/Lean.hpp"
 #include "Modules/Localization.hpp"
+#include "Modules/LowLatency.hpp"
 #include "Modules/MapDump.hpp"
 #include "Modules/MapRotation.hpp"
 #include "Modules/Maps.hpp"
@@ -109,11 +116,16 @@
 #include "Modules/UIFeeder.hpp"
 #include "Modules/Upscale.hpp"
 #include "Modules/Updater.hpp"
+// IW4x-32: r_renderScale, r_upscaler and r_sharpness. Registered with the renderer it would feed -
+// the dvars exist whatever the renderer is, so a player's config keeps them.
+#include "Modules/SceneUpscale.hpp"
+#include "Modules/UpscalePass.hpp"
 #include "Modules/VisionFile.hpp"
 #include "Modules/Voice.hpp"
 #include "Modules/Vote.hpp"
 #include "Modules/Weapon.hpp"
 #include "Modules/Window.hpp"
+#include "Modules/IW4x32SunShadow.hpp"
 #include "Modules/Iw4x32Ident.hpp"
 #include "Modules/Renderer.hpp"
 #include "Modules/Sound.hpp"
@@ -200,8 +212,17 @@ namespace Components
     Register(new Rumble());
     Register(new hud_elem_strings());
     Register(new Huffman());
+    // IW4x-32: the stub registers its one dvar at dvar-init and touches no
+    // texture; off by default, so the client stays the stock game.
+    Register(new HdTextures());
+    // IW4x-32: the dvar has to exist before the game reads its own command line, and the
+    // Direct3DCreate9 handover before it creates a renderer.
+    Register(new IW4x32Vk());
     Register(new Lean());
     Register(new Localization());
+    // IW4x-32: after the renderer component, whose swap-boundary signal this is the frame limit,
+    // the pacer and the measuring stick of.
+    Register(new LowLatency());
     Register(new MapDump());
     Register(new MapRotation());
     Register(new Maps());
@@ -245,6 +266,13 @@ namespace Components
     Register(new RCon());
     Register(new RemoteControl());
     Register(new Renderer());
+    // IW4x-32: after Renderer() because the settings mean something to the frame path, and the frame
+    // path is what Renderer() sets up. Nothing here patches or reads a render target yet (see
+    // SceneUpscale::ResolvePlan()); it is the three dvars and the plan line.
+    Register(new SceneUpscale());
+    // IW4x-32: the frame half of the three settings above (UpscalePass.hpp): the scene drawn at
+    // r_renderScale through the engine's r_scaleViewport, and the bilinear / FSR 1 pass back to full size.
+    Register(new UpscalePass());
     Register(new Scheduler());
     Register(new Security());
     Register(new ServerCommands());
@@ -280,6 +308,7 @@ namespace Components
     Register(new Vote());
     Register(new Weapon());
     Register(new Window());
+    Register(new IW4x32SunShadow());
 
     Register(new GSC::GSC());
     Register(new ViewModelFxSetup::Setup());

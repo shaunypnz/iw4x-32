@@ -1,0 +1,12 @@
+SQLite (upstream/sqlite, linked into iw4x.dll)
+
+Origin:   https://sqlite.org (amalgamation 3.53.3, upstream/sqlite/upstream/sqlite3.c)
+Commit:   2b88d785667e8ead3c32616e89a61284fa02e90a (the submodule pin)
+Licence:  public domain. The header of every SQLite source file:
+
+    The author disclaims copyright to this source code.  In place of
+    a legal notice, here is a blessing:
+
+       May you do good and not evil.
+       May you find forgiveness for yourself and forgive others.
+       May you share freely, never taking more than you give.

@@ -1,5 +1,6 @@
 #include "Window.hpp"
 #include "FastFiles.hpp"
+#include "UpscalePass.hpp"
 
 namespace Components
 {
@@ -220,6 +221,9 @@ namespace Components
 
   HWND WINAPI Window::CreateMainWindow(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName, DWORD dwStyle, int X, int Y, int nWidth, int nHeight, HWND hWndParent, HMENU hMenu, HINSTANCE hInstance, LPVOID lpParam)
   {
+    // IW4x-32: with r_renderScale above 1 the engine's display size is the supersampled one; the window
+    // keeps the size the player chose (UpscalePass downsamples into it before Present).
+    UpscalePass::WindowSize(nWidth, nHeight);
     Window::MainWindow = CreateWindowExA(dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight, hWndParent, hMenu, hInstance, lpParam);
 
     CreateSignals();

@@ -2,6 +2,10 @@
 
 #include "Controller.hpp"
 #include "Window.hpp"
+#include "UpscalePass.hpp" // IW4x-32: the cursor scale of supersampling
+#include "Command.hpp" // IW4x-32: mousestat
+#include "Events.hpp" // IW4x-32: mousestat
+#include "MouseStatCore.hpp" // IW4x-32: mousestat's clip reading, replayed by mousestat_selftest
 
 namespace Components
 {
@@ -394,6 +398,11 @@ namespace Components
     GetCursorPos (&p);
     Game::s_wmv->oldPos = p;
     ScreenToClient (Window::GetWindow (), &p);
+    // IW4x-32: the UI lives in the supersampled display space (POINT members are LONGs, MousePos takes ints)
+    int uiX = p.x, uiY = p.y;
+    UpscalePass::MousePos (uiX, uiY);
+    p.x = uiX;
+    p.y = uiY;
 
     Controller::OnMouseMove (dx, dy);
 
@@ -506,7 +515,134 @@ namespace Components
     //
     ToggleRawInput (HasFocus () && IsMouseInClientBounds ());
 
+    // IW4x-32: one console line per change of the mouse state (off by default).
+    //
+    MouseStatLogFrame ();
+
     return Game::IN_Frame ();
+  }
+
+  // IW4x-32: mousestat / iw4x32_mousestat_log. The raw mouse decides who has
+  // the mouse from four states (raw input registered, thread focus,
+  // foreground, the global cursor clip), and none of them shows anywhere. So
+  // a cursor that stays clipped or a view that turns in the background had no
+  // answer short of a debugger.
+  //
+  Dvar::Var RawMouse::MouseStatLog;
+  bool RawMouse::MouseStatLogReady = false;
+
+  namespace
+  {
+    using clip_state = MouseStatPolicy::Clip;
+
+    struct mouse_state
+    {
+      bool registered;
+      bool focus;
+      bool foreground;
+      clip_state clip;
+      RECT rc;
+
+      bool
+      operator== (const mouse_state& o) const
+      {
+        return registered == o.registered && focus == o.focus &&
+               foreground == o.foreground && clip == o.clip &&
+               EqualRect (&rc, &o.rc);
+      }
+    };
+
+    const char*
+    clip_name (clip_state c)
+    {
+      switch (c)
+      {
+      case clip_state::Ours:  return "ours";
+      case clip_state::Other: return "another app's";
+      default:                return "none";
+      }
+    }
+  }
+
+  static mouse_state
+  ReadMouseState (bool registered, bool focus, bool clipped, const RECT& ours)
+  {
+    mouse_state s {};
+    s.registered = registered;
+    s.focus = focus;
+    s.foreground = Window::GetWindow () != nullptr &&
+                   GetForegroundWindow () == Window::GetWindow ();
+
+    // With no clip in force Windows reports the whole virtual screen.
+    //
+    RECT screen {GetSystemMetrics (SM_XVIRTUALSCREEN),
+                 GetSystemMetrics (SM_YVIRTUALSCREEN),
+                 GetSystemMetrics (SM_XVIRTUALSCREEN) + GetSystemMetrics (SM_CXVIRTUALSCREEN),
+                 GetSystemMetrics (SM_YVIRTUALSCREEN) + GetSystemMetrics (SM_CYVIRTUALSCREEN)};
+
+    RECT rc {};
+    const bool got (GetClipCursor (&rc) == TRUE);
+
+    s.clip = MouseStatPolicy::ClassifyClip (
+      clipped, got,
+      {rc.left, rc.top, rc.right, rc.bottom},
+      {ours.left, ours.top, ours.right, ours.bottom},
+      {screen.left, screen.top, screen.right, screen.bottom});
+
+    // Show the clip that is in force; with none, the virtual screen Windows
+    // reports in its place.
+    //
+    s.rc = got ? rc : screen;
+
+    return s;
+  }
+
+  static std::string
+  FormatMouseState (const mouse_state& s)
+  {
+    return std::format ("raw input {}, thread focus {}, foreground {}, clip {} ({},{})-({},{})",
+                        s.registered ? "registered" : "off",
+                        s.focus ? "yes" : "no",
+                        s.foreground ? "yes" : "no",
+                        clip_name (s.clip),
+                        s.rc.left, s.rc.top, s.rc.right, s.rc.bottom);
+  }
+
+  void
+  RawMouse::MouseStat ()
+  {
+    const auto s (ReadMouseState (InRawInput, InFocus, CursorClipped, CursorClip));
+
+    Logger::Print ("mousestat: {}\n", FormatMouseState (s));
+    Logger::Print ("mousestat: has the mouse {} (focus and foreground), m_rawinput {}\n",
+                   HasFocus () ? "yes" : "no",
+                   M_RawInput.get<bool> () ? "1" : "0");
+
+    if (CursorClipped)
+      Logger::Print ("mousestat: our clip ({},{})-({},{})\n",
+                     CursorClip.left, CursorClip.top, CursorClip.right, CursorClip.bottom);
+
+    Logger::Print ("mousestat: buttons held 0x{:x}, first raw update pending {}\n",
+                   MouseRawEvents, FirstRawInputUpdate ? "yes" : "no");
+  }
+
+  void
+  RawMouse::MouseStatLogFrame ()
+  {
+    if (!MouseStatLogReady || !MouseStatLog.get<bool> ())
+      return;
+
+    static bool have (false);
+    static mouse_state last {};
+
+    const auto s (ReadMouseState (InRawInput, InFocus, CursorClipped, CursorClip));
+
+    if (have && s == last)
+      return;
+
+    have = true;
+    last = s;
+    Logger::Print ("mousestat: {}\n", FormatMouseState (s));
   }
 
   BOOL
@@ -601,6 +737,11 @@ namespace Components
     p = c;
 
     ScreenToClient (Window::GetWindow (), &c);
+    // IW4x-32: the UI lives in the supersampled display space (POINT members are LONGs, MousePos takes ints)
+    int uiX = c.x, uiY = c.y;
+    UpscalePass::MousePos (uiX, uiY);
+    c.x = uiX;
+    c.y = uiY;
     auto recenter (Game::CL_MouseEvent (c.x, c.y, dx, dy));
 
     if (recenter && (dx || dy))
@@ -722,5 +863,20 @@ namespace Components
 
     Window::OnWndMessage (WM_INPUT, OnRawInput);
     Window::OnCreate (IN_RawMouse_Init);
+
+    // IW4x-32: mousestat. The dvar waits for OnDvarInit: one made at load
+    // time hangs the x64 game on an allocator the engine has not set up yet.
+    //
+    Events::OnDvarInit ([]
+    {
+      MouseStatLog = Dvar::Register<bool> ("iw4x32_mousestat_log", false, Game::DVAR_NONE,
+                                           "Print one line per change of the raw mouse state (raw input, focus, foreground, cursor clip)");
+      MouseStatLogReady = true;
+    });
+
+    Command::Add ("mousestat", [] (const Command::Params*)
+    {
+      MouseStat ();
+    });
   }
 }

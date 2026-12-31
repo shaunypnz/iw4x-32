@@ -1,4 +1,5 @@
 #include "Materials.hpp"
+#include "HdTextures.hpp"
 #include "Renderer.hpp"
 
 namespace Components
@@ -174,7 +175,8 @@ namespace Components
     }
 #endif
 
-    return _snprintf_s(buffer, size, size, "images/%s.iwi", image);
+    // IW4x-32: the HD pack's file when it has one, else "images/<image>.iwi"
+    return _snprintf_s(buffer, size, size, "%s", HdTextures::Path(image).c_str());
   }
 
 #ifdef DEBUG

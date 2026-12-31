@@ -1,0 +1,62 @@
+IW4x-32: the exports of NVIDIA's Streamline runtime, quoted for the record.
+
+What this file is: the export list our Streamline discovery asks the loader for
+(iw4x32/vkrender/src/upscale_streamline.c), next to the lines it was copied from, so that
+a name in our code can be checked against NVIDIA's own declaration instead of against
+somebody's memory. Nothing here is compiled: it is a record, and check_mvec.py's
+`streamline` gate reads the SL_API lines below, takes the export names out of them, and
+refuses our list the moment the two disagree in either direction.
+
+Where it came from, verbatim: NVIDIA-RTX/Streamline, commit
+625db07d4bca5abc67d781c42af7e7fb0761f1b6 (2026-10-16), include/sl_core_api.h,
+sha256 328dc3a2c1dee579c200ca97e2d5b1ec38c893be4ba2745ef5ad506af7172e81 - fetched
+2026-12-06. The header declares each of these `extern "C"`, which is why an export name
+is plain (`slInit`) and why a newer Streamline can add a feature without our code
+changing: a feature we do not know yet is a name we can look up, not a rebuild.
+
+Two things this record does NOT do: it does not give us a struct layout to hand to
+slInit (the arguments are NVIDIA's tagged C++ structs; we compile nothing against them
+here, so the layout we would hand them is unverified and stays unwritten - see the note in
+upscale_streamline.c), and it does not carry nvngx_dlss.dll, whose licence is NVIDIA's RTX
+SDKs EULA and which the player downloads. See licences/nvidia-streamline-mit.txt.
+
+
+--- the licence of the lines quoted below, verbatim from that header ---------
+/*
+* Copyright (c) 2022-2024 NVIDIA CORPORATION. All rights reserved
+*
+* Permission is hereby granted, free of charge, to any person obtaining a copy
+* of this software and associated documentation files (the "Software"), to deal
+* in the Software without restriction, including without limitation the rights
+* to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+* copies of the Software, and to permit persons to whom the Software is
+* furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in all
+* copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+* AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+* OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+
+--- the export declarations, verbatim from that header ----------------------------------
+SL_API sl::Result slInit(const sl::Preferences &pref, uint64_t sdkVersion = sl::kSDKVersion);
+SL_API sl::Result slShutdown();
+SL_API sl::Result slIsFeatureSupported(sl::Feature feature, const sl::AdapterInfo& adapterInfo);
+SL_API sl::Result slIsFeatureLoaded(sl::Feature feature, bool& loaded);
+SL_API sl::Result slSetFeatureLoaded(sl::Feature feature, bool loaded);
+SL_API sl::Result slSetTagForFrame(const sl::FrameToken& frame, const sl::ViewportHandle& viewport, const sl::ResourceTag* resources, uint32_t numResources, sl::CommandBuffer* cmdBuffer);
+SL_API sl::Result slSetConstants(const sl::Constants& values, const sl::FrameToken& frame, const sl::ViewportHandle& viewport);
+SL_API sl::Result slGetFeatureRequirements(sl::Feature feature, sl::FeatureRequirements& requirements);
+SL_API sl::Result slGetFeatureVersion(sl::Feature feature, sl::FeatureVersion& version);
+SL_API sl::Result slAllocateResources(sl::CommandBuffer* cmdBuffer, sl::Feature feature, const sl::ViewportHandle& viewport);
+SL_API sl::Result slFreeResources(sl::Feature feature, const sl::ViewportHandle& viewport);
+SL_API sl::Result slEvaluateFeature(sl::Feature feature, const sl::FrameToken& frame, const sl::BaseStructure** inputs, uint32_t numInputs, sl::CommandBuffer* cmdBuffer);
+SL_API sl::Result slUpgradeInterface(void** baseInterface);
+SL_API sl::Result slGetNativeInterface(void* proxyInterface, void** baseInterface);
+SL_API sl::Result slGetFeatureFunction(sl::Feature feature, const char* functionName, void*& function);
+SL_API sl::Result slGetNewFrameToken(sl::FrameToken*& token, const uint32_t* frameIndex = nullptr);
+SL_API sl::Result slSetD3DDevice(void* d3dDevice);

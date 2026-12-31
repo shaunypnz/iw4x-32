@@ -1,0 +1,235 @@
+{
+  "file": "upscaler_backends.json",
+  "notes": [
+    "One record per upscaler r_upscaler can name: whose it is, under what licence, whether we may put it in a download, and whether this project's hardware has ever run it.",
+    "The licence files sit beside this record in licences/ and this file names each one with its sha256, so a record that drifted from the text it quotes fails iw4x32/vkrender/tools/check_mvec.py rather than turning into a legal claim nobody checked.",
+    "tested answers a question about THIS project's test hardware (an AMD RX 570 on the test host). A mode nobody has run there is reported built-but-untested, never working: that is an owner rule, not a hedge.",
+    "runtime_dlls is the name list the runtime probe asks the loader with (iw4x32/vkrender/src/upscale.c). It is written twice on purpose - here as a record, there as code - and the checker compares them, because a name only in one of the two is a mode that cannot be found or a record that excuses an import.",
+    "None of these DLLs may ever appear in iw4x.dll's import table: a temporal upscaler that is a static import is a client that does not start on the hardware that lacks it. check_mvec.py reads the built import table to prove it.",
+    "Checked 2026-12-06 against each vendor's own repository; the verdict column is what those texts say, not a legal opinion."
+  ],
+  "verdicts": [
+    "bundled",
+    "player-download",
+    "not-allowed"
+  ],
+  "backends": [
+    {
+      "mode": "fsr1",
+      "vendor": "AMD",
+      "sdk": "GPUOpen-Effects/FidelityFX-FSR1",
+      "licence": "MIT",
+      "licence_file": "licences/amd-fidelityfx-fsr2-mit.txt",
+      "sha256": "6a12d0fdb5410839473f80b5395cf9493e8c007f76faed9f3fa41ab2f273803e",
+      "same_licence_as": "fsr2",
+      "redistribution": "bundled",
+      "runtime_dlls": [],
+      "tested": "yes - the shader sources compile with fxc and the CPU constants are compared with AMD's own code (iw4x32/tools/check_upscale.py)",
+      "status": "shipped as settings; no scene pass resolves them yet",
+      "needs": [
+        "a scene pass to resolve"
+      ],
+      "inputs": []
+    },
+    {
+      "mode": "fsr2",
+      "vendor": "AMD",
+      "sdk": "GPUOpen-Effects/FidelityFX-FSR2",
+      "licence": "MIT",
+      "licence_file": "licences/amd-fidelityfx-fsr2-mit.txt",
+      "sha256": "6a12d0fdb5410839473f80b5395cf9493e8c007f76faed9f3fa41ab2f273803e",
+      "redistribution": "bundled",
+      "runtime_dlls": [],
+      "tested": "no - the x64 renderer has no scene pass yet, so there is no internal frame to reconstruct and nothing to run the compute shaders on",
+      "status": "inputs defined and checked; the pass itself waits for step 2 of the renderer",
+      "needs": [
+        "a scene pass",
+        "depth of the internal frame",
+        "motion vectors",
+        "jitter",
+        "exposure"
+      ],
+      "inputs": [
+        "colour",
+        "depth",
+        "motion",
+        "jitter",
+        "exposure",
+        "reactive"
+      ],
+      "motion_vector_space": "framebuffer UV, current minus previous"
+    },
+    {
+      "mode": "fsr3",
+      "vendor": "AMD",
+      "sdk": "GPUOpen-Effects/FidelityFX-SDK (FSR 3 upscaling is FSR 2's, plus frame generation)",
+      "licence": "MIT",
+      "licence_file": "licences/amd-fidelityfx-fsr2-mit.txt",
+      "sha256": "6a12d0fdb5410839473f80b5395cf9493e8c007f76faed9f3fa41ab2f273803e",
+      "redistribution": "bundled",
+      "runtime_dlls": [],
+      "tested": "no - same missing scene pass as fsr2, and frame generation additionally needs a swap chain we do not present yet",
+      "status": "inputs defined and checked; frame generation not attempted",
+      "needs": [
+        "a scene pass",
+        "depth of the internal frame",
+        "motion vectors",
+        "jitter",
+        "exposure"
+      ],
+      "inputs": [
+        "colour",
+        "depth",
+        "motion",
+        "jitter",
+        "exposure",
+        "reactive"
+      ],
+      "motion_vector_space": "framebuffer UV, current minus previous"
+    },
+    {
+      "mode": "dlss",
+      "vendor": "NVIDIA",
+      "sdk": "NVIDIAGameWorks/Streamline",
+      "licence": "MIT (the Streamline SDK: headers, sl.interposer, sl.common)",
+      "licence_file": "licences/nvidia-streamline-mit.txt",
+      "sha256": "7b6f23e7d6f3ad6292f9308d2b42cdc3d82ae4e9b2abb55f230279d83bedd43d",
+      "redistribution": "player-download",
+      "redistribution_note": [
+        "Two grants, and the split matters. The Streamline SDK itself is MIT, so its headers and our code around them are free to ship.",
+        "The DLSS runtime that does the work - nvngx_dlss.dll - is NGX: it comes under the NVIDIA RTX SDKs licence, and the vendor's own sample carries that EULA beside the MIT text. So the DLL is fetched from NVIDIA's release by the player and is never re-published inside an IW4x-32 download.",
+        "Our code does not change with the DLL it loads: the mode is asked for, the loader is asked whether the runtime is there, and if it is not the mode falls back and says so. That is the whole point of going through Streamline instead of DLSS's own entry points."
+      ],
+      "runtime_dlls": [
+        "sl.interposer.dll",
+        "slim.dll",
+        "nvngx_dlss.dll"
+      ],
+      "tested": "no - impossible on this project's hardware: the test host's GPU is an AMD RX 570 and there is no NVIDIA driver on it",
+      "status": "built-but-untested - compiled, probing, and falling back cleanly; never reported as working from this tree",
+      "needs": [
+        "a scene pass",
+        "depth of the internal frame",
+        "motion vectors",
+        "jitter",
+        "exposure",
+        "an NVIDIA driver and NVIDIA's Streamline runtime"
+      ],
+      "inputs": [
+        "colour",
+        "depth",
+        "motion",
+        "jitter",
+        "exposure",
+        "reactive"
+      ],
+      "motion_vector_space": "NDC (-1..1 across the viewport), pointing from the current position to the previous one"
+    },
+    {
+      "mode": "xess",
+      "vendor": "Intel",
+      "sdk": "intel/xess",
+      "licence": "Intel Simplified Software License (Version October 2022)",
+      "licence_file": "licences/intel-xess-simplified.txt",
+      "sha256": "784be42c39a4a4d03cf85d88e15e59d75828fca773ce45b8dbfffbd7eaf208df",
+      "redistribution": "bundled",
+      "redistribution_note": [
+        "Checked because the task asked whether Intel's licence allows redistribution: it does. 'Use and Redistribution. You may use and redistribute the software, which is provided in binary form only, (the Software), without modification, provided the following conditions are met'.",
+        "The conditions we can actually meet: reproduce the copyright notice and these terms in the distribution, do not use Intel's name to promote ours, and do not reverse engineer, decompile or disassemble it - which also means no patching the DLL and no poking at its internals, ever.",
+        "Binary form only: unlike FSR there is no source to take. The mode therefore stays a runtime we load, exactly like dlss, and the notice goes in the same place the Vulkan and AMD notices go."
+      ],
+      "runtime_dlls": [
+        "libxess.dll",
+        "igxess.dll"
+      ],
+      "tested": "no - the runtime needs to be fetched and this project has never run it; the test host's GPU is an AMD RX 570",
+      "status": "built-but-untested - licence cleared for redistribution, mode probes and falls back",
+      "needs": [
+        "a scene pass",
+        "depth of the internal frame",
+        "motion vectors",
+        "jitter",
+        "exposure",
+        "Intel's XeSS runtime"
+      ],
+      "inputs": [
+        "colour",
+        "depth",
+        "motion",
+        "jitter",
+        "exposure",
+        "reactive"
+      ],
+      "motion_vector_space": "NDC (-1..1 across the viewport), pointing from the current position to the previous one"
+    }
+  ],
+  "streamline": {
+    "file": "streamline (the section of upscaler_backends.json about NVIDIA's runtime interface)",
+    "sdk_repo": "NVIDIA-RTX/Streamline",
+    "sdk_commit": "625db07d4bca5abc67d781c42af7e7fb0761f1b6",
+    "sdk_file": "include/sl_core_api.h",
+    "sdk_header_sha256": "328dc3a2c1dee579c200ca97e2d5b1ec38c893be4ba2745ef5ad506af7172e81",
+    "recorded": "2026-12-06",
+    "excerpt": "streamline_exports.txt",
+    "excerpt_sha256": "9ad856280efc2a5fa0b7465a9699b928a6c0aae336f3cf1519f5770928181127",
+    "vendor_exports": [
+      "slInit",
+      "slShutdown",
+      "slIsFeatureSupported",
+      "slIsFeatureLoaded",
+      "slSetFeatureLoaded",
+      "slSetTagForFrame",
+      "slSetConstants",
+      "slGetFeatureRequirements",
+      "slGetFeatureVersion",
+      "slAllocateResources",
+      "slFreeResources",
+      "slEvaluateFeature",
+      "slUpgradeInterface",
+      "slGetNativeInterface",
+      "slGetFeatureFunction",
+      "slGetNewFrameToken",
+      "slSetD3DDevice"
+    ],
+    "lookup_names": [
+      "slInit",
+      "slShutdown",
+      "slIsFeatureSupported",
+      "slIsFeatureLoaded",
+      "slGetFeatureVersion",
+      "slGetFeatureFunction",
+      "slAllocateResources",
+      "slFreeResources",
+      "slEvaluateFeature",
+      "slGetNewFrameToken",
+      "slGetFeatureRequirements",
+      "slSetConstants",
+      "slSetD3DDevice"
+    ],
+    "required_names": [
+      "slInit",
+      "slShutdown",
+      "slIsFeatureSupported",
+      "slIsFeatureLoaded",
+      "slGetFeatureVersion",
+      "slGetFeatureFunction",
+      "slAllocateResources",
+      "slFreeResources",
+      "slEvaluateFeature",
+      "slGetNewFrameToken"
+    ],
+    "calls_made": 0,
+    "dlls": [
+      "sl.interposer.dll",
+      "slim.dll",
+      "nvngx_dlss.dll"
+    ],
+    "notes": [
+      "Why a record of an interface: r_upscaler dlss must work with whatever DLSS NVIDIA ships next, and it can only do that if we meet their DLL by NAME. Every entry point of Streamline's core API is declared extern \"C\", so the name is the ABI in the part we touch, and a newer runtime that adds a feature is a name we can look up rather than a client we have to rebuild.",
+      "Where the names come from: the lines quoted in streamline_exports.txt, verbatim, with the commit and the sha256 of the header they were copied from. The `streamline` gate of check_mvec.py reads them out of that text and refuses our list in either direction - a name of ours the vendor does not declare, or a name the record has that nothing asks for.",
+      "calls_made is 0, and it is the honest number: nothing in this tree calls into a vendor runtime. Every Streamline entry point worth calling takes NVIDIA's tagged C++ structs (sl::Preferences, sl::AdapterInfo, sl::FeatureVersion), this build compiles nothing against those headers, and a layout guessed on an AMD card and handed to a DLL that only runs on an NVIDIA one is how a DLSS ships that corrupts memory. The calls belong to step 2 of the renderer, with the vendor's headers in the build; if that changes, this number changes with it and the gate refuses the record until it does.",
+      "Two names, two jobs: sl.interposer.dll and slim.dll are a RUNTIME - something that can drive a feature. nvngx_dlss.dll is the DLSS library itself, NGX-licensed, loaded behind Streamline by NVIDIA's code and never by ours, and never re-published in an IW4x-32 download (see the dlss entry above and licences/nvidia-streamline-mit.txt).",
+      "None of these three may appear in iw4x.dll's import table: the same rule as the other vendor runtimes, and read out of the built image by the same gate."
+    ]
+  }
+}
