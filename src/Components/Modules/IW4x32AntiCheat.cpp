@@ -33,6 +33,29 @@ namespace Components
     // of them stay well inside the 0.3 ms a frame may spend; past that the spread keeps going.
     constexpr int TRACE_BUDGET = 96;
 
+    // IW4x-32: the limits, weights, window lengths and seed are the server's, read at map start
+    // from this file (docs-audit rule 5). No file: one console line, raw signals recorded, nobody
+    // flagged. The crate holds no shipped number, so this file is the only source of a limit.
+    const char* const AcConfigFile = "userraw/iw4x32/anticheat.json";
+    bool ConfigLoaded = false;
+
+    void LoadAcConfig()
+    {
+      const auto text = Utils::IO::ReadFile(AcConfigFile);
+      if (text.empty())
+      {
+        Logger::Print("IW4X32_AC;noconfig;watch-only;no-flags\n");
+        iw4x32_ac_set_config(nullptr);
+        return;
+      }
+      // the crate re-checks every key (a missing one is an error, never a crate default); the
+      // file's own text is what crosses the ABI, copied inside the shim
+      if (iw4x32_ac_set_config(text.c_str()) == 0)
+      {
+        Logger::Print("IW4X32_AC;badconfig;watch-only;no-flags\n");
+      }
+    }
+
     // The shared sight test the watcher asks for: nothing solid between the two points (players do
     // not block it), the same trace the native bot brain uses.
     int SightTrace(const float* start, const float* end, int passClient)
@@ -221,6 +244,9 @@ namespace Components
     }
     MaybeReport(true);
     iw4x32_ac_reset();
+    // a new map reads the server's file again; until it does the watcher is record-only
+    ConfigLoaded = false;
+    iw4x32_ac_set_config(nullptr);
     MatchRunning = false;
     LastAcTime = -1;
     TraceCursor = 0;
@@ -259,12 +285,18 @@ namespace Components
     {
       const long long now = static_cast<long long>(Game::Sys_Milliseconds());
 
-      // the first command of a server frame: open the frame, plant or unplant the self test's
-      // cheaters, and now and then print the report
+      // the first command of a server frame: open the frame, read the server's config file for
+      // this match (once), plant or unplant the self test's cheaters, and now and then print
+      // the report
       if (now != LastAcTime)
       {
         LastAcTime = now;
         TraceCursor = 0;
+        if (!ConfigLoaded)
+        {
+          ConfigLoaded = true;
+          LoadAcConfig();
+        }
         iw4x32_ac_set_selftest(SelfTestOn() ? 1 : 0);
         MaybeReport(false);
       }
