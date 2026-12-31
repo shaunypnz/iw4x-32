@@ -1,5 +1,6 @@
 #include "Toast.hpp"
 #include "Materials.hpp"
+#include "Renderer.hpp"
 
 namespace Components
 {
@@ -150,7 +151,7 @@ namespace Components
 
   Toast::Toast()
   {
-    if (Dedicated::IsEnabled() || ZoneBuilder::IsEnabled())
+    if (Dedicated::IsEnabled())
     {
       return;
     }

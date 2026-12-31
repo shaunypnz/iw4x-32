@@ -1,37 +1,35 @@
+#include "Logger.hpp"
+
 #include "ModelCache.hpp"
 
 namespace Components
 {
-  Game::XModel* ModelCache::cached_models_reallocated[G_MODELINDEX_LIMIT];
-  Game::XModel* ModelCache::gameModels_reallocated[G_MODELINDEX_LIMIT]; // Partt of cgs_t
-  bool ModelCache::modelsHaveBeenReallocated;
-
-  void ModelCache::R_RegisterModel_InitGraphics(const char* name, void* atAddress)
+  namespace
   {
-    const unsigned int gameModelsOriginalAddress = 0x7ED658; // Don't put in Game::
-    unsigned int index = (reinterpret_cast<unsigned int>(atAddress) - gameModelsOriginalAddress) / sizeof(Game::XModel*);
-    index++; // Models start at 1 (index 0 is unused)
+    constexpr uintptr_t ImageBase = 0x140000000;
 
-    // R_REgisterModel
-    gameModels_reallocated[index] = Utils::Hook::Call<Game::XModel * (const char*)>(0x50FA00)(name);
-  }
+    // The game's model arrays: the server's G_ModelIndex() cache and the
+    // cgame's cgs_t::gameModels (which cgsArray holds at 0x190).
+    //
+    constexpr uintptr_t CachedModels = 0x1419F0E40;
+    constexpr uintptr_t GameModels = 0x140585520;
+    constexpr uintptr_t ClientGameStatic = 0x140585390;
 
-  __declspec(naked) void ModelCache::R_RegisterModel_Hook()
-  {
-    _asm
+    constexpr uint32_t BaseModelsSize = ModelCache::BASE_GMODEL_COUNT * sizeof(Game::XModel*);
+
+    // An instruction that reaches one of the game's addresses above.
+    //
+    struct Reference
     {
-      pushad;
-      push esi;
-      push eax;
-      call R_RegisterModel_InitGraphics;
-      pop esi;
-      pop eax;
-      popad;
-
-      push 0x58991B;
-      retn;
-    }
+      uintptr_t place;
+      size_t length;
+      uintptr_t target;
+    };
   }
+
+  Game::XModel** ModelCache::cached_models_reallocated;
+  Game::XModel** ModelCache::gameModels_reallocated; // Partt of cgs_t
+  bool ModelCache::modelsHaveBeenReallocated;
 
   ModelCache::ModelCache()
   {
@@ -43,14 +41,23 @@ namespace Components
 
     // To push the model limit we need to update the network protocol because it uses custom integer size
     // (currently 9 bits per model, not enough)
-    const auto oldBitLength = static_cast<size_t>(std::floor(std::log2(BASE_GMODEL_COUNT - 1)) + 1);
-    const auto newBitLength = static_cast<size_t>(std::floor(std::log2(G_MODELINDEX_LIMIT - 1)) + 1);
+    const auto oldBitLength = static_cast<int>(std::floor(std::log2(BASE_GMODEL_COUNT - 1)) + 1);
+    const auto newBitLength = static_cast<int>(std::floor(std::log2(G_MODELINDEX_LIMIT - 1)) + 1);
 
     assert(oldBitLength == 9);
 
     if (oldBitLength != newBitLength)
     {
-      static const std::unordered_set<std::string> fieldsToUpdate = {
+      // IW4x-32: the same list, but counted. The set version below walks the table and
+      // stays silent when a name no longer matches, while the model array is grown
+      // either way - so a model registered at 512 or above goes out in 9 bits, comes
+      // back as index & 511, and the only symptom is the wrong soldier with no error
+      // anywhere. Upstream's PR-246 asserts every name was found; a release build has
+      // no asserts and a player still has to be told why his models are wrong, so this
+      // warns. The widths themselves are unchanged by it.
+      //
+      static constexpr std::array<std::string_view, 7> fieldsToUpdate
+      {
         "modelindex",
         "attachModelIndex[0]",
         "attachModelIndex[1]",
@@ -60,50 +67,94 @@ namespace Components
         "attachModelIndex[5]",
       };
 
-      size_t currentBitOffset = 0;
+      std::array<bool, fieldsToUpdate.size()> found{};
+      size_t missing = fieldsToUpdate.size();
 
-      for (size_t i = 0; i < Game::clientStateFieldsCount; i++)
+      for (int i = 0; i < Game::clientStateFieldsCount; i++)
       {
         auto field = & Game::clientStateFields[i];
 
-        if (fieldsToUpdate.contains(field->name))
+        for (size_t j = 0; j < fieldsToUpdate.size(); j++)
         {
-          assert(static_cast<size_t>(field->bits) == oldBitLength);
+          if (!found[j] && field->name == fieldsToUpdate[j])
+          {
+            assert(field->bits == oldBitLength);
 
-          Utils::Hook::Set(&field->bits, newBitLength);
-          currentBitOffset++;
+            Utils::Hook::Set(&field->bits, newBitLength);
+            found[j] = true;
+            missing--;
+            break;
+          }
         }
+      }
+
+      if (missing != 0)
+      {
+        // An index the stock width cannot carry is one at or above BASE_GMODEL_COUNT:
+        // 9 bits send 0..511, so 512 is the first one that comes back as something else.
+        //
+        Logger::Warning(Game::CON_CHANNEL_ERROR,
+                        "ModelCache: {} of the {} client-state model fields are not in the netfield table - model indices at or above {} will be wrong\n",
+                        missing, fieldsToUpdate.size(), BASE_GMODEL_COUNT);
       }
     }
 
+    cached_models_reallocated = static_cast<Game::XModel**>(Utils::Hook::AllocateNear(ImageBase, G_MODELINDEX_LIMIT * sizeof(Game::XModel*)));
+    gameModels_reallocated = static_cast<Game::XModel**>(Utils::Hook::AllocateNear(ImageBase, G_MODELINDEX_LIMIT * sizeof(Game::XModel*)));
+
+    const auto cachedModels (reinterpret_cast<uintptr_t>(cached_models_reallocated));
+    const auto gameModels (reinterpret_cast<uintptr_t>(gameModels_reallocated));
+
     // Reallocate G_ModelIndex
-    Utils::Hook::Set(0x420654 + 3, ModelCache::cached_models_reallocated);
-    Utils::Hook::Set(0x43BCE4 + 3, ModelCache::cached_models_reallocated);
-    Utils::Hook::Set(0x44F27B + 3, ModelCache::cached_models_reallocated);
-    Utils::Hook::Set(0x479087 + 1, ModelCache::cached_models_reallocated);
-    Utils::Hook::Set(0x48069D + 3, ModelCache::cached_models_reallocated);
-    Utils::Hook::Set(0x48F088 + 3, ModelCache::cached_models_reallocated);
-    Utils::Hook::Set(0x4F457C + 3, ModelCache::cached_models_reallocated);
-    Utils::Hook::Set(0x5FC762 + 3, ModelCache::cached_models_reallocated);
-    Utils::Hook::Set(0x5FC7BE + 3, ModelCache::cached_models_reallocated);
+    //
+    // The game mostly reaches the cache relative to the next instruction,
+    // which Displace() points at our copy. Two of its lookups add an offset
+    // to the image base instead, so those we rebase. Why the compiler mixed
+    // the two we don't know, but missing either kind would leave the game
+    // reading the old array. Note that the loop that registers the models of
+    // the configstrings keeps walking the game's count of them, the same as
+    // on x86.
+    //
+    for (const Reference& r: std::initializer_list<Reference>
+    {
+      {0x1401AA2D2, 7, CachedModels}, {0x1401AB1D4, 7, CachedModels}, {0x1401ABC8D, 7, CachedModels},
+      {0x1401ABCD3, 7, CachedModels}, {0x1401AC086, 7, CachedModels}, {0x1401AC9D3, 7, CachedModels},
+      {0x1401AC174, 7, CachedModels + sizeof(Game::XModel*)}, {0x1401AC17B, 7, CachedModels + BaseModelsSize}
+    })
+    {
+      Utils::Hook::Displace(r.place, r.length, r.target, cachedModels + (r.target - CachedModels));
+    }
+
+    for (const uintptr_t place: {0x1401AACA2, 0x1401AAD00})
+    {
+      Utils::Hook::Rebase(place, 8, ImageBase, CachedModels, cachedModels);
+    }
 
     // Reallocate cg models
-    Utils::Hook::Set(0x44506D + 3, ModelCache::gameModels_reallocated);
-    Utils::Hook::Set(0x46D49C + 3, ModelCache::gameModels_reallocated);
-    Utils::Hook::Set(0x586015 + 3, ModelCache::gameModels_reallocated);
-    Utils::Hook::Set(0x586613 + 3, ModelCache::gameModels_reallocated);
-    Utils::Hook::Set(0x594E1D + 3, ModelCache::gameModels_reallocated);
+    //
+    // The same again, with two more lookups that reach the models from
+    // cgsArray. Among these is also the loop in CG_RegisterGraphics() that
+    // registers the models, where on x86 we hook its R_RegisterModel() call
+    // instead.
+    //
+    for (const Reference& r: std::initializer_list<Reference>
+    {
+      {0x1400D4C78, 7, GameModels}, {0x1400D57FF, 7, ClientGameStatic}, {0x1400D5850, 7, ClientGameStatic},
+      {0x1400D9C7A, 7, GameModels + sizeof(Game::XModel*)}, {0x1400D9C81, 7, GameModels + BaseModelsSize}
+    })
+    {
+      Utils::Hook::Displace(r.place, r.length, r.target, gameModels + (r.target - GameModels));
+    }
 
-    // This one is offset by a compiler optimization
-    Utils::Hook::Set(0x592B3D + 3, reinterpret_cast<int>(ModelCache::gameModels_reallocated) - Game::CS_MODELS * sizeof(Game::XModel*));
-
-    // This one is annoying to catch
-    Utils::Hook(0x589916, R_RegisterModel_Hook, HOOK_JUMP).install()->quick();
+    for (const uintptr_t place: {0x1400D533A, 0x1400D546B, 0x1400E6185, 0x1400EAEC9, 0x1402965E2})
+    {
+      Utils::Hook::Rebase(place, 8, ImageBase, GameModels, gameModels);
+    }
 
     // Patch limit
-    Utils::Hook::Set(0x479080 + 1, ModelCache::G_MODELINDEX_LIMIT * sizeof(void*));
-    Utils::Hook::Set<DWORD>(0x44F256 + 2, ModelCache::G_MODELINDEX_LIMIT);
-    Utils::Hook::Set<DWORD>(0x44F231 + 2, ModelCache::G_MODELINDEX_LIMIT);
+    Utils::Hook::Replace32(0x1401AA2D9, 6, BaseModelsSize, G_MODELINDEX_LIMIT * sizeof(Game::XModel*));
+    Utils::Hook::Replace32(0x1401AC04C, 6, BASE_GMODEL_COUNT, G_MODELINDEX_LIMIT);
+    Utils::Hook::Replace32(0x1401AC062, 6, BASE_GMODEL_COUNT, G_MODELINDEX_LIMIT);
 
     modelsHaveBeenReallocated = true;
   }

@@ -4,21 +4,25 @@ check_kit.py - the IW4x-32 player kit must be installable as it stands:
 
     python3 iw4x32/tools/check_kit.py [--root DIR]
 
+  x64 only (owner 2026-12-20): the kit is the x64 line - the PE machine field of every kit binary is read
+  (0x8664 ok, 0x14c refused);
   - latest.json (repo root) parses and names the version, the IW4x release it is made for and a base_url
-    that points at that tag's copy of the kit;
+    that points at that tag's copy of the kit; its "official" block names IW4x's pinned x64 iw4x.exe
+    (the manifest no longer names 32-bit iw4x.exe / iw4x.dll);
   - every file it lists exists in iw4x32/release/ with exactly that SHA-256, and every kit file is listed
     (an unlisted file would never reach a player);
   - no installer or updater installs an iw4x.exe: the kit carries no files/iw4x.exe, nothing refers to one,
-    and the only iw4x.exe any of them writes is a restore from backup/ (v1.x leftovers);
+    and the only iw4x.exe any of them writes is a restore from backup/ or backup-x86/ (v1.x / the old 32-bit kit);
   - the layout a player sees is IW4x-32.bat, IW4x-32.sh, README.txt and files/ - nothing else at the top (the
     v2.0 shims iw4x32_update.ps1/.py are the only exception: listed as "legacy" in latest.json, left out of the
     zip); the launchers files/iw4x32.ps1 and files/iw4x32.py are there, .sh/.py executable in git;
-  - the OFFICIAL_DLL/EXE/VER constants in the launchers match latest.json's official IW4x release, and README.txt
-    line 1 states latest.json's version (the updater reads it to know what it has);
+  - the X64_EXE_SHA / OFFICIAL_VER constants in the launchers match latest.json's pin and IW4x release, and
+    README.txt line 1 states latest.json's version (the updater reads it to know what it has);
   - .bat/.ps1/.txt keep CRLF, .sh/.py keep LF, and .gitattributes keeps the kit's bytes verbatim
     (GitHub raw serves them as-is and the updater checks those hashes);
-  - .github/workflows/iw4x32-release.yml parses and triggers on a v* tag, builds Release|Win32 on
-    windows-2022 and publishes the kit with ncipollo/release-action@v1.
+  - .github/workflows/iw4x32-release.yml parses and triggers on a v* tag, builds Release|x64 on
+    windows-2022 and publishes the kit with ncipollo/release-action@v1. (A --pre-release run on a branch the
+    pipeline does not point at yet skips this - wiring the pipeline is that later task, not the kit change.)
 
 Exits 1 with everything it found wrong. Run iw4x32/tools/make_latest.py to rewrite the hashes."""
 import argparse, hashlib, json, os, re, sys
@@ -37,8 +41,9 @@ TOP = {"IW4x-32.bat", "IW4x-32.sh", "README.txt", "files"}
 LEGACY = {"iw4x32_update.ps1", "iw4x32_update.py"}
 SCRIPTS = (".bat", ".sh", ".ps1", ".py")
 CRLF_EXT, LF_EXT = (".bat", ".ps1", ".txt"), (".sh", ".py")
-# a line that writes an iw4x.exe into the game folder: only a restore from backup/ is allowed
-COPY = re.compile(r"(?<![\w/])(copy|cp|mv)\b|Copy-Item|shutil\.copy|Move-Item", re.I)
+# a line that writes an iw4x.exe into the game folder: only a restore from backup/ or backup-x86/ is allowed.
+# (?<![\w/.]) so "Remove-Item" never reads as "Move-Item" - a delete is not an install
+COPY = re.compile(r"(?<![\w/.])(copy|cp|mv|Copy-Item|Move-Item)\b|(?<![\w/.])shutil\.copy", re.I)
 GAME_EXE = re.compile(r"""GAME%?["']?\s*[\\/]\s*iw4x\.exe|GAME\s*,\s*["']iw4x\.exe|Game\s+["']iw4x\.exe|\bG\(?\s*["']iw4x\.exe""")
 KIT_EXE = re.compile(r"files[\\/][\"']?iw4x\.exe", re.I)
 
@@ -59,8 +64,39 @@ def kit_files(kit):
 
 
 JUNK = re.compile(r"(^|/)(__pycache__|\.git|\.DS_Store|Thumbs\.db)|\.pyc$|~$")
+BACKUPS = ("backup", "backup-x86")     # a player's official dlls: only ever in an installed kit, never in the release
 # what a player gets when they unzip: one script per OS, and the launcher each one runs
 ENTRY = ("IW4x-32.bat", "IW4x-32.sh", "files/iw4x32.ps1", "files/iw4x32.py")
+
+
+def pe_machine(path):
+    """the PE machine field: 'x86' (0x14c), 'x64' (0x8664), another machine as 0xNNNN, None for not a PE"""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(0x40)
+            if len(head) < 0x40 or head[:2] != b"MZ":
+                return None
+            f.seek(int.from_bytes(head[0x3c:0x40], "little"))
+            pe = f.read(6)
+    except (OSError, ValueError):
+        return None
+    if len(pe) < 6 or pe[:4] != b"PE\0\0":
+        return None
+    m = int.from_bytes(pe[4:6], "little")
+    return {0x14c: "x86", 0x8664: "x64"}.get(m, hex(m))
+
+
+def check_pe_machine(kit, files, bad):
+    """x64 only: a 32-bit PE must never be inside the kit the players download (backup dirs are excluded -
+    they hold the player's own files on an installed kit and are never part of a release)"""
+    for p in files:
+        if any(part in BACKUPS for part in p.split("/")):
+            continue
+        a = pe_machine(os.path.join(kit, p))
+        if a == "x86":
+            bad.append(f"kit: {p} is a 32-bit PE (machine 0x14c) - the kit is x64 only; it must not ship")
+        elif a not in (None, "x64"):
+            bad.append(f"kit: {p} is a PE for machine {a}, not x64 (0x8664)")
 
 
 def check_no_junk(files, bad):
@@ -114,18 +150,22 @@ def check_manifest(root, kit, files, bad):
     for p in files:
         if p not in listed:
             bad.append(f"latest.json: kit file {p} is not listed - players would never get it")
-    if set(m.get("legacy") or []) != LEGACY & set(files):
-        bad.append(f"latest.json: legacy {m.get('legacy')} != the v2.0 shims in the kit {sorted(LEGACY & set(files))}")
-    for f in ("iw4x.dll", "iw4x.exe"):
-        if not re.fullmatch(r"[0-9a-f]{64}", str((m.get("official") or {}).get(f, ""))):
-            bad.append(f"latest.json: official[{f!r}] must be a sha256 - the updater repairs to it")
+    want = (LEGACY | {"files/iw4x.dll"}) & set(files)    # the x64 dll too: a 32-bit launcher must not install it
+    if set(m.get("legacy") or []) != want:
+        bad.append(f"latest.json: legacy {m.get('legacy')} != the v2.0 shims and the x64 dll {sorted(want)}")
+    off = m.get("official") or {}
+    if not re.fullmatch(r"[0-9a-f]{64}", str(off.get("iw4x.exe", ""))):
+        bad.append("latest.json: official['iw4x.exe'] must be a sha256 - IW4x's x64 game the kit is made for")
+    if not re.fullmatch(r"[0-9a-f]{64}", str(off.get("iw4mp.exe", ""))) or off.get("iw4mp.exe") == off.get("iw4x.exe"):
+        bad.append("latest.json: official['iw4mp.exe'] must be Steam's own file (never IW4x's iw4x.exe): v2.57 - v2.60 "
+                   "launchers compare it before they can update themselves")
     return m
 
 
 def check_no_exe_install(kit, files, bad):
-    """v2.0 installs one DLL: nothing may put an iw4x.exe of ours into the game folder"""
+    """the x64 kit installs one DLL next to IW4x's iw4x.exe: nothing may put an iw4x.exe of ours into the game folder"""
     if "files/iw4x.exe" in files:
-        bad.append("kit: files/iw4x.exe is in the kit - v2.0 ships only files/iw4x.dll")
+        bad.append("kit: files/iw4x.exe is in the kit - the x64 kit ships only files/iw4x.dll (x64)")
     for p in files:
         if not p.endswith(SCRIPTS):
             continue
@@ -138,25 +178,27 @@ def check_no_exe_install(kit, files, bad):
                            f"is allowed): {line.strip()[:90]}")
 
 
-def check_hashes_match(kit, files, manifest, bad):
-    """the launchers' OFFICIAL_* constants describe the official IW4x release latest.json is made for"""
+def check_x64_pins(kit, files, manifest, bad):
+    """the launchers' pin describes the iw4x.exe latest.json is made for"""
     if not os.path.isfile(os.path.join(kit, "files", "iw4x.dll")):
-        bad.append("kit: files/iw4x.dll is missing - build Release and copy it in (make_latest.py --dll)")
+        bad.append("kit: files/iw4x.dll is missing - build x64 Release and copy it in (make_latest.py --dll)")
         return
+    if pe_machine(os.path.join(kit, "files", "iw4x.dll")) != "x64":
+        bad.append(f"kit: files/iw4x.dll is {pe_machine(os.path.join(kit, 'files', 'iw4x.dll')) or 'not a PE'} "
+                   "- the kit installs an x64 DLL built from this branch")
     if not manifest:
         return
-    want = {"DLL": (manifest.get("official") or {}).get("iw4x.dll"), "EXE": (manifest.get("official") or {}).get("iw4x.exe"),
-            "VER": manifest.get("iw4x")}
+    want = {"X64_EXE_SHA": (manifest.get("official") or {}).get("iw4x.exe"), "OFFICIAL_VER": manifest.get("iw4x")}
     for p in ("files/iw4x32.ps1", "files/iw4x32.py"):
         if p not in files:
             continue
         text = open(os.path.join(kit, p), encoding="utf-8", errors="replace").read()
         for k, v in want.items():
-            m = re.search(rf"^\$?OFFICIAL_{k} = [\"']([0-9A-Za-z_]*)", text, re.M)
+            m = re.search(rf"^\$?{k} = [\"']([0-9A-Za-z_]*)", text, re.M)
             if not m:
-                bad.append(f"{p}: no OFFICIAL_{k} constant")
+                bad.append(f"{p}: no {k} constant")
             elif m.group(1) != v:
-                bad.append(f"{p}: OFFICIAL_{k} = {m.group(1)!r}, latest.json says {v!r} - run make_latest.py")
+                bad.append(f"{p}: {k} = {m.group(1)!r}, latest.json says {v!r} - run make_latest.py")
 
 
 def check_line_endings(kit, files, bad):
@@ -211,8 +253,8 @@ def check_workflow(root, bad):
         bad.append(f"iw4x32-release.yml: on.push.tags must contain v*, got {tags}")
     if "windows-2022" not in runs_on:
         bad.append("iw4x32-release.yml: nothing builds on windows-2022")
-    if not any("msbuild" in s and "Configuration=Release" in s and "Platform=Win32" in s for s in steps):
-        bad.append("iw4x32-release.yml: no msbuild Release|Win32 step (build it like build.yml)")
+    if not any("msbuild" in s and "Configuration=Release" in s and "Platform=x64" in s for s in steps):
+        bad.append("iw4x32-release.yml: no msbuild Release|x64 step (the kit is x64 only)")
     if not any("ncipollo/release-action@v1" in s for s in steps):
         bad.append("iw4x32-release.yml: no ncipollo/release-action@v1 step")
     if "iw4x32/release" not in text or not re.search(r"IW4x-32-[^\n]*ref_name[^\n]*\.zip", text, re.I):
@@ -234,6 +276,9 @@ def check_gitattributes(root, bad):
 
 # what the release pipeline's make_latest.py rewrites: a change between releases may (must) leave these stale
 PIPELINE_WRITES = re.compile(r"^latest\.json: (\S+ does not have SHA-256|kit file \S+ is not listed|\S+ is listed but not in the kit)")
+# the pipeline does not point at this branch yet (owner 2026-12-21: a later task wires it): a pre-release run on
+# such a branch has no latest.json and no iw4x32-release.yml - those two absences are the pipeline's to fix, not the kit's
+PIPELINE_NOT_YET = re.compile(r"^(latest\.json: missing at the repo root|\.github/workflows/iw4x32-release\.yml: missing)$")
 
 
 def main():
@@ -252,25 +297,26 @@ def main():
     manifest = check_manifest(a.root, kit, files, bad)
     check_no_junk(files, bad)
     check_entry_points(kit, files, bad)
+    check_pe_machine(kit, files, bad)
     check_no_exe_install(kit, files, bad)
-    check_hashes_match(kit, files, manifest, bad)
+    check_x64_pins(kit, files, manifest, bad)
     check_line_endings(kit, files, bad)
     check_readme(kit, manifest, bad)
     check_workflow(a.root, bad)
     check_gitattributes(a.root, bad)
     if a.pre_release:
-        bad = [b for b in bad if not PIPELINE_WRITES.search(b)]
+        bad = [b for b in bad if not PIPELINE_WRITES.search(b) and not PIPELINE_NOT_YET.match(b)]
         if not bad:
-            print(f"check_kit: ok (pre-release) - {len(files)} kit file(s): line endings, entry points, README, "
-                  "official constants, workflow; the latest.json hashes come with the release")
+            print(f"check_kit: ok (pre-release) - {len(files)} kit file(s), x64 only: line endings, entry points, PE "
+                  "machines, README, the pinned iw4x.exe; latest.json and the release workflow come with the pipeline")
             return 0
     if bad:
         print("check_kit: %d problem(s):" % len(bad))
         for b in bad:
             print("  " + b)
         return 1
-    print("check_kit: ok - latest.json %s on %s: %d kit file(s) with their SHA-256, only files/iw4x.dll is "
-          "installed, iw4x32-release.yml builds and releases it on a v* tag"
+    print("check_kit: ok - latest.json %s on %s: %d kit file(s) with their SHA-256, x64 only, only files/iw4x.dll "
+          "is installed, iw4x32-release.yml builds and releases it on a v* tag"
           % (manifest["version"], manifest["iw4x"], len(files) + 1))
     return 0
 

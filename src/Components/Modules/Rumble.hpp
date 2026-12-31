@@ -1,18 +1,29 @@
 #pragma once
 
+extern "C"
+{
+  void Rumble_PlayNoteMappedSoundAliases_Stub();
+  void Rumble_MeleeRumble_Stub();
+
+  void Rumble_PlayNoteMappedRumbleAliases(int localClientNum, const char* noteName, Game::WeaponDef* weapDef);
+  void Rumble_MeleeRumble_Hook(Game::gentity_s* targetEntity, Game::WeaponDef* weaponDef);
+}
+
 namespace Components
 {
   class Rumble : public Component
   {
 
   public:
-    static constexpr unsigned int MAX_ACTIVE_RUMBLES = 32;
+    static constexpr int MAX_ACTIVE_RUMBLES = 32;
 
     static Dvar::Var cl_debug_rumbles;
 
     Rumble();
 
   private:
+    friend void (::Rumble_PlayNoteMappedRumbleAliases)(int localClientNum, const char* noteName, Game::WeaponDef* weapDef);
+    friend void (::Rumble_MeleeRumble_Hook)(Game::gentity_s* targetEntity, Game::WeaponDef* weaponDef);
 
     enum rumble_entity_event_t
     {
@@ -25,6 +36,7 @@ namespace Components
     };
 
     static Dvar::Var cl_rumbleScale;
+    static Dvar::Var iw4x32_haptic_trace; // IW4x-32
 
     static bool IsValidLocalClient(int localClientNum);
     static int GetRumbleInfoIndexFromName(const char* rumbleName);
@@ -32,6 +44,7 @@ namespace Components
     static int FindClosestToDyingActiveRumble(Game::cg_s* cgameGlob, Game::ActiveRumble* activeRumbleArray);
     static Game::ActiveRumble* NextAvailableRumble(Game::cg_s* cgameGlob, Game::ActiveRumble* arArray);
     static void InvalidateActiveRumble(Game::ActiveRumble* ar);
+    static void TraceRumble(const char* rumbleName, const Game::RumbleInfo* info, bool loop, float scale, bool played, const char* note); // IW4x-32
     static void CalcActiveRumbles(int localClientNum, Game::ActiveRumble* activeRumbleArray, const float* rumbleReceiverPos);
     static void PlayRumbleInternal(int localClientNum, const char* rumbleName, bool loop, Game::RumbleSourceType type, int entityNum, const float* pos, double scale, bool updateDuplicates);
     static void Rumble_Strcpy(char* member, char* keyValue);
@@ -45,7 +58,7 @@ namespace Components
 
     static void DebugRumbles();
     static void LoadConstantRumbleConfigStrings();
-    static void SV_InitGameProgs_Hk(int arg);
+    static void SV_InitGameProgs_Hk(int savegame, int migrate);
 
     static Game::WeaponDef* BG_GetWeaponDef_RegisterRumble_Hk(unsigned int weapIndex);
 
@@ -59,11 +72,8 @@ namespace Components
     static void Scr_PlayRumbleOnPosition_Internal(rumble_entity_event_t);
 
     static void PlayNoteMappedRumbleAliases(int localClientNum, const char* noteName, Game::WeaponDef* weapDef);
-    static void PlayNoteMappedSoundAliases_Stub();
 
     static void MeleeRumble_Hook(Game::gentity_s* targetEntity, Game::WeaponDef* weaponDef);
-    static void MeleeRumble_Stub();
-
 
     static void CG_Turret_UpdateBarrelSpinRumble(int localClientNum, Game::centity_s* cent);
     static void CG_UpdateRumble(int localClientNum);
@@ -71,27 +81,26 @@ namespace Components
     static void CG_ExplosiveImpactOnShieldEvent(int localClientNum);
     static void CG_ExplosiveSplashOnShieldEvent(int localClientNum, int weaponIndex);
     static void CG_SetRumbleReceiver();
-    static void CG_UpdateEntInfo_Hk(int localClientNum);
+    static int CG_UpdateEntInfo_Hk(int localClientNum);
     static void CG_FireWeapon_Rumble(int localClientNum, Game::centity_s* cent, Game::WeaponDef* weaponDef, bool isPlayerView);
-    static void CG_FireWeapon_FireSoundHk();
+    static void CG_FireWeapon_Hk(int localClientNum, Game::centity_s* cent, int event, int param, unsigned short tagName, unsigned int weapon, bool isPlayerView);
+    static void (*CG_FireWeapon_Original)(int localClientNum, Game::centity_s* cent, int event, int param, unsigned short tagName, unsigned int weapon, bool isPlayerView);
     static int CG_LoadRumble(Game::RumbleGraph* rumbleGraphArray, Game::RumbleInfo* info, const char* rumbleName, int rumbleNameIndex);
     static void CG_RegisterRumbles(int localClientNum);
-    static void CG_RegisterGraphics_Hk(int localClientNum, int b);
+    static void CG_RegisterGraphics_Hk(int localClientNum, void* b);
     static void CG_PlayRumbleOnPosition(int localClientNum, const char* rumbleName, const float* pos);
     static void CG_PlayRumbleOnEntity(int localClientNum, const char* rumbleName, int entityIndex);
     static void CG_PlayRumbleLoopOnPosition(int localClientNum, const char* rumbleName, const float* pos);
     static void CG_PlayRumbleLoopOnEntity(int localClientNum, const char* rumbleName, int entityIndex);
     static void CG_PlayRumbleOnClient(int localClientNum, const char* rumbleName);
     static void CG_PlayRumbleOnClientSafe(int localClientNum, const char* rumbleName);
-    static void CG_EntityEvents_Stub();
     static void CG_StopRumble(int localClientNum, int entityNum, const char* rumbleName);
     static bool CG_EntityEvents_Hk(Game::centity_s* entity, rumble_entity_event_t event);
+    static void CG_EntityEvent_Hk(int localClientNum, Game::centity_s* cent, int event, bool isPlayerView);
     static void CG_StopAllRumbles();
 
     static int CCS_GetChecksum_Hk();
 
     static void InitDvars();
-
-
   };
 }

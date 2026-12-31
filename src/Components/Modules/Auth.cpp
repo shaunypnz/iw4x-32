@@ -5,11 +5,21 @@
 #include "Auth.hpp"
 #include "Bans.hpp"
 #include "Bots.hpp"
-#include "Friends.hpp"
+#include "GatewayRoute.hpp"
 #include "Toast.hpp"
+#include "IW4x32X64.hpp"
+
+extern "C"
+{
+  bool Auth_HasAccessToReservedSlot;
+}
 
 namespace Components
 {
+  // Helpers of the connect verification in ParseConnectData(), which debug
+  // builds skip.
+  //
+#ifndef DEBUG
   namespace
   {
     // The size of the buffer SV_DirectConnect() copies argv[2] into (with
@@ -70,6 +80,7 @@ namespace Components
       return true;
     }
   }
+#endif
 
   Auth::TokenIncrementing Auth::TokenContainer;
 
@@ -87,8 +98,6 @@ namespace Components
     0xECD542EEE54FFCCF,
     0x759096E09CB2BECF,
   };
-
-  bool Auth::HasAccessToReservedSlot;
 
   void Auth::Frame()
   {
@@ -153,7 +162,7 @@ namespace Components
       return;
     }
 
-    if (std::find(BannedUids.begin(), BannedUids.end(), Steam::SteamUser()->GetSteamID().bits) != BannedUids.end())
+    if (std::ranges::find(BannedUids, Steam::SteamUser()->GetSteamID().bits) != BannedUids.end())
     {
       GenerateKey();
       Logger::Error(Game::ERR_SERVERDISCONNECT, "Your online profile is invalid. A new key has been generated.");
@@ -180,11 +189,6 @@ namespace Components
       Game::SV_Cmd_EndTokenizedString();
       Logger::Error(Game::ERR_SERVERDISCONNECT, "Connecting failed: Challenge parsing error!");
       return;
-    }
-
-    if (!Friends::IsInvisible() && !Dvar::Var("cl_anonymous").get<bool>() && Steam::Proxy::SteamUser_)
-    {
-      infostr.set("realsteamId", Utils::String::VA("%llX", Steam::Proxy::SteamUser_->GetSteamID().bits));
     }
 
     // Build new connect string
@@ -216,6 +220,20 @@ namespace Components
   void Auth::ParseConnectData(Game::msg_t* msg, Game::netadr_t* addr)
   {
     Network::Address address(addr);
+
+    // IW4x-32: behind the edge relay the UDP source IS the relay - only the verified peer
+    // introduction (iw4x32Peer, GatewayRoute.cpp) says who stands behind that relay socket, and a
+    // ban must name that player, not the relay. Transport stays untouched: every reply below
+    // still goes back out through the socket the ask came in on, and with sv_gatewayPeerSecret
+    // or sv_gatewayAddrs empty (the stock server) identity is simply the source.
+    //
+    Network::Address identity(addr);
+    Game::netadr_t relayedReal;
+    if (GatewayRoute::ExtrasEnabled() && GatewayRoute::RealAddress(*addr, relayedReal))
+    {
+      identity.setIP(relayedReal.ip);
+      identity.setPort(ntohs(relayedReal.port));
+    }
 
     // Parse proto data
     Proto::Auth::Connect connectData;
@@ -301,7 +319,8 @@ namespace Components
       SteamID guid;
       guid.bits = xuid;
 
-      if (Bans::IsBanned({ guid, address.getIP() }))
+      // IW4x-32: the relay-introduced player is banned by their real address (see above)
+      if (Bans::IsBanned({ guid, identity.getIP() }))
       {
         Logger::PrintFail2Ban("Failed connect attempt from IP address: {}\n", Network::AdrToString(address));
         Network::Send(address, "error\nEXE_ERR_BANNED_PERM");
@@ -361,27 +380,28 @@ namespace Components
       }
 
       Logger::Debug("Verified XUID {:#X} ({}) from {}", xuid, userLevel, address.getString());
+
+      // IW4x-32: a server with more than 18 slots lays its entities out for 32 players; a client that cannot
+      // draw that (it does not send iw4x32\1) would misdraw or crash, so it is told why instead.
+      if (IW4x32X64::IsWide() && connectData.infostring().find("\\iw4x32\\1") == std::string::npos)
+      {
+        Logger::Print("iw4x32: refused a connect from {}: the client does not support the 32-player layout\n", address.getString());
+        Network::Send(address, "error\nThis server has more than 18 player slots and needs IW4x-32 v3.7 or newer. If you have IW4x-32, restart it to update it.");
+        return;
+      }
+
+      // IW4x-32: more than 32 slots need the wide entity layout. v3.6 and older say iw4x32\1 too, but would wait for
+      // this server's game state for ever: the player is told to update instead.
+      if ((*Game::sv_maxclients)->current.integer > 32 && connectData.infostring().find("\\iw4x32n\\128") == std::string::npos)
+      {
+        Logger::Print("iw4x32: refused a connect from {}: the client is older than servers with more than 32 slots\n", address.getString());
+        Network::Send(address, "error\nThis server has more than 32 player slots and needs IW4x-32 v3.7 or newer. Restart IW4x-32 to update it.");
+        return;
+      }
+
       Game::SV_DirectConnect(*address.get());
     }
 #endif
-  }
-
-  __declspec(naked) void Auth::DirectConnectStub()
-  {
-    __asm
-    {
-      pushad
-      lea eax, [esp + 20h]
-      push eax
-      push esi
-      call ParseConnectData
-      pop esi
-      pop eax
-      popad
-
-      push 6265FEh
-      retn
-    }
   }
 
   const char* Auth::ProtocolMismatchMessage(const int clientProtocol)
@@ -396,56 +416,16 @@ namespace Components
                              clientProtocol, PROTOCOL);
   }
 
-  __declspec(naked) void Auth::ProtocolMismatchStub()
-  {
-    __asm
-    {
-      push esi // Client protocol, as parsed by SV_DirectConnect.
-      call ProtocolMismatchMessage
-      add esp, 4
-      retn
-    }
-  }
-
   char* Auth::Info_ValueForKeyStub(const char* s, const char* key)
   {
     auto* value = Game::Info_ValueForKey(s, key);
 
-    HasAccessToReservedSlot = std::strcmp((*Game::sv_privatePassword)->current.string, value) == 0;
+    Auth_HasAccessToReservedSlot = std::strcmp((*Game::sv_privatePassword)->current.string, value) == 0;
 
     // This stub runs right before the 'server is full check' so we can call this here
     Bots::SV_DirectConnect_Full_Check();
 
     return value;
-  }
-
-  __declspec(naked) void Auth::DirectConnectPrivateClientStub()
-  {
-    __asm
-    {
-      push eax
-
-      mov al, HasAccessToReservedSlot
-      test al, al
-
-      pop eax
-
-      je noAccess
-
-      // Set the number of private clients to 0 if the client has the right password
-      xor eax, eax
-      jmp safeContinue
-
-      noAccess :
-      mov eax, dword ptr[edx + 0x10]
-
-        safeContinue :
-        // Game code skipped by hook
-        add esp, 0xC
-
-        push 0x460FB3
-        ret
-    }
   }
 
   std::string Auth::GetGUIDFilePath()
@@ -484,7 +464,7 @@ namespace Components
 
   void Auth::StoreKey()
   {
-    if (!Dedicated::IsEnabled() && !ZoneBuilder::IsEnabled() && GuidKey.isValid())
+    if (!Dedicated::IsEnabled() && GuidKey.isValid())
     {
       Proto::Auth::Certificate cert;
       cert.set_token(GuidToken.toString());
@@ -510,7 +490,7 @@ namespace Components
 
   void Auth::LoadKey(bool force)
   {
-    if (Dedicated::IsEnabled() || ZoneBuilder::IsEnabled()) return;
+    if (Dedicated::IsEnabled()) return;
     if (!force && GuidKey.isValid()) return;
 
     const auto guidPath = GetGUIDFilePath();
@@ -643,13 +623,13 @@ namespace Components
     std::string entropy{};
     DWORD volumeID;
     if (GetVolumeInformationA("C:\\",
-      NULL,
-      NULL,
+      nullptr,
+      0,
       &volumeID,
-      NULL,
-      NULL,
-      NULL,
-      NULL
+      nullptr,
+      nullptr,
+      nullptr,
+      0
     ))
     {
       // Drive info
@@ -707,7 +687,7 @@ namespace Components
     TokenContainer.cancel = false;
     TokenContainer.generating = false;
 
-    HasAccessToReservedSlot = false;
+    Auth_HasAccessToReservedSlot = false;
 
     Localization::Set("MPUI_SECURITY_INCREASE_MESSAGE", "");
 
@@ -721,29 +701,61 @@ namespace Components
     Dvar::Register<int>("sv_securityLevel", 23, 0, 512, Game::DVAR_SERVERINFO, "Security level for GUID certificates (POW)");
 
     // Install registration hook
-    Utils::Hook(0x6265F9, DirectConnectStub, HOOK_JUMP).install()->quick();
-    Utils::Hook(0x460EF5, Info_ValueForKeyStub, HOOK_CALL).install()->quick();
-    Utils::Hook(0x460FAD, DirectConnectPrivateClientStub, HOOK_JUMP).install()->quick();
-    Utils::Hook::Nop(0x460FAD + 5, 1);
+    Utils::Hook(0x14023B1B7, Auth_DirectConnectStub, HOOK_CALL).install()->quick();
+    Utils::Hook(0x140236084, Info_ValueForKeyStub, HOOK_CALL).install()->quick();
 
-    // Replace the protocol mismatch error SV_DirectConnect sends. Its stock
-    // message is EXE_SERVER_IS_DIFFERENT_VER with a hardcoded "1.0" argument,
-    // which tells the player nothing. We keep the engine's check and only
-    // change what it says.
+    // Let a client that knows the private password take one of the private
+    // slots, the same as on x86 (where we patch it at 0x460FAD).
     //
-    Utils::Hook(0x46058E, ProtocolMismatchStub, HOOK_CALL).install()->quick();
+    // SV_DirectConnect() normally starts looking for a free slot past the
+    // private ones, at sv_privateClients, which it loads into r14d right
+    // here. So the stub takes that load over: if the client's password
+    // matched (see Info_ValueForKeyStub()), then it starts from slot 0 and
+    // otherwise it loads sv_privateClients just like the game would have.
+    //
+    Utils::Hook(0x140236100, Auth_DirectConnectPrivateClientStub, HOOK_CALL).install()->quick();
+    Utils::Hook::Nop(0x140236100 + 5, 6);
 
-    Utils::Hook(0x41D3E3, SendConnectDataStub, HOOK_CALL).install()->quick();
+    // When the protocol doesn't match, SV_DirectConnect() sends
+    // EXE_SERVER_IS_DIFFERENT_VER with a hardcoded "2.0" as the version,
+    // which doesn't tell the player much of anything. So we keep the game's
+    // check but change what it says.
+    //
+    Utils::Hook(0x140235B03, Auth_ProtocolMismatchStub, HOOK_CALL).install()->quick();
+
+    Utils::Hook(0x1400F8607, SendConnectDataStub, HOOK_CALL).install()->quick();
 
     // Hook for Fail2Ban (Hook near client connect to detect password brute forcing)
-    Utils::Hook(0x4611CA, ClientConnectFailedStub, HOOK_CALL).install()->quick(); // NET_OutOfBandPrint (Grab IP super easy)
+    Utils::Hook(0x1402362FA, ClientConnectFailedStub, HOOK_CALL).install()->quick(); // NET_OutOfBandPrint (Grab IP super easy)
 
     // SteamIDs can only contain 31 bits of actual 'id' data.
     // The other 33 bits are steam internal data like universe and so on.
     // Using only 31 bits for fingerprints is pretty insecure.
     // The function below verifies the integrity steam's part of the SteamID.
     // Patching that check allows us to use 64 bit for fingerprints.
-    Utils::Hook::Set<std::uint32_t>(0x4D0D60, 0xC301B0);
+    //
+    Utils::Hook::Set<std::uint32_t>(0x14024A260, 0xC301B0); // mov al, 1; ret
+
+    // Note that x64 also inlines this check into its Steam code, in the six
+    // places below (you can spot each copy by the 'and edx, 0F00000h' that
+    // picks out the universe bits), which means patching the function alone
+    // isn't enough. So we jump over each copy to where it carries on with a
+    // valid SteamID. A bit tedious, but short of rewriting those functions
+    // there doesn't seem to be a better way.
+    //
+    for (const auto& [place, valid] : {std::pair<std::uintptr_t, std::uintptr_t>
+         {0x14024A441, 0x14024A494},  // In 0x14024A430.
+         {0x14024AAF0, 0x14024AB50},  // In 0x14024AAD0.
+         {0x14024BCF1, 0x14024BD5D},  // In 0x14024BB20, before PLATFORM_STEAM_DISCONNECTED.
+         {0x14024C271, 0x14024C2D0},  // In 0x14024C1F0.
+         {0x14024C34C, 0x14024C3A7},  // In 0x14024C320, before its lobby check.
+         {0x14024C63F, 0x14024C69F}}) // In 0x14024C5B0.
+    {
+      assert(valid - (place + 2) <= 0x7F);
+
+      Utils::Hook::Set<std::uint8_t>(place, 0xEB);
+      Utils::Hook::Set<std::uint8_t>(place + 1, static_cast<std::uint8_t>(valid - (place + 2)));
+    }
 
     // Guid command
     Command::Add("guid", []
@@ -751,7 +763,7 @@ namespace Components
         Logger::Print("Your guid: {:#X}\n", Steam::SteamUser()->GetSteamID().bits);
       });
 
-    if (!Dedicated::IsEnabled() && !ZoneBuilder::IsEnabled())
+    if (!Dedicated::IsEnabled())
     {
       Command::Add("securityLevel", [](const Command::Params* params)
         {
@@ -778,4 +790,14 @@ namespace Components
         Logger::Print("Token incrementation process canceled!\n");
       });
   }
+}
+
+void Auth_ParseConnectData(Game::msg_t* msg, Game::netadr_t* addr)
+{
+  Components::Auth::ParseConnectData(msg, addr);
+}
+
+const char* Auth_ProtocolMismatchMessage(int clientProtocol)
+{
+  return Components::Auth::ProtocolMismatchMessage(clientProtocol);
 }

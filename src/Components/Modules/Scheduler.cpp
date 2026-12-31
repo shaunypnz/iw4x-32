@@ -70,32 +70,56 @@ namespace Components
 
   void Scheduler::ScrPlace_EndFrame_Hk()
   {
-    Utils::Hook::Call<void()>(0x4AA720)();
+    Utils::Hook::Call<void()>(0x1400F2B60)();
+
+    ZoneScopedN("Renderer pipeline");
+
     Execute(Pipeline::RENDERER);
   }
 
   void Scheduler::ServerFrame_Hk()
   {
-    Utils::Hook::Call<void()>(0x471C50)();
+    Utils::Hook::Call<void()>(0x140169310)();
+
+    ZoneScopedN("Server pipeline");
+
     Execute(Pipeline::SERVER);
   }
 
   void Scheduler::ClientFrame_Hk(const int localClientNum)
   {
-    Utils::Hook::Call<void(int)>(0x5A8E80)(localClientNum);
+    Utils::Hook::Call<void(int)>(0x1400F8190)(localClientNum);
+
+    ZoneScopedN("Client pipeline");
+
     Execute(Pipeline::CLIENT);
   }
 
   void Scheduler::MainFrame_Hk()
   {
-    Utils::Hook::Call<void()>(0x47DCA0)();
-    Execute(Pipeline::MAIN);
+    Utils::Hook::Call<void()>(0x1401F3E80)();
+
+    {
+      ZoneScopedN("Main pipeline");
+
+      Execute(Pipeline::MAIN);
+    }
+
+    // Com_Frame() calls MainFrame_Hk() exactly once per iteration, which
+    // gives us one frame mark per game frame.
+    //
+    FrameMark;
   }
 
   void Scheduler::SysSetBlockSystemHotkeys_Hk(int block)
   {
-    Execute(Pipeline::QUIT);
-    Utils::Hook::Call<void(int)>(0x46B370)(block);
+    {
+      ZoneScopedN("Quit pipeline");
+
+      Execute(Pipeline::QUIT);
+    }
+
+    Utils::Hook::Call<void(int)>(0x1402A99B0)(block);
   }
 
   void Scheduler::Schedule(const std::function<bool()>& callback, const Pipeline type,
@@ -162,23 +186,32 @@ namespace Components
     {
       while (!Kill)
       {
-        Execute(Pipeline::ASYNC);
+        {
+          ZoneScopedN("Async pipeline");
+
+          Execute(Pipeline::ASYNC);
+        }
+
         std::this_thread::sleep_for(10ms);
       }
     });
 
-    Utils::Hook(0x5ACB9E, ScrPlace_EndFrame_Hk, HOOK_CALL).install()->quick();
+    // SCR_UpdateFrame(), which x64 inlines.
+    //
+    Utils::Hook(0x140101D11, ScrPlace_EndFrame_Hk, HOOK_CALL).install()->quick();
 
     // Hook G_Glass_Update so we may fix TLS issues
-    Utils::Hook(0x416049, ServerFrame_Hk, HOOK_CALL).install()->quick();
+    Utils::Hook(0x14019EFB4, ServerFrame_Hk, HOOK_CALL).install()->quick();
 
-    // CL_CheckTimeout
-    Utils::Hook(0x4B0F81, ClientFrame_Hk, HOOK_CALL).install()->quick();
+    // CL_CheckForResend(). On x86 we hook CL_CheckTimeout(), which comes right
+    // after it, but x64 inlines that one.
+    //
+    Utils::Hook(0x1400FAC24, ClientFrame_Hk, HOOK_CALL).install()->quick();
 
     // Com_Frame_Try_Block_Function
-    Utils::Hook(0x4B724F, MainFrame_Hk, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1401F3E04, MainFrame_Hk, HOOK_CALL).install()->quick();
 
     // Sys_Quit
-    Utils::Hook(0x4D697A, SysSetBlockSystemHotkeys_Hk, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1402A3DB1, SysSetBlockSystemHotkeys_Hk, HOOK_CALL).install()->quick();
   }
 }

@@ -1,5 +1,6 @@
 #include "Bans.hpp"
 #include "Events.hpp"
+#include "GSC/Script.hpp"
 
 namespace Components
 {
@@ -188,6 +189,9 @@ namespace Components
 
   void Bans::BanClient(Game::client_s* cl, const std::string& reason)
   {
+    AssertOffset(Game::client_s, header.netchan.remoteAddress, 0x28);
+    AssertOffset(Game::client_s, steamID, 0x43F20);
+
     SteamID guid;
     guid.bits = cl->steamID;
 
@@ -201,7 +205,7 @@ namespace Components
     BanList list;
     LoadBans(&list);
 
-    const auto entry = std::find_if(list.idList.begin(), list.idList.end(), [&id](const SteamID& entry)
+    const auto entry = std::ranges::find_if(list.idList, [&id](const SteamID& entry)
     {
       return id.bits == entry.bits;
     });
@@ -219,7 +223,7 @@ namespace Components
     BanList list;
     LoadBans(&list);
 
-    const auto entry = std::find_if(list.ipList.begin(), list.ipList.end(), [&ip](const Game::netIP_t& entry)
+    const auto entry = std::ranges::find_if(list.ipList, [&ip](const Game::netIP_t& entry)
     {
       return ip.full == entry.full;
     });
@@ -273,6 +277,8 @@ namespace Components
         return;
       }
 
+      AssertOffset(Game::client_s, bIsTestClient, 0x41B0C);
+
       if (cl->bIsTestClient)
       {
         return;
@@ -318,8 +324,20 @@ namespace Components
     });
   }
 
+  void Bans::
+  GScr_Ban ()
+  {
+    if (Game::Scr_GetNumParam () == 0)
+      return;
+
+    const std::string c (std::format ("banClient {}\n", Game::Scr_GetInt (0)));
+    Game::Cbuf_AddText (0, c.c_str ());
+  }
+
   Bans::Bans()
   {
     Events::OnSVInit(AddServerCommands);
+
+    GSC::Script::AddFunction ("ban", GScr_Ban);
   }
 }

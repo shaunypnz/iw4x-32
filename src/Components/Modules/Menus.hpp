@@ -1,9 +1,23 @@
 #pragma once
 
-#undef LoadMenuByName_Recursive
+extern "C"
+{
+  void Menus_CompareNameStub();
+  void Menus_CompareNameForAllPlayersStub();
+
+  // Return 0 if this is the name that Menus_FindByName() finds in this
+  // context. The stubs replace I_stricmp() calls with this function.
+  //
+  int Menus_CompareName(const char* menuName, const char* name, Game::UiContext* context);
+}
 
 namespace Components
 {
+  // Note that x64 has neither the precompiler nor the menu parser that we
+  // load the menus on disk with on x86. So we compile them with
+  // OpenAssetTools instead (see OAT/Shim.hpp), and everything we do with them
+  // after that stays as on x86.
+  //
   class Menus : public Component
   {
   public:
@@ -11,82 +25,93 @@ namespace Components
 
     static void Add(const std::string& menu);
 
-    static std::vector<Game::menuDef_t*> LoadMenuByName_Recursive(const std::string& menu);
+    // IW4x-32: a filter over the text of every raw menu file, include and menu list at the
+    // moment Menus reads it. The filter gets what the disk or the zone has (nullopt when
+    // neither has anything) and answers with what the compiler should see, so a component can
+    // ship a page inside the DLL or amend a file it does not own. IW4x32GraphicsMenu serves its
+    // settings page and its options-list button this way, IW4x32CommanderMenu its Commander
+    // page and its main-menu row. Filters run in registration order.
+    //
+    static void AddMenuFileFilter(std::function<std::optional<std::string>(const std::string&, std::optional<std::string>)> filter);
 
+    static std::vector<Game::menuDef_t*> LoadMenuByName_Recursive(const std::string& menu);
 
   private:
     static std::unordered_map<std::string, Game::menuDef_t*> MenusFromDisk;
     static std::unordered_map<std::string, Game::MenuList*> MenuListsFromDisk;
-    static Game::ExpressionSupportingData* SupportingData;
+
+    // The menus of the mod's fastfile that we added to the UI in place of
+    // their copy from disk (see LoadScriptMenu()). The fastfile owns their
+    // memory, so all we free is their place in the UI.
+    //
+    static std::unordered_map<std::string, Game::menuDef_t*> MenusFromModZone;
+
+    // The memory of the file each menu from disk was compiled from.
+    //
+    // On x86 we free the menus from disk one by one, since the game's parser
+    // allocates each of them on its own. OpenAssetTools, on the other hand,
+    // compiles all the menus of a file into memory they share. So each menu
+    // holds a share of its file, and the file goes away once we free the last
+    // of them. Which means a file may well stay loaded for longer than on
+    // x86, but menus are small, so it probably doesn't matter.
+    //
+    static std::unordered_map<Game::menuDef_t*, std::shared_ptr<void>> MenuFiles;
 
     static Game::UiContext* GameUiContexts[];
 
     static Dvar::Var PrintMenuDebug;
+
+    // IW4x-32: the whole menu stack, open and stale entries alike, on every menu reload (off by default)
+    static Dvar::Var IW4x32MenuStack;
+
+    // IW4x-32: which zone provides each in-use menu, on every menu reload (off by default)
+    static Dvar::Var IW4x32MenuZonesAuto;
 
     // Those two point to the ORIGINAL reference of the menu or menu list that was overriden
     static std::unordered_map<std::string, Game::menuDef_t*> OverridenMenus;
 
     static std::vector<std::string> CustomIW4xMenus;
 
+    // IW4x-32: the menu file filters in registration order (see AddMenuFileFilter)
+    static std::vector<std::function<std::optional<std::string>(const std::string&, std::optional<std::string>)>> MenuFileFilters;
+
+    // Whether we last reloaded the menus with the mod's fastfile loaded, and
+    // whether the UI is up to begin with.
+    //
+    static bool ReloadedWithModZone;
+    static bool UIInitialized;
+
     static Utils::Memory::Allocator Allocator;
+
+    // Find the menu with exactly this name. If there is no such menu, then
+    // find the first one whose name only differs in case.
+    //
+    static Game::menuDef_t* Menus_FindByName_Hk(Game::UiContext* context, const char* name);
 
     static bool MenuAlreadyExists(const std::string& name);
 
-    static void FreeZAllocatedMemory(const void* ptr, bool fromTheGame = false);
-    static void FreeAllocatedString(const void* ptr, bool fromTheGame = false);
-    static void FreeHunkAllocatedMemory(const void* ptr, bool fromTheGame = false);
-
-    template <typename T> static T* Reallocate(const T* ptr, size_t size)
-    {
-      const auto newData = Allocator.allocate(size);
-      std::memcpy(newData, ptr, size);
-
-      return reinterpret_cast<T*>(newData);
-    }
-
-    static void PrepareToUnloadMenu(Game::menuDef_t * menu);
-    static void AfterLoadedMenuFromDisk(Game::menuDef_t * menu);
-
-    static Game::Statement_s* ReallocateExpressionLocally(Game::Statement_s* statement, bool andFree = false);
-    static Game::StaticDvar* ReallocateStaticDvarLocally(Game::StaticDvar* dvar);
-    static Game::itemDef_s* ReallocateItemLocally(Game::itemDef_s* item, bool andFree = false);
-    static Game::MenuEventHandlerSet* ReallocateEventHandlerSetLocally(const Game::MenuEventHandlerSet* handlerSet, bool andFree= false);
-    static Game::ItemKeyHandler* ReallocateItemKeyHandler(const Game::ItemKeyHandler* handlerSet, bool andFree= false);
+    static void PrepareToUnloadMenu(Game::menuDef_t* menu);
+    static void AfterLoadedMenuFromDisk(Game::menuDef_t* menu);
 
     static void FreeMenuListOnly(Game::MenuList* menuList);
-    static void FreeMenuOnly(Game::menuDef_t * menu);
-    static void FreeExpression(Game::Statement_s* statement, bool fromTheGame = false);
-    static void FreeItem(Game::itemDef_s* item, bool fromTheGame = false);
-    static void FreeEventHandlerSet(Game::MenuEventHandlerSet* handlerSet, bool fromTheGame = false);
-    static void FreeItemKeyHandler(Game::ItemKeyHandler* handlerSet, bool fromTheGame = false);
+    static void FreeMenuOnly(Game::menuDef_t* menu);
 
-    static void UpdateSupportingDataContents();
-    static void FreeLocalSupportingDataContents();
-    static void InitializeSupportingData();
-
-    static void UnloadMenuFromDisk(const std::string & menuName);
+    static void UnloadMenuFromDisk(const std::string& menuName);
 
     static void ReloadDiskMenus();
 
+    // IW4x-32: print the whole menu stack of both contexts, open and stale entries alike (see IW4x32MenuStack)
+    static void PrintMenuStack(const char* when);
+
+    // IW4x-32: print which zone provides each in-use menu, and mark a mod.ff menu shadowed by another zone (see IW4x32MenuZonesAuto)
+    static void PrintMenuZones(const char* when);
+
     static void LoadScriptMenu(const char* menu, bool allowNewMenus);
-
-    static Game::script_s* LoadMenuScript(const std::string& name, const std::string& buffer);
-    static int LoadMenuSource(const std::string& name, const std::string& buffer);
-
-    static int ReserveSourceHandle();
-    static bool IsValidSourceHandle(int handle);
-
-    static Game::menuDef_t* ParseMenu(int handle);
-
-    static void FreeScript(Game::script_s* script);
-    static void FreeMenuSource(int handle);
-
 
     static void ReloadDiskMenus_OnCGameStart();
     static void ReloadDiskMenus_OnUIInitialization();
 
     static void CheckMenus();
-
 
     template <typename... Args>
     static void DebugPrint(const std::string_view& fmt, Args&&... args)
@@ -98,6 +123,5 @@ namespace Components
         Logger::Print(preformatted);
       }
     }
-
   };
 }

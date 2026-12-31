@@ -1,8 +1,10 @@
 #include <Utils/InfoString.hpp>
 #include <Utils/WebIO.hpp>
 
+#include "Command.hpp"
 #include "Discovery.hpp"
 #include "Events.hpp"
+#include "Maps.hpp"
 #include "Node.hpp"
 #include "Party.hpp"
 #include "ServerList.hpp"
@@ -36,6 +38,37 @@ namespace Components
                   LocalizedToastText(key, fallback),
                   3000);
     }
+
+    // Chinese hostnames come in GBK, which IW4 can't draw: it takes each
+    // byte for a Windows-1252 character, so the name turns into a row of
+    // accented Latin letters. So we don't list such servers.
+    //
+    // GBK puts the common Chinese characters in byte pairs, the first byte
+    // in 0xB0-0xF7 and the second in 0xA1-0xFE. A Latin-1 name has its
+    // accented letters next to ASCII ones, so two such pairs are enough to
+    // tell. Note that a Cyrillic name in Windows-1251 pairs up the same way,
+    // and IW4 turns it into Latin letters too.
+    //
+    bool IsChineseHostname(const std::string& hostname)
+    {
+      std::size_t pairs (0);
+
+      for (std::size_t i (0); i + 1 < hostname.size(); ++i)
+      {
+        const auto lead (static_cast<unsigned char>(hostname[i]));
+        const auto trail (static_cast<unsigned char>(hostname[i + 1]));
+
+        if (lead >= 0xB0 && lead <= 0xF7 && trail >= 0xA1 && trail <= 0xFE)
+        {
+          if (++pairs == 2)
+            return true;
+
+          ++i;
+        }
+      }
+
+      return false;
+    }
   }
 
   bool ServerList::SortAsc = false;
@@ -58,6 +91,7 @@ namespace Components
   Dvar::Var ServerList::NETServerQueryLimit;
   Dvar::Var ServerList::NETServerFrames;
   Dvar::Var ServerList::NETServerDeadTimeout;
+  Dvar::Var ServerList::IW4x32BrowsersStatLog; // IW4x-32: the browsersstat long form
 
   std::vector<ServerList::ServerInfo>* ServerList::GetList()
   {
@@ -96,7 +130,7 @@ namespace Components
 
   unsigned int ServerList::GetServerCount()
   {
-    return VisibleList.size();
+    return static_cast<unsigned int>(VisibleList.size());
   }
 
   const char* ServerList::GetServerText(unsigned int index, int column)
@@ -139,6 +173,11 @@ namespace Components
 
     case Column::Hostname:
     {
+      if (!sorting && !Dvar::Var("ui_browserShowColors").get<bool>())
+      {
+        return Utils::String::VA("%s", TextRenderer::StripColors(server->hostname).data());
+      }
+
       return server->hostname.data();
     }
 
@@ -367,6 +406,9 @@ namespace Components
       // Filter by server name
       if (!MatchesFilter(serverInfo->hostname)) continue;
 
+      // Filter servers with Chinese names (see IsChineseHostname())
+      if (IsChineseHostname(serverInfo->hostname)) continue;
+
       VisibleList.push_back(i);
     }
 
@@ -477,6 +519,7 @@ namespace Components
     {
       std::lock_guard _(RefreshContainer.mutex);
       RefreshContainer.servers.clear();
+      RefreshContainer.lastRefresh = Game::Sys_Milliseconds(); // IW4x-32: browsersstat
 
       // Record that the visible set must be rebuilt after the first discovery
       // pass when starting without a cache. Note that in this situation the
@@ -553,6 +596,17 @@ namespace Components
             Logger::Print("Response from {} was empty or the request timed out, falling back to node system.\n", url);
             Toast::Show("cardicon_headshot", "^1Error", std::format("Could not get a response from {}, falling back to node system.\n", url), 5000);
             UseMasterServer = false;
+            return;
+          }
+
+          // Drop the list if the user has switched to another source in the
+          // meantime. Refresh() abandons the queries of the source we left
+          // but not this request, and InsertRequest() files a server under
+          // the source that is showing. That is, the whole online list would
+          // end up in, say, the favourites.
+          //
+          if (!IsOnlineList())
+          {
             return;
           }
 
@@ -710,11 +764,13 @@ namespace Components
     }
   }
 
-  void ServerList::LoadServerCache()
+  std::vector<ServerList::ServerInfo> ServerList::LoadServerCache()
   {
+    std::vector<ServerInfo> r;
+
     std::string cache (Utils::IO::ReadFile (ServerCacheFile));
     if (cache.empty ())
-      return;
+      return r;
 
     nlohmann::json root;
     try
@@ -730,7 +786,7 @@ namespace Components
       // Treat malformed cache data as non-fatal. The cache is simply ignored
       // and a fresh list will be constructed via the normal discovery path.
       //
-      return;
+      return r;
     }
 
     if (!root.is_object () ||
@@ -741,14 +797,10 @@ namespace Components
 
       // non-fatal. (see above)
       //
-      return;
+      return r;
     }
 
     const auto& servers = root["servers"];
-
-    // Always load cache into OnlineList, not the current view's list
-    //
-    auto* list = &OnlineList;
 
     Logger::Print ("loading {} cached servers...\n", servers.size ());
 
@@ -784,8 +836,7 @@ namespace Components
         std::hash<ServerInfo> h;
         s.hash = h (s);
 
-        if (!IsServerDuplicate (list, s))
-          list->push_back (s);
+        r.push_back (std::move (s));
       }
       catch (const std::exception& e)
       {
@@ -795,12 +846,24 @@ namespace Components
       }
     }
 
+    return r;
+  }
+
+  void ServerList::InsertCachedServers(const std::vector<ServerInfo>& servers)
+  {
+    // Always load cache into OnlineList, not the current view's list
+    //
+    auto* list = &OnlineList;
+
+    for (const ServerInfo& s : servers)
+    {
+      if (!IsServerDuplicate (list, s))
+        list->push_back (s);
+    }
+
     // Recompute visibility after population.
     //
-    Scheduler::Once([]()
-    {
-      RefreshVisibleListInternal(UIScript::Token(), nullptr);
-    }, Scheduler::Pipeline::CLIENT);
+    RefreshVisibleListInternal(UIScript::Token(), nullptr);
 
     Logger::Print ("loaded {} servers from cache\n", list->size ());
   }
@@ -1026,7 +1089,7 @@ namespace Components
       // more secure
       server.hostname = TextRenderer::StripMaterialTextIcons(server.hostname);
 
-      if (server.hostname.empty() || std::all_of(server.hostname.begin(), server.hostname.end(), isspace))
+      if (server.hostname.empty() || std::ranges::all_of(server.hostname, isspace))
       {
         // Invalid server name containing only emojis
         return;
@@ -1057,7 +1120,7 @@ namespace Components
       // Remove server from queue
       i = RefreshContainer.servers.erase(i);
 
-      // Servers with more than MAX_CLIENTS players or less than 0 players are faking for sure
+      // Servers with more than 18 players or less than 0 players are faking for sure
       // So lets ignore those
       if (static_cast<std::size_t>(server.clients) > Game::MAX_CLIENTS || static_cast<std::size_t>(server.maxClients) > Game::MAX_CLIENTS)
       {
@@ -1356,8 +1419,6 @@ namespace Components
     const auto challenge = Utils::Cryptography::Rand::GenerateChallenge();
     auto requestLimit = NETServerQueryLimit.get<int>();
 
-    bool hadPendingRequests = false;
-
     for (std::size_t i = 0; i < RefreshContainer.servers.size() && requestLimit > 0; ++i)
     {
       auto* server = &RefreshContainer.servers[i];
@@ -1366,7 +1427,6 @@ namespace Components
       // Found server we can send a request to
       server->sent = true;
       requestLimit--;
-      hadPendingRequests = true;
 
       server->sendTime = Game::Sys_Milliseconds();
       server->challenge = challenge;
@@ -1532,6 +1592,109 @@ namespace Components
     return Game::Menu_IsVisible(Game::uiContext, menu);
   }
 
+  void ServerList::PrintBrowserStat()
+  {
+    // IW4x-32: the server browser, read back. The lists say what the user sees
+    // and the refresh queue says what is still in flight and which source each
+    // in-flight server was filed under. The filed-under-another-source count is
+    // the signature of a list reply that crossed a source switch (PR-452): the
+    // whole online list filed under the favourites, or the reverse.
+    //
+    // Read-only: it walks what the browser already holds and sends nothing, so
+    // it reads the same on a native server as on ours.
+    //
+    if (!(*Game::ui_netSource))
+    {
+      Logger::Print("browsersstat: the browser is a client feature and there is no ui_netSource here\n");
+      return;
+    }
+
+    // The ui_netSource values, named. Not the IsOnlineList() and friends: those
+    // answer for the source showing now, and the queue carries every source.
+    //
+    const auto sourceName = [](int sourceList) -> const char*
+      {
+        return sourceList == 0 ? "offline" : sourceList == 1 ? "online"
+             : sourceList == 2 ? "favourites" : "unknown";
+      };
+
+    const auto source = (*Game::ui_netSource)->current.integer;
+
+    {
+      std::lock_guard _(RefreshContainer.mutex);
+
+      Logger::Print("browsersstat: showing {} (ui_netSource {})\n", sourceName(source), source);
+      Logger::Print("browsersstat: lists: offline {}, online {}, favourites {}, visible {}\n",
+                    OfflineList.size(), OnlineList.size(), FavouriteList.size(), VisibleList.size());
+
+      constexpr std::size_t LIST_LIMIT = 50;
+
+      std::size_t filed[3] = {0, 0, 0};
+      std::size_t sent = 0;
+      std::size_t otherSource = 0;
+
+      for (const auto& c : RefreshContainer.servers)
+      {
+        if (c.sourceList >= 0 && c.sourceList < 3)
+        {
+          ++filed[c.sourceList];
+        }
+
+        if (c.sent)
+        {
+          ++sent;
+        }
+
+        if (c.sourceList != source)
+        {
+          ++otherSource;
+        }
+      }
+
+      const auto queue = RefreshContainer.servers.size();
+      Logger::Print("browsersstat: queue: {} ({} sent, {} pending), filed under: offline {}, online {}, favourites {}\n",
+                    queue, sent, queue - sent, filed[0], filed[1], filed[2]);
+      Logger::Print("browsersstat: filed under another source: {}\n", otherSource);
+
+      if (RefreshContainer.awaitingList)
+      {
+        Logger::Print("browsersstat: awaiting a list: yes ({} s)\n",
+                      (Game::Sys_Milliseconds() - RefreshContainer.awaitTime) / 1000);
+      }
+      else if (RefreshContainer.lastRefresh)
+      {
+        Logger::Print("browsersstat: awaiting a list: no (last refresh {} s ago)\n",
+                      (Game::Sys_Milliseconds() - RefreshContainer.lastRefresh) / 1000);
+      }
+      else
+      {
+        Logger::Print("browsersstat: awaiting a list: no (no refresh yet)\n");
+      }
+
+      const auto host = RefreshContainer.host.isValid() ? RefreshContainer.host.getString() : std::string("none");
+      Logger::Print("browsersstat: master server: {}, host {}\n",
+                    UseMasterServer ? "enabled" : "node system (fallback)", host);
+
+      // The long form names the queue, capped: one master list is a few hundred
+      // entries and the console is not a dump.
+      //
+      if (IW4x32BrowsersStatLog.get<bool>())
+      {
+        for (std::size_t i = 0; i < queue && i < LIST_LIMIT; ++i)
+        {
+          const auto& c = RefreshContainer.servers[i];
+          Logger::Print("browsersstat: queue entry: {} (filed {}, {})\n",
+                        c.target.getString(), sourceName(c.sourceList), c.sent ? "sent" : "pending");
+        }
+
+        if (queue > LIST_LIMIT)
+        {
+          Logger::Print("browsersstat: {} more in the queue\n", queue - LIST_LIMIT);
+        }
+      }
+    }
+  }
+
   ServerList::ServerList()
   {
     OnlineList.clear();
@@ -1557,10 +1720,23 @@ namespace Components
 
         Dvar::Register<const char*>("ui_serverFilter", "",
           Game::DVAR_NONE, "Filter the server browser by server name");
+        Dvar::Register<bool>("ui_browserShowColors", true,
+          Game::DVAR_ARCHIVE, "Show server name colors in the server browser");
+
+        // IW4x-32: the browsersstat long form, off. The short form prints when
+        // someone types the command; the long form names the queue entries.
+        //
+        IW4x32BrowsersStatLog = Dvar::Register<bool>("iw4x32_browsersstat_log", false, Game::DVAR_NONE,
+                                                     "The browsersstat command also names every server in the refresh queue");
       });
 
+    // IW4x-32: the command is the feature - nothing here runs unless someone
+    // types it, so there is no per-frame cost and nothing to switch off.
+    //
+    Command::Add("browsersstat", PrintBrowserStat);
+
     // Fix ui_netsource dvar
-    Utils::Hook::Nop(0x4CDEEC, 5); // Don't reset the netsource when gametypes aren't loaded
+    Utils::Hook::Nop(0x14026EF7C, 5); // Don't reset the netsource when gametypes aren't loaded
 
     Localization::Set("MPUI_SERVERQUERIED", "Servers: 0\nPlayers: 0 (0)");
 
@@ -1609,9 +1785,14 @@ namespace Components
       });
 
     // Set default masterServerName + port and save it
-    Utils::Hook::Set<const char*>(0x60AD92, "dp.iw4x.io");
-    Utils::Hook::Set<std::uint8_t>(0x60AD90, Game::DVAR_NONE); // masterServerName
-    Utils::Hook::Set<std::uint8_t>(0x60ADC6, Game::DVAR_NONE); // masterPort
+    //
+    // Note that on x64 the flags of masterServerName come from the 8-bit
+    // displacement of a 'lea r8d, [rdi+4]' with rdi zero, while those of
+    // masterPort come from the 32-bit stack argument of its registration.
+    //
+    Utils::Hook::PlaceString(0x1401F4961, 7, 0x14038B428, "dp.iw4x.io");
+    Utils::Hook::Set<std::uint8_t>(0x1401F4960, Game::DVAR_NONE); // masterServerName
+    Utils::Hook::Set<std::int32_t>(0x1401F49C5, Game::DVAR_NONE); // masterPort
 
     // Add server list feeder
     UIFeeder::Add(2.0f, GetServerCount, GetServerText, SelectServer);
@@ -1644,9 +1825,14 @@ namespace Components
 
         std::jthread([]()
         {
-          LoadServerCache();
-          Scheduler::Once([]()
+          // Insert the servers on the main thread since it may be drawing the
+          // list, in which case growing OnlineList here would free the entry
+          // that it is reading.
+          //
+          Scheduler::Once([servers = LoadServerCache()]()
           {
+            InsertCachedServers(servers);
+
             {
               std::lock_guard _(RefreshContainer.mutex);
               RefreshContainer.loadingCache = false;

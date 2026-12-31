@@ -2,11 +2,26 @@
 #include "Branding.hpp"
 #include "Console.hpp"
 #include "Events.hpp"
+#include "GSC/Script.hpp" // IW4x-32
 #include "Sentry.hpp"
+
+#include <version.hpp>
+
+// IW4x-32: the start-up echo below carries our own build name (see Branding.cpp; same fallback there)
+#if !defined(IW4X32_VERSION_STR) && defined(__has_include) && __has_include(<version.h>)
+#include <version.h>
+#endif
+#if defined(IW4X32_VERSION_STR)
+#define IW4X32_NAME IW4X32_VERSION_STR
+#else
+#define IW4X32_NAME REVISION_STR
+#endif
 
 namespace Components
 {
   using namespace Utils::String;
+
+  void (*Logger::PipeCallback)(const std::string&) = nullptr;
 
   std::mutex Logger::MessageMutex;
   std::vector<std::string> Logger::MessageQueue;
@@ -17,7 +32,6 @@ namespace Components
   Dvar::Var Logger::IW4x_one_log;
   Dvar::Var Logger::IW4x_fail2ban_location;
 
-  void(*Logger::PipeCallback)(const std::string&) = nullptr;;
 
   bool Logger::IsConsoleReady()
   {
@@ -105,7 +119,7 @@ namespace Components
   {
     const auto msg = "^1Error: " + std::vformat(fmt, args);
 
-    ++(*Game::com_errorPrintsCount);
+    ++Game::com_errorPrintsCount;
     MessagePrint(channel, msg);
 
     if (Game::cls->uiStarted && (*Game::com_fixedConsolePosition == 0))
@@ -172,6 +186,14 @@ namespace Components
     }
   }
 
+  // IW4x-32
+  void (*Logger::MirrorCallback)(const char*) = nullptr;
+
+  void Logger::MirrorOutput(void(*callback)(const char*))
+  {
+    MirrorCallback = callback;
+  }
+
   void Logger::PipeOutput(void(*callback)(const std::string&))
   {
     PipeCallback = callback;
@@ -183,6 +205,34 @@ namespace Components
     {
       PipeCallback(data);
     }
+  }
+
+  // Pass each printed message on to Sentry and then either to the pipe,
+  // which takes it, or to the network log.
+  //
+  bool Logger::InterceptPrintMessage([[maybe_unused]] int channel, const char* msg)
+  {
+    PrintMessageSentry(msg);
+
+    // IW4x-32: a copy of every console line for whoever asked (the x64 client's own log file)
+    if (MirrorCallback)
+    {
+      MirrorCallback(msg);
+    }
+
+    if (PipeCallback)
+    {
+      PrintMessagePipe(msg);
+      return true;
+    }
+
+    NetworkLog(msg, false);
+    return false;
+  }
+
+  const Game::dvar_t* Logger::Dvar_RegisterLogfile(const char* dvarName, [[maybe_unused]] int value, int min, int max, std::uint16_t flags, const char* description)
+  {
+    return Game::Dvar_RegisterInt(dvarName, 1, min, max, flags, description);
   }
 
   void Logger::PrintMessageSentry(const char* data)
@@ -204,6 +254,21 @@ namespace Components
     }
   }
 
+  namespace
+  {
+    std::vector<Logger::GameLogListener>& GameLogListeners()
+    {
+      static std::vector<Logger::GameLogListener> listeners;
+      return listeners;
+    }
+  }
+
+  // Listeners are added from component constructors (the main thread, before the game runs).
+  void Logger::AddGameLogListener(GameLogListener listener)
+  {
+    GameLogListeners().push_back(listener);
+  }
+
   void Logger::G_LogPrintf_Hk(const char* fmt, ...)
   {
     char string[1024]{};
@@ -213,6 +278,11 @@ namespace Components
     va_start(ap, fmt);
     vsnprintf_s(string2, _TRUNCATE, fmt, ap);
     va_end(ap);
+
+    for (const auto listener : GameLogListeners())
+    {
+      listener(string2);
+    }
 
     const auto time = Game::level->time / 1000;
     // Format the line, truncating if necessary. The prefix plus a message of
@@ -237,48 +307,28 @@ namespace Components
     NetworkLog(string, true);
   }
 
-  __declspec(naked) void Logger::PrintMessage_Stub()
+  // IW4x-32: the script's own game-log line. x64 answers `logprint` with a stub - the
+  // builtin at 0x140080E30 is `ret imm16` followed by int3 padding, so it returns before it
+  // looks at its arguments and no script ever writes a line to games_mp.log. x86 has the
+  // builtin and only needed the format string fixed (see Security.cpp), which is why every
+  // script of ours that reports a number to a test reads it back from the log on x86 and on
+  // nothing here. The shape below is the stock one, read out of iprintln (0x1401A2BF0):
+  // join the script's arguments with the engine's own ConcatArgs (0x1401A7110 - it is what
+  // iprintln calls, and it is the only argument joiner that knows how a float, a vector and
+  // an integer print), then hand the line to G_LogPrintf with a "%s" format, because the
+  // text came out of a script and must never be read as a format string.
+  //
+  void Logger::GScr_LogPrint()
   {
-    __asm
-    {
-      // Keep the console output for crash reports.
-      pushad
+    char string[1024]{};
 
-      push[esp + 28h] // data
-      call PrintMessageSentry
-      add esp, 4h
+    // ConcatArgs(0, Scr_GetNumParam() - 1, "", string, sizeof(string))
+    //
+    Utils::Hook::Call<int(unsigned int, int, const char*, char*, int)>(0x1401A7110)(
+        0u, static_cast<int>(Game::Scr_GetNumParam()) - 1, "", string, static_cast<int>(sizeof(string)));
+    string[sizeof(string) - 1] = '\0';
 
-      popad
-
-      mov eax, PipeCallback
-      test eax, eax
-      jz returnPrint
-
-      pushad
-
-      push[esp + 28h]
-      call PrintMessagePipe
-      add esp, 4h
-
-      popad
-      ret
-
-    returnPrint:
-      pushad
-
-      push 0 // gLog
-      push[esp + 2Ch] // data
-      call NetworkLog
-      add esp, 8h
-
-      popad
-
-      push esi
-      mov esi, [esp + 0Ch]
-
-      push 4AA835h // Com_PrintMessage
-      ret
-    }
+    Game::G_LogPrintf("%s", string);
   }
 
   void Logger::EnqueueMessage(const std::string& message)
@@ -303,29 +353,6 @@ namespace Components
           }
         }
       }
-    }
-  }
-
-  __declspec(naked) void Logger::BuildOSPath_Stub()
-  {
-    __asm
-    {
-      pushad
-
-      push[esp + 20h + 8h]
-      push[esp + 20h + 10h]
-      call RedirectOSPath
-      add esp, 8h
-
-      popad
-
-      mov eax, [esp + 8h]
-      push ebp
-      push esi
-      mov esi, [esp + 0Ch]
-
-      push 64213Fh
-      retn
     }
   }
 
@@ -451,23 +478,6 @@ namespace Components
       });
   }
 
-  void PrintAliasError(Game::conChannel_t channel, const char* originalMsg, const char* soundName, const char* lastErrorStr)
-  {
-    // We add a bit more info and we clear the sound stream when it happens
-    // to avoid spamming the error
-    const auto newMsg = std::format("{}Make sure you have the 'miles' folder in your game directory! Otherwise MP3 and other codecs will be unavailable.\n", originalMsg);
-    Game::Com_PrintError(channel, newMsg.c_str(), soundName, lastErrorStr);
-
-    for (size_t i = 0; i < ARRAYSIZE(Game::milesGlobal->streamReadInfo); i++)
-    {
-      if (0 == std::strncmp(Game::milesGlobal->streamReadInfo[i].path, soundName, ARRAYSIZE(Game::milesGlobal->streamReadInfo[i].path)))
-      {
-        Game::milesGlobal->streamReadInfo[i].path[0] = '\x00'; // This kills it and make sure it doesn't get played again for now
-        break;
-      }
-    }
-  }
-
   void Logger::Com_OpenLogFile_Stub()
   {
     // 16 should be enough as realistically someone will probably not run as many servers
@@ -476,12 +486,12 @@ namespace Components
 
     std::string logfile;
 
-    if (!Game::Sys_IsMainThread() || *Game::opening_qconsole)
+    if (!Game::Sys_IsMainThread() || Game::opening_qconsole)
     {
       return;
     }
 
-    *Game::opening_qconsole = true;
+    Game::opening_qconsole = true;
 
     for (auto i = 0; i < MAX_LOGFILE_CREATE_ATTEMPTS; ++i)
     {
@@ -492,43 +502,67 @@ namespace Components
         continue;
       }
 
-      *Game::logfile = Game::FS_FOpenTextFileWrite(logfile.c_str());
-      if (*Game::logfile)
+      Game::logfile = Game::FS_FOpenFileWrite(logfile.c_str());
+      if (Game::logfile)
       {
         Game::Com_Printf(Game::CON_CHANNEL_SYSTEM, "\'%s\'\n", Game::Com_GetCommandLine());
         const auto time = Utils::GetTime();
+        // IW4x-32: our name as ONE console line behind the fork prefix, printed right beside the engine
+        // banner (x86 does the same from a stub at the exe's own banner call). The live harness' CLI_EVENT
+        // filter keeps every line carrying `iw4x32: ` and can drop the banner itself, and check_branding.py
+        // reads this exact literal from the dll; the banner keeps reading our name through GetBuildNumber().
+        Game::Com_Printf(Game::CON_CHANNEL_SYSTEM, "iw4x32: " IW4X32_NAME "\n");
         Game::Com_Printf(Game::CON_CHANNEL_SYSTEM, "Build %s. Logfile opened on %s\n", Branding::GetBuildNumber(), time.c_str());
         break; // Stop attempting further backups
       }
     }
 
-    *Game::opening_qconsole = false;
-    *Game::com_consoleLogOpenFailed = *Game::logfile == 0;
+    Game::opening_qconsole = false;
+    Game::com_consoleLogOpenFailed = Game::logfile == 0;
   }
 
   Logger::Logger()
   {
-    // Print sound aliases errors
-    if (!Dedicated::IsEnabled())
-    {
-      Utils::Hook(0x64BA67, PrintAliasError, HOOK_CALL).install()->quick();
-    }
-
     // set logfile to 1 by default (logs enabled)
-    Utils::Hook::Set<uint8_t>(0x60AE43 + 1, 1);
+    Utils::Hook(0x1401F4A75, Dvar_RegisterLogfile, HOOK_CALL).install()->quick();
 
-    Utils::Hook(0x642139, BuildOSPath_Stub, HOOK_JUMP).install()->quick();
+    // Hook FS_BuildOSPath() right after it falls back to the default game
+    // folder, so that RedirectOSPath() can move the game log into userraw.
+    // It's an odd place for a log redirect, admittedly, but this is where
+    // the log file's path gets built. At that point the base path is in rbx,
+    // the folder in r12, the file in r13, and the result in r14. The stub
+    // passes the file and the folder, then puts the function's arguments
+    // back into their registers (the call clobbers them, and the game goes
+    // on to read rcx right away) and repeats the 'mov rsi, -1' we replaced.
+    //
+    Utils::Hook(0x140273B19, Logger_BuildOSPath_Stub, HOOK_JUMP).install()->quick();
 
-    Utils::Hook(0x60A9A3, Com_OpenLogFile_Stub, HOOK_CALL).install()->quick();
-
-    Scheduler::Loop(Frame, Scheduler::Pipeline::SERVER);
+    // IW4x-32: lines printed off the main thread are queued (MessagePrint) and only printed here. The
+    // SERVER pipeline is the game frame (level time, entities), which runs only where a match is hosted -
+    // so on a client joined to a remote server the queue was never printed: every line of the render
+    // thread and of any worker was lost (2026-12-12, x64 Vulkan menu runs: the renderer's per-second
+    // status line and its present trace never reached the console). MAIN runs on every build.
+    Scheduler::Loop(Frame, Scheduler::Pipeline::MAIN);
 
     Utils::Hook(Game::G_LogPrintf, G_LogPrintf_Hk, HOOK_JUMP).install()->quick();
-    Utils::Hook(Game::Com_PrintMessage, PrintMessage_Stub, HOOK_JUMP).install()->quick();
-    Utils::Hook(Game::Com_Printf, Print_Stub, HOOK_JUMP).install()->quick();
-  
-    Utils::Hook(0x5F67AE, LSP_LogString_Stub, HOOK_CALL).install()->quick(); // Scr_LogString
-    Utils::Hook(0x5F67EE, LSP_LogStringAboutUser_Stub, HOOK_CALL).install()->quick(); // ScrCmd_LogString_Stub
+    Game::Com_PrintMessageInterceptor = InterceptPrintMessage;
+
+    // On x86 we replace the call of Com_OpenLogFile(), but x64 compiles it out
+    // along with the rest of the console log (presumably the later revision
+    // logged somewhere else entirely), which Game::Com_PrintMessage() brings
+    // back. So we open the log in its place.
+    //
+    Game::Com_OpenLogFileOverride = Com_OpenLogFile_Stub;
+
+    Utils::Hook(0x1401A3108, LSP_LogString_Stub, HOOK_JUMP).install()->quick(); // Scr_LogString
+    Utils::Hook(0x1401A3144, LSP_LogStringAboutUser_Stub, HOOK_JUMP).install()->quick(); // ScrCmd_LogString_Stub
+
+    // IW4x-32: take over the engine's `logprint` (see GScr_LogPrint above). The `false` is
+    // the type the game's own lookup entry carries for the name, and the `true` says this is
+    // an answer to a builtin of the game rather than a name of ours, so it comes out of the
+    // override list the Scr_GetFunction lookup consults first.
+    //
+    GSC::Script::AddFunction("logprint", GScr_LogPrint, false, true);
 
     Events::OnSVInit(AddServerCommands);
     Events::OnDvarInit([]
@@ -547,10 +581,18 @@ namespace Components
     std::unique_lock lock_message(MessageMutex);
     MessageQueue.clear();
 
+    Game::Com_PrintMessageInterceptor = nullptr;
+    Game::Com_OpenLogFileOverride = nullptr;
+
     // Flush the console log
-    if (*Game::logfile)
+    if (Game::logfile)
     {
-      Game::FS_FCloseFile(*Game::logfile);
+      Game::FS_FCloseFile(Game::logfile);
     }
   }
+}
+
+void Logger_RedirectOSPath(const char* file, char* folder)
+{
+  Components::Logger::RedirectOSPath(file, folder);
 }

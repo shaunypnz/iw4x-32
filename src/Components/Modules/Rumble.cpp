@@ -10,6 +10,27 @@
 
 namespace Components
 {
+  // The fields the game reads at the places where we hook it.
+  //
+  static_assert(offsetof(Game::WeaponDef, notetrackSoundMapKeys) == 0x30);
+  static_assert(offsetof(Game::centity_s, nextState.number) == 0xE8);
+  static_assert(offsetof(Game::centity_s, nextState.eType) == 0xEC);
+  static_assert(offsetof(Game::centity_s, nextState.weapon) == 0x1B4);
+  static_assert(offsetof(Game::playerState_s, eFlags) == 0xB0);
+  static_assert(offsetof(Game::playerState_s, viewlocked_entNum) == 0x170);
+
+  // IW4x-32: the two RumbleInfo fields the rumble info strings set sit past the two
+  // graph pointers, so their offsets are 64-bit ones here: 0x20 and 0x24, where the
+  // 32-bit layout this file was written against had 0x14 and 0x18. The field table
+  // below reads them through offsetof, which is what PR-453 fixed; these two say the
+  // shape of that bug out loud, so a mirror struct that moves - or this file merged
+  // against a 32-bit branch - stops the build instead of quietly making every rumble
+  // on every map read as neither broadcast nor fading, which is what it did.
+  //
+  static_assert(offsetof(Game::RumbleInfo, fadeWithDistance) == 0x20);
+  static_assert(offsetof(Game::RumbleInfo, broadcast) == 0x24);
+
+  void (*Rumble::CG_FireWeapon_Original)(int localClientNum, Game::centity_s* cent, int event, int param, unsigned short tagName, unsigned int weapon, bool isPlayerView);
 
   static Game::RumbleGlobals rumbleGlobArray[Game::MAX_GPAD_COUNT]{}; // We're only gonna use #0 anyway cause only one client
 
@@ -37,16 +58,68 @@ namespace Components
       ,"minigun_rumble"
   };
 
+  // Types 5 and 7 are a 32-bit flag and float, respectively.
+  //
+  // Note that the offsets used to be the x86 ones, which on x64 land on the
+  // graph pointers. Those are only set after parsing, so fadeWithDistance and
+  // broadcast always ended up false.
+  //
   const static Game::cspField_t rumbleFields[4] =
   {
-    {"duration", 4, 7},
-    {"range", 8, 7},
-    {"fadeWithDistance", 0x14, 5},
-    {"broadcast", 0x18, 5}
+    {"duration",         offsetof(Game::RumbleInfo, duration),         7},
+    {"range",            offsetof(Game::RumbleInfo, range),            7},
+    {"fadeWithDistance", offsetof(Game::RumbleInfo, fadeWithDistance), 5},
+    {"broadcast",        offsetof(Game::RumbleInfo, broadcast),        5}
   };
 
   Dvar::Var Rumble::cl_debug_rumbles;
   Dvar::Var Rumble::cl_rumbleScale;
+  Dvar::Var Rumble::iw4x32_haptic_trace; // IW4x-32
+
+  // IW4x-32: what the controller does with a rumble the game asked for.
+  //
+  // A rumble can reach the pad as nothing at all and say nothing about it:
+  // effect_from_rumble turns down a rumble whose duration is 0 and one whose
+  // graphs carry no knots, and a looping rumble that is still running is not
+  // played again. All the game shows today is the warning for a name that was
+  // never registered at all, which is not the case people run into. This
+  // prints the numbers the conversion was handed, the tag it stops the effect
+  // with being the haptic tag the subsystem keys on.
+  //
+  void Rumble::TraceRumble(const char* rumbleName, const Game::RumbleInfo* info, bool loop, float scale, bool played, const char* note)
+  {
+    const int lowKnots = info->lowRumbleGraph ? static_cast<int>(info->lowRumbleGraph->knotCount) : -1;
+    const int highKnots = info->highRumbleGraph ? static_cast<int>(info->highRumbleGraph->knotCount) : -1;
+
+    std::string result = played ? "effect" : "no effect";
+
+    if (!played)
+    {
+      if (note != nullptr)
+      {
+        result += "; ";
+        result += note;
+      }
+      else
+      {
+        result += info->duration > 0.0f
+          ? "; neither graph carries a knot"
+          : "; duration must be above 0";
+      }
+    }
+
+    Logger::Print(
+      Game::CON_CHANNEL_SYSTEM,
+      "haptic trace: {} \"{}\" tag {} - {:.0f} ms, scale {:.2f}, low {} knots, high {} knots -> {}\n",
+      loop ? "loop" : "rumble",
+      rumbleName != nullptr ? rumbleName : "",
+      info->rumbleNameIndex + 1,
+      info->duration,
+      scale,
+      lowKnots,
+      highKnots,
+      result);
+  }
 
   bool Rumble::IsValidLocalClient(int localClientNum)
   {
@@ -55,7 +128,7 @@ namespace Components
 
   int Rumble::GetRumbleInfoIndexFromName(const char* rumbleName)
   {
-    for (size_t i = 0; i < Controller::RUMBLE_CONFIGSTRINGS_COUNT-1; i++)
+    for (int i = 0; i < ConfigStrings::RUMBLE_CONFIGSTRINGS_COUNT-1; i++)
     {
       const char* configStringArr = ConfigStrings::CL_GetRumbleConfigString(i);
       if (configStringArr && *configStringArr)
@@ -168,8 +241,24 @@ namespace Components
   void Rumble::InvalidateActiveRumble(Game::ActiveRumble* ar)
   {
     if (ar->rumbleInfo != nullptr)
+    {
       Controller::StopHapticEffect(
         static_cast<std::uint32_t>(ar->rumbleInfo->rumbleNameIndex + 1));
+
+      if (iw4x32_haptic_trace.get<bool>()) // IW4x-32
+      {
+        const int nameIndex = ar->rumbleInfo->rumbleNameIndex;
+        const char* name = ConfigStrings::IsValidRumbleIndex(nameIndex - 1)
+          ? ConfigStrings::CL_GetRumbleConfigString(nameIndex - 1)
+          : nullptr;
+
+        Logger::Print(
+          Game::CON_CHANNEL_SYSTEM,
+          "haptic trace: stop tag {} - \"{}\"\n",
+          nameIndex + 1,
+          name != nullptr ? name : "");
+      }
+    }
 
     ar->sourceType = Game::RUMBLESOURCE_INVALID;
     ar->rumbleInfo = nullptr;
@@ -197,14 +286,19 @@ namespace Components
 
       assert(activeRumble->sourceType != Game::RUMBLESOURCE_INVALID);
 
-      if (activeRumble->rumbleInfo->broadcast)
+      // If a rumble is broadcasting, then all the players within its range
+      // feel it (so it needs one; see CG_LoadRumble()). Otherwise, only the
+      // player that it plays on does, and at full strength.
+      //
+      // A position has no such player, so always use the range there.
+      //
+      if (activeRumble->sourceType == Game::RUMBLESOURCE_ENTITY && !activeRumble->rumbleInfo->broadcast)
       {
-        if (activeRumble->sourceType == Game::RUMBLESOURCE_ENTITY && activeRumble->source.entityNum != cg->predictedPlayerState.clientNum)
+        if (activeRumble->source.entityNum != cg->predictedPlayerState.clientNum)
         {
           continue;
         }
 
-        // Don't fade with distance
         scale = 1.f;
       }
       else
@@ -410,12 +504,21 @@ namespace Components
     {
       ::Controller::haptic::effect effect;
 
-      if (::Controller::engine::effect_from_rumble(
-          *rumbleInfo, static_cast<float>(scale), loop, effect))
+      const bool playedHaptic = ::Controller::engine::effect_from_rumble(
+        *rumbleInfo, static_cast<float>(scale), loop, effect);
+
+      if (playedHaptic)
         Controller::PlayHapticEffect(effect);
+
+      if (iw4x32_haptic_trace.get<bool>()) // IW4x-32
+        TraceRumble(rumbleName, rumbleInfo, loop, static_cast<float>(scale), playedHaptic, nullptr);
+    }
+    else if (iw4x32_haptic_trace.get<bool>()) // IW4x-32
+    {
+      TraceRumble(rumbleName, rumbleInfo, loop, static_cast<float>(scale), false, "already playing, the effect was left alone");
     }
 
-    if (!cg->nextSnap || cg->predictedPlayerState.clientNum == cg->localClientNum && cg->predictedPlayerState.pm_type != 5)
+    if (!cg->nextSnap || (cg->predictedPlayerState.clientNum == cg->clientNum && cg->predictedPlayerState.pm_type != Game::PM_SPECTATOR))
       CalcActiveRumbles(
         localClientNum,
         rumbleGlobArray[localClientNum].activeRumbles,
@@ -661,7 +764,7 @@ namespace Components
   void Rumble::CG_RegisterRumbles(int localClientNum)
   {
     const auto myRumbleGlobal = &rumbleGlobArray[localClientNum];
-    const auto maxRumbleGraphIndex = Controller::RUMBLE_CONFIGSTRINGS_COUNT;
+    const int maxRumbleGraphIndex = ConfigStrings::RUMBLE_CONFIGSTRINGS_COUNT;
 
     for (int i = 1; i < maxRumbleGraphIndex; i++)
     {
@@ -673,10 +776,10 @@ namespace Components
     }
   }
 
-  void Rumble::CG_RegisterGraphics_Hk(int localClientNum, int b)
+  void Rumble::CG_RegisterGraphics_Hk(int localClientNum, void* b)
   {
     // Call original function
-    Utils::Hook::Call<void(int, int)>(0x5895D0)(localClientNum, b);
+    Utils::Hook::Call<void(int, void*)>(0x1400D9810)(localClientNum, b);
 
     CG_RegisterRumbles(localClientNum);
   }
@@ -690,7 +793,7 @@ namespace Components
       auto rumbleToLookFor = Game::SL_FindLowercaseString(name);
       int i;
 
-      for (i = 1; i <= Controller::RUMBLE_CONFIGSTRINGS_COUNT; ++i)
+      for (i = 1; i <= ConfigStrings::RUMBLE_CONFIGSTRINGS_COUNT; ++i)
       {
         auto rumble = ConfigStrings::SV_GetRumbleConfigStringConst(i - 1);
         if (rumble == Game::scr_const->_)
@@ -699,7 +802,7 @@ namespace Components
           return i;
       }
 
-      if (i >= Controller::RUMBLE_CONFIGSTRINGS_COUNT)
+      if (i >= ConfigStrings::RUMBLE_CONFIGSTRINGS_COUNT)
       {
         Logger::Print("WARNING: Rumble not registered, {}\n", name);
       }
@@ -734,7 +837,6 @@ namespace Components
     {
       G_RumbleIndex(turretBarrelSpinRumble);
     }
-
 
     for (auto i = 0; i < 16; ++i)
     {
@@ -779,32 +881,42 @@ namespace Components
     }
   }
 
-  void __declspec(naked) Rumble::CG_FireWeapon_FireSoundHk()
+  void Rumble::CG_FireWeapon_Hk(int localClientNum, Game::centity_s* cent, int event, int param, unsigned short tagName, unsigned int weapon, bool isPlayerView)
   {
-    __asm
+    CG_FireWeapon_Original(localClientNum, cent, event, param, tagName, weapon, isPlayerView);
+
+    // On x86 we go in where the game plays the fire sound, which x64 inlines.
+    // So here we first do what the game does with its arguments before it
+    // plays the sound. No weapon means the entity's, while a turret counts as
+    // the player's view only while their view is locked to it. Otherwise the
+    // player's view fires the weapon of their viewmodel. If the game ever
+    // changes how it picks the weapon, then this copy of its logic would
+    // quietly drift, but that seems unlikely for a shipped game.
+    //
+    if (weapon == 0)
     {
-      pushad;
-
-      push ebx // isPlayerView (bl)
-      push[esp + 0x34] // weapDef (arg_C)
-      push esi // cent
-      push[esp + 0x30] // localClientNum (arg_0)
-
-      call CG_FireWeapon_Rumble
-
-      add esp, 0x4 * 4
-
-      popad;
-
-      // OG code
-      sub esp, 0x10;
-      push ebp;
-      mov ebp, [esp + 0x24];
-
-      // Return
-      push 0x59D7D8;
-      retn;
+      weapon = cent->nextState.weapon;
     }
+
+    if (weapon == 0 || weapon >= Game::BG_GetNumWeapons())
+    {
+      return;
+    }
+
+    auto* cg = Game::CL_GetLocalClientGlobals(localClientNum);
+
+    if (cent->nextState.eType == Game::ET_TURRET)
+    {
+      isPlayerView = (cg->predictedPlayerState.eFlags & 0xC00) != 0 &&
+                     cg->predictedPlayerState.viewlocked_entNum == cent->nextState.number;
+    }
+
+    if (isPlayerView)
+    {
+      weapon = Utils::Hook::Call<unsigned int(Game::playerState_s*, unsigned int)>(0x14009C7F0)(&cg->predictedPlayerState, weapon); // BG_GetViewmodelWeaponIndex
+    }
+
+    CG_FireWeapon_Rumble(localClientNum, cent, Game::BG_GetWeaponDef(weapon), isPlayerView);
   }
 
   Game::WeaponDef* Rumble::BG_GetWeaponDef_RegisterRumble_Hk(unsigned int weapIndex)
@@ -853,7 +965,7 @@ namespace Components
         continue;
       }
 
-      if (ar->sourceType == Game::RUMBLESOURCE_ENTITY && ar->source.pos)
+      if (ar->sourceType == Game::RUMBLESOURCE_ENTITY)
       {
         auto entity = Game::CG_GetEntity(localClientNum, ar->source.entityNum);
 
@@ -862,7 +974,6 @@ namespace Components
         //  ar->source.entityNum == snap->clientNum ?
         //  snap->eFlags :
         //  entity->nextState.lerp.eFlags;
-
 
         // EF_LOOP_RUMBLE Seems to never be set
         // I don't know where to look for it
@@ -886,7 +997,14 @@ namespace Components
     }
 
     auto cg = Game::CL_GetLocalClientGlobals(localClientNum);
-    if (cg->nextSnap && (cg->predictedPlayerState.clientNum != cg->localClientNum || cg->predictedPlayerState.pm_type == 5))
+
+    // Stop rumbling when we watch someone else, that is, as a spectator and
+    // during the killcam. Note that we have to compare against clientNum,
+    // our slot on the server. Our local client number is 0 regardless, so it
+    // only matches on a listen server, where we happen to be in slot 0 as
+    // well. Anywhere else we would stop every rumble on its first frame.
+    //
+    if (cg->nextSnap && (cg->predictedPlayerState.clientNum != cg->clientNum || cg->predictedPlayerState.pm_type == Game::PM_SPECTATOR))
     {
       for (int i = 0; i < Rumble::MAX_ACTIVE_RUMBLES; i++)
       {
@@ -924,13 +1042,20 @@ namespace Components
     );
 
     // R_EndDobjScene
-    Utils::Hook::Call<void()>(0x50BB30)();
+    Utils::Hook::Call<void()>(0x14001F740)();
   }
 
-  void Rumble::CG_UpdateEntInfo_Hk(int localClientNum)
+  // Note that on x64 CG_UpdateEntInfo() returns the number of the turret the
+  // local player is using (or ENTITYNUM_NONE) and CG_DrawActiveFrame() goes on
+  // to index cg_entities with it. So we have to pass it through: dropping it
+  // leaves whatever CG_UpdateRumble() happened to leave in eax, which under
+  // wine seems to be harmless but on Windows crashes on the first frame.
+  //
+  int Rumble::CG_UpdateEntInfo_Hk(int localClientNum)
   {
-    Utils::Hook::Call<void(int)>(0X5994B0)(localClientNum); // Call original
+    int r (Utils::Hook::Call<int(int)>(0x1400D2790)(localClientNum)); // Call original
     CG_UpdateRumble(localClientNum);
+    return r;
   }
 
   void Rumble::DebugRumbles()
@@ -973,12 +1098,11 @@ namespace Components
     }
   }
 
-
   void Rumble::LoadConstantRumbleConfigStrings()
   {
-    static_assert(ARRAYSIZE(rumbleStrings) < Controller::RUMBLE_CONFIGSTRINGS_COUNT);
+    static_assert(ARRAYSIZE(rumbleStrings) < ConfigStrings::RUMBLE_CONFIGSTRINGS_COUNT);
 
-    for (size_t i = 0; i < ARRAYSIZE(rumbleStrings); i++)
+    for (int i = 0; i < static_cast<int>(ARRAYSIZE(rumbleStrings)); i++)
     {
       // this registers the config string as constant
       ConfigStrings::SV_SetRumbleConfigString(i, rumbleStrings[i].data());
@@ -988,32 +1112,36 @@ namespace Components
   int Rumble::CCS_GetChecksum_Hk()
   {
     LoadConstantRumbleConfigStrings();
-    return Utils::Hook::Call<int()>(0x4A0060)();
+    return Utils::Hook::Call<int()>(0x1402720D0)();
   }
 
-  void Rumble::SV_InitGameProgs_Hk(int arg)
+  void Rumble::SV_InitGameProgs_Hk(int savegame, int migrate)
   {
     LoadConstantRumbleConfigStrings();
 
-    return Utils::Hook::Call<void(int)>(0x445940)(arg);
+    // Note that on x86 the game passes savegame alone. What migrate does on
+    // x64 we don't really know (host migration, presumably), so we just pass
+    // it on.
+    //
+    return Utils::Hook::Call<void(int, int)>(0x140231A30)(savegame, migrate);
   }
 
   void Rumble::CG_GetImpactEffectForWeapon_Hk(int localClientNum, const int sourceEntityNum, const int weaponIndex, const int surfType, const int impactFlags, Game::FxEffectDef** outFx, Game::snd_alias_list_t** outSnd)
   {
     CG_PlayRumbleOnClient(localClientNum, "riotshield_impact");
-    Utils::Hook::Call<void(int, int, int, int, int, Game::FxEffectDef**, Game::snd_alias_list_t**)>(0x4E43E0)(localClientNum, sourceEntityNum, weaponIndex, surfType, impactFlags, outFx, outSnd);
+    Utils::Hook::Call<void(int, int, int, int, int, Game::FxEffectDef**, Game::snd_alias_list_t**)>(0x1400C38E0)(localClientNum, sourceEntityNum, weaponIndex, surfType, impactFlags, outFx, outSnd);
   }
 
   void Rumble::CG_ExplosiveImpactOnShieldEvent(int localClientNum)
   {
     CG_PlayRumbleOnClient(localClientNum, "riotshield_impact");
-    Utils::Hook::Call<void(int)>(0x4FBCB0)(localClientNum);
+    Utils::Hook::Call<void(int)>(0x1400C3120)(localClientNum);
   }
 
   void Rumble::CG_ExplosiveSplashOnShieldEvent(int localClientNum, int weaponIndex)
   {
     CG_PlayRumbleOnClient(localClientNum, "riotshield_impact");
-    Utils::Hook::Call<void(int, int)>(0x4F2EA0)(localClientNum, weaponIndex);
+    Utils::Hook::Call<void(int, int)>(0x1400C3160)(localClientNum, weaponIndex);
   }
 
   void Rumble::PlayNoteMappedRumbleAliases(int localClientNum, const char* noteName, Game::WeaponDef* weapDef)
@@ -1042,36 +1170,11 @@ namespace Components
     }
   }
 
-  void __declspec(naked) Rumble::PlayNoteMappedSoundAliases_Stub()
-  {
-    __asm
-    {
-      pushad
-      push edi // WeapDeff
-      push ecx // NoteName
-      push edx // LocalClientNum
-
-      call PlayNoteMappedRumbleAliases
-
-      pop edx
-      pop ecx
-      pop edi
-      popad
-
-      // original code
-      mov eax, [edi + 0x18]
-      cmp word ptr[eax], 0
-
-      // Go back
-      push 0x59C447
-      retn
-    }
-  }
-
   void Rumble::InitDvars()
   {
     cl_debug_rumbles = Dvar::Register<bool>("cl_debug_rumbles", false, Game::DVAR_SAVED, "Debug rumbles on the screen");
     cl_rumbleScale = Dvar::Register<float>("cl_rumbleScale", 0.6f, 0.f, 1.f, Game::DVAR_ARCHIVE, "Rumble multiplier for the controller");
+    iw4x32_haptic_trace = Dvar::Register<bool>("iw4x32_haptic_trace", false, Game::DVAR_NONE, "Print what the controller makes of every rumble"); // IW4x-32
   }
 
   void Rumble::CG_StopRumble(int localClientNum, int entityNum, const char* rumbleName)
@@ -1095,6 +1198,25 @@ namespace Components
         }
       }
     }
+  }
+
+  void Rumble::CG_EntityEvent_Hk(int localClientNum, Game::centity_s* cent, int event, bool isPlayerView)
+  {
+    // On x86 we go in after the game's check for no event. Here we go in at
+    // the start, so we do that check ourselves. Nothing the game did before
+    // that point is left for it to depend on, so we can just carry on past it.
+    //
+    if (!event)
+    {
+      return;
+    }
+
+    if (CG_EntityEvents_Hk(cent, static_cast<rumble_entity_event_t>(event)))
+    {
+      return;
+    }
+
+    Utils::Hook::Call<void(int, Game::centity_s*, int, bool)>(0x1400ACF79)(localClientNum, cent, event, isPlayerView);
   }
 
   bool Rumble::CG_EntityEvents_Hk(Game::centity_s* entity, rumble_entity_event_t event)
@@ -1156,42 +1278,6 @@ namespace Components
     }
 
     return false;
-  }
-
-  __declspec(naked) void Rumble::CG_EntityEvents_Stub()
-  {
-    __asm
-    {
-      // We store EAX around cause we will need to restore it
-      push eax
-      pushad
-
-      push ebx // event
-      push[esp + 0xA8 + 0x20 + 0x4]
-
-      call CG_EntityEvents_Hk
-
-      add esp, 8
-      mov[esp + 0x20], eax
-
-      popad
-      pop eax
-
-      test al, al
-      jz processCgEvents
-
-      push 0x4DED0A
-      retn
-
-      processCgEvents :
-
-      // original code
-      mov edx, [0x9F5CE4]
-
-        // go back
-        push 0x4DCF8A
-        retn
-    }
   }
 
   void Rumble::CG_StopAllRumbles()
@@ -1294,7 +1380,7 @@ namespace Components
   void Rumble::CG_Turret_UpdateBarrelSpinRumble(int localClientNum, Game::centity_s* cent)
   {
     // Update barrel spin sound
-    Utils::Hook::Call<void(int, Game::centity_s*)>(0x4E3090)(localClientNum, cent);
+    Utils::Hook::Call<void(int, Game::centity_s*)>(0x14024E3C0)(localClientNum, cent);
 
     // Then rumble
     const auto weapon = Game::BG_GetWeaponDef(cent->nextState.weapon);
@@ -1307,7 +1393,7 @@ namespace Components
         if (*rumble && cent->pose.___u10.turret.playerUsing)
         {
           const auto time = Game::cgArray->time;
-          const auto BG_Turret_ComputeBarrelSpinRate = Utils::Hook::Call<double(Game::WeaponDef*, Game::LerpEntityStateTurret*, int)>(0x4D5770);
+          const auto BG_Turret_ComputeBarrelSpinRate = Utils::Hook::Call<float(Game::WeaponDef*, Game::LerpEntityStateTurret*, int)>(0x1400966E0);
 
           const auto spinRate = BG_Turret_ComputeBarrelSpinRate(weapon, &cent->nextState.lerp.u.turret, time);
 
@@ -1348,83 +1434,55 @@ namespace Components
     }
   }
 
-  __declspec(naked) void Rumble::MeleeRumble_Stub()
-  {
-    __asm
-    {
-      pushad
-
-      push ebx
-      push esi
-      call MeleeRumble_Hook
-      add esp, 8
-
-      popad
-
-      // Original code
-      cmp     dword ptr[esi + 0x158], 0
-      je      goBack
-
-      // go back
-      push    0x05FCD7D
-      retn
-
-      // other condition
-      goBack :
-      push 0x5FCDA0
-        retn
-    }
-  }
-
   Rumble::Rumble()
   {
-    if (ZoneBuilder::IsEnabled())
-      return;
-
     // WeaponMelee rumble
-    Utils::Hook(0x5FCD74, MeleeRumble_Stub, HOOK_JUMP).install()->quick();
+    Utils::Hook(0x1401894BE, Rumble_MeleeRumble_Stub, HOOK_JUMP).install()->quick();
 
     // Parse CG_EntityEvents for new events
-    Utils::Hook(0x4DCF84, CG_EntityEvents_Stub, HOOK_JUMP).install()->quick();
+    Utils::Hook(0x1400ACF70, CG_EntityEvent_Hk, HOOK_JUMP).install()->quick();
 
     // CG_setRumbleReceiver
-    Utils::Hook(0x486DEC, CG_SetRumbleReceiver, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1400B8CB5, CG_SetRumbleReceiver, HOOK_CALL).install()->quick();
 
     // Client & server
-    Utils::Hook(0x5AC2F3, CCS_GetChecksum_Hk, HOOK_CALL).install()->quick();
-    Utils::Hook(0x4A75CC, SV_InitGameProgs_Hk, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1400FFD0C, CCS_GetChecksum_Hk, HOOK_CALL).install()->quick();
+    Utils::Hook(0x140239D17, SV_InitGameProgs_Hk, HOOK_CALL).install()->quick();
 
     // Rumble action
-    Utils::Hook(0x59D7D0, CG_FireWeapon_FireSoundHk, HOOK_JUMP).install()->quick();
+    CG_FireWeapon_Original = Utils::Hook::Detour(0x1400C31C0, 5, &CG_FireWeapon_Hk);
 
     // CG_BulletHitClientShield
-    Utils::Hook(0x42A611, CG_GetImpactEffectForWeapon_Hk, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1400C15AF, CG_GetImpactEffectForWeapon_Hk, HOOK_CALL).install()->quick();
 
     //  CG_ExplosiveImpactOnShield
-    Utils::Hook(0x4DE156, CG_ExplosiveImpactOnShieldEvent, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1400ADEAB, CG_ExplosiveImpactOnShieldEvent, HOOK_CALL).install()->quick();
 
     // CG_ExplosiveSplashOnShieldEvent
-    Utils::Hook(0x4DE17D, CG_ExplosiveSplashOnShieldEvent, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1400ADEC2, CG_ExplosiveSplashOnShieldEvent, HOOK_CALL).install()->quick();
 
     // PlayNoteMappedRumbleAliases
-    Utils::Hook(0x59C440, PlayNoteMappedSoundAliases_Stub, HOOK_JUMP).install()->quick();
-
+    Utils::Hook(0x1400C7BC8, Rumble_PlayNoteMappedSoundAliases_Stub, HOOK_JUMP).install()->quick();
 
     // CG_Turret_UpdateBarrelSpinRumble
-    Utils::Hook(0x5861B8, CG_Turret_UpdateBarrelSpinRumble, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1400D5365, CG_Turret_UpdateBarrelSpinRumble, HOOK_CALL).install()->quick();
 
     Events::OnDvarInit([]() {
       InitDvars();
       });
 
     // Frame rumble update
-    Utils::Hook(0x47E035, SCR_UpdateRumble, HOOK_CALL).install()->quick();
-    Utils::Hook(0x486BB6, CG_UpdateEntInfo_Hk, HOOK_CALL).install()->quick();
-
+    Utils::Hook(0x1401F4440, SCR_UpdateRumble, HOOK_CALL).install()->quick();
+    // Note that x64 inlines the entity sounds into CG_UpdateEntInfo(), which
+    // on x86 come after it, so we now update the rumbles after both. That
+    // shouldn't make any difference you could feel, but it's worth knowing
+    // if the timing ever seems off.
+    //
+    Utils::Hook(0x1400B847D, CG_UpdateEntInfo_Hk, HOOK_CALL).install()->quick();
 
     // rumble loading
-    Utils::Hook(0x43E1F8, BG_GetWeaponDef_RegisterRumble_Hk, HOOK_CALL).install()->quick();
-    Utils::Hook(0x4E37D3, CG_RegisterGraphics_Hk, HOOK_CALL).install()->quick();
+    Utils::Hook(0x14016CD29, BG_GetWeaponDef_RegisterRumble_Hk, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1400D6B7C, CG_RegisterGraphics_Hk, HOOK_CALL).install()->quick();
 
     // CG_PlayRumble_f
     Command::Add("playrumble", [](const Command::Params* params) {
@@ -1458,4 +1516,14 @@ namespace Components
 
   }
 
+}
+
+void Rumble_PlayNoteMappedRumbleAliases(int localClientNum, const char* noteName, Game::WeaponDef* weapDef)
+{
+  Components::Rumble::PlayNoteMappedRumbleAliases(localClientNum, noteName, weapDef);
+}
+
+void Rumble_MeleeRumble_Hook(Game::gentity_s* targetEntity, Game::WeaponDef* weaponDef)
+{
+  Components::Rumble::MeleeRumble_Hook(targetEntity, weaponDef);
 }

@@ -14,6 +14,10 @@ namespace Components
     static std::unordered_map<std::int32_t, serverCommandHandler> Commands;
 
     static bool OnServerCommand();
-    static void CG_DeployServerCommand_Stub();
+
+    static bool CG_IsGameServerCommand(char id);
+
+    static void CG_DeployServerCommand_Hk(int localClientNum);
+    static void (*CG_DeployServerCommand_Original)(int localClientNum);
   };
 }

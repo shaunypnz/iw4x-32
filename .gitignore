@@ -155,86 +155,51 @@ sentry.bash
 ### Visual Studio Code
 .vscode/
 
-### Generated headers
-version.h
+### Generated header
 version.hpp
-
+### Run evidence
+# build/test logs and per-run scratch - local to a machine, never part of the project
+task-runs/
+runs/
+_scratch/
+### Task scratch
+# a clone or probe folder a run made in its own worktree: tracked, it is a gitlink with no .gitmodules URL,
+# and the fork build's first step (git submodule update --init) dies on it - upd/pr-86 cost a landing that way
+scratch/
+### Round scratch
+# a task round's own working folder (a fast compile loop, a probe's output, a staged diff). It holds
+# absolute paths of the machine it was made on, so it must never reach a commit - the privacy check on
+# a pushed branch reads them, and a symlink's target is a path. `_scratch` and `scratch` above cover
+# the two plain names; this covers every `_scratch_<name>` a round invents.
+_scratch*/
+# kit_test.sh leaves its test trees under .scratch/ on purpose; same reason - they hold this machine's paths.
+.scratch/
+iw4x32/vkrender/tools/__pycache__/
 __pycache__/
 *.pyc
+### IW4x-32: the script engine crates (iw4x32/rust/gsc/*) are source, not run junk.
+# A $GIT_DIR/info/exclude on some machines lists an old symlink copy of every file
+# under these folders (one round left them as symlinks). These negations outrank
+# that local file, so the real files stay visible to git in every checkout.
+# target/ stays ignored: each crate's own .gitignore (deeper = higher priority) hides it.
+!iw4x32/rust/gsc/**
 
-# working scratch: build logs, kit/updater test trees, probe dumps (they hold machine paths - never commit)
-.scratch/
-scratch/
-# task-run artefacts: live-test console logs, ladder outputs, build logs. Console logs carry the test
-# box's machine paths, so nothing in here may ever reach GitHub (git-privacy-check refuses the push).
-task-runs/
+### IW4x-32: a crate build folder under the script engine crates: the negation above
+# un-ignores everything under iw4x32/rust/gsc, and a crate whose own .gitignore is a
+# stale symlink would otherwise commit its whole target tree.
+iw4x32/rust/gsc/*/target/
 
-# IW4x-32: the Vulkan C headers the backend compiles against are TRACKED (2026-12-05). They were published once
-# already - 50c4721ff, "a clean checkout of v2.28-r5318 did not build" - and this branch's own round then deleted
-# them (b68606292: these 33 files plus deps/premake/vulkan.lua, sdl2.lua and two more, 37 in all) because the line
-# below said they were machine-local. A deleted dependency travels a merge exactly like an added one, so every
-# merged tree lost the headers and CHECK 2 stopped at its own gate: `check_dep_paths: deps deps/vulkan: 1 file(s) a
-# project reads are missing, first deps/vulkan/include (iw4x.vcxproj)` - three merge rounds, while the worktree kept
-# answering pass on symlinks into a seed folder outside the repo (and this clone's info/exclude hid all 37 from
-# `git status`). Restored from the destination, byte for byte. The blanket rule is gone because it is the instrument
-# that made that deletion invisible; the narrower one keeps its original job - a stray seed drop or a hard-linked
-# game copy in this folder must never be stageable. iw4x32/tools/fetch_vulkan_headers.py stays the pin (version, URL,
-# SHA-256) and CI still runs it; on a matching tree it verifies and writes nothing.
-/deps/vulkan/*
-!/deps/vulkan/include
-!/deps/vulkan/LICENSE.md
-!/deps/vulkan/LICENSES
-
-# Private diagnostic evidence must never enter a source commit. Every such folder at the repo root is named
-# `_scratch*`, so one glob covers them all (2026-11-19, measured): a native CHECK planted its bad-case captures in
-# `_scratch_van_bad/`, 48 files whose console lines carry the test box's own machine paths, and git-privacy-check
-# refused the push. A per-file entry in the clone's .git/info/exclude hides them on one machine only - a fresh
-# worktree (the merge check) stages them again, so the rule belongs in the ignore file that travels.
-/_scratch*/
-
-# IW4x-32: the live native CHECK stages a copy of the table set into the native tree so it ships with the
-# tree to the test host (the judge on that box grades the run against its own copy). A copy of a file the
-# repo already tracks - it never belongs in a commit.
-/iw4x32/native/tests/.live_local_tables.json
-
-# IW4x-32 (2026-11-18, measured): a scratch run folder here holds a HARD-LINKED COPY OF THE WHOLE GAME - fastfiles,
-# movies, the official exes - and one `git add -A` swept 1440 of those files into a commit before it was stopped.
-# iw4x32/native/.gitignore (a `*` for the private native tree) covers it once that file is readable; this line names
-# the scratch tree in the repo's own ignore file too, so a game copy can never become stageable again.
-/iw4x32/native/_scratch_wide/
-
-# IW4x-32 (2026-11-19, measured): the private native tree's own ignore file (iw4x32/native/.gitignore, a `*` over
-# everything under it) reaches a worktree as a SYMLINK, and git never follows a symlinked .gitignore - it warns
-# "Too many levels of symbolic links" on every command and applies nothing, so every path under iw4x32/native/
-# (its build output, its game copies, the loader binary) was kept out of the index only by machine-local excludes.
-# The worktree copy has to be a real file for that `*` to answer; these lines cover the same ground from here.
-#
-# IW4x-32 (2026-11-22, merge round, measured): that blanket line hid more than the junk - it hid the four files the
-# phase-h CHECK owns, and an ignored file cannot travel a branch, so the queue's merge worktree had no
-# iw4x32/native/tests/host64_pe_map.sh to run (exit 127, CHECK fails on the merged tree). Same protection, one level
-# narrower: everything at the top of the native tree stays out (build output, game copies, scratch trees), its src/
-# and tests/ folders stay out as well - every entry in them reaches a worktree as a symlink into the private tree and
-# a committed link is a machine path - and only the four files this task wrote are named back in. They are private
-# loader scaffolding, marked PRIVATE at the top of each: the queue's privatize() moves them into the private dir (and
-# records them in its manifest, which is what links them into every later worktree), so the public branch never
-# carries them. What the old line broke was the trip between the two: a branch that cannot hold the CHECK cannot be
-# checked on a merged tree at all.
-#
-# IW4x-32 (2026-11-23, merge round 3, measured): those four names stay uncommitted - host64_pe.c carries
-# "PRIVATE - not for publication" in its own header, and a merged tree does not need them from git: it is handed the
-# native files this run's private-snapshot manifest names (884 of them here: the Makefile, pe.h, both host64 sources,
-# gen_pe_fixture.py, host64_pe_map.sh), which is what makes the CHECK runnable there. What that manifest does NOT
-# carry is a file NEW to the native tree, and that is the trap: the pass that put the 32-bit transfer in its own
-# src/host64_call.S left the merged build at "No rule to make target 'src/host64_call.S'", and the CHECK then graded
-# leftovers. So the transfer is assembler text inside the one PE source the manifest does carry, tests/host64_pe_map.sh
-# grades that rule (it refuses a rule naming a second PE source or a missing one), and anything the CHECK needs from a
-# real image is read off a tracked file of this repo, never off a private-only path.
-/iw4x32/native/*
-!/iw4x32/native/src
-!/iw4x32/native/tests
-/iw4x32/native/src/*
-/iw4x32/native/tests/*
-!/iw4x32/native/src/host64_map.c
-!/iw4x32/native/src/host64_pe.c
-!/iw4x32/native/tests/host64_pe_map.sh
-!/iw4x32/native/tests/gen_pe_fixture.py
+### IW4x-32: the anti-cheat crates (iw4x32/rust/anticheat, iw4x32/rust/acffi) are source like
+# the bots crate. The same stale info/exclude listed every one of their files (a round left
+# them as symlinks to the shared copy), so the crate never reached a commit and every CHECK
+# read a tree this branch did not carry. The negations outrank that local file; each crate's
+# own .gitignore (/target, deeper = higher priority) keeps its build folder out.
+!iw4x32/rust/anticheat/**
+!iw4x32/rust/acffi/**
+### IW4x-32: every Rust target/ dir under iw4x32/rust stays out of the branch: the
+# negation above un-ignores everything under iw4x32/rust/gsc, a crate .gitignore
+# reached through a symlink chain may not be readable (ELOOP in some checkouts),
+# and $GIT_DIR/info/exclude lists only old exact paths. The .d/.json files under
+# target/ quote this machine's absolute paths - staging them fails
+# git-privacy-check (2026-12-30).
+iw4x32/rust/**/target/

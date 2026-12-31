@@ -11,10 +11,9 @@ namespace Components
   float RemoteControl::DeflectionPitch = 0.0f;
   int RemoteControl::LastTime = 0;
 
-  constexpr auto CL_GetMouseMovementWithSensitivity = 0x5A6170;
-  constexpr auto mouseFrameTime = 0xB2BB58u;
-  constexpr auto m_yaw = 0xA7FE78u;
-  constexpr auto m_pitch = 0xA7FE80u;
+  constexpr auto mouseFrameTime = 0x140D02F14u;
+  constexpr auto m_yaw = 0x140D02EC8u;
+  constexpr auto m_pitch = 0x140D02EC0u;
   constexpr auto sessionGap = 250;
   constexpr auto referenceFrameRate = 85.0f;
   constexpr auto deflectionResponseSeconds = 0.07f;
@@ -22,7 +21,7 @@ namespace Components
   constexpr auto deflectionSettle = 0.0005f;
   constexpr auto maxFrameSeconds = 0.1f;
 
-  float RemoteControl::DeflectionLimit(unsigned int dvarAddress)
+  float RemoteControl::DeflectionLimit(uintptr_t dvarAddress)
   {
     const auto* var = *reinterpret_cast<Game::dvar_t**>(dvarAddress);
     if (!var)
@@ -245,38 +244,14 @@ namespace Components
     Steer(pitch, DeflectionLimit(m_pitch), PendingPitch, DeflectionPitch, referenceSeconds, step, elapsedSeconds);
   }
 
-  __declspec(naked) void RemoteControl::CL_GetMouseMovementWithSensitivity_Stub()
+  // Note that on x86 CL_GetMouseMovementWithSensitivity() takes the client in
+  // esi, which takes a stub. x64 just passes it as the first argument.
+  //
+  void RemoteControl::CL_GetMouseMovementWithSensitivity_Hk(void* cl, float* yaw, float* pitch)
   {
-    __asm
-    {
-      // This looks a little odd with the same offset twice. On entry the
-      // original arguments are at [esp + 4] and [esp + 8]. Push the second
-      // one first and the first one moves to [esp + 8], hence the repeat.
-      //
-      push [esp + 0x8]
-      push [esp + 0x8]
-      call CL_GetMouseMovementWithSensitivity
-      add esp, 0x8
+    Utils::Hook::Call<void(void*, float*, float*)>(0x1400F6C60)(cl, yaw, pitch);
 
-      // Now we have the exact values the original call would have produced.
-      // Save the registers before making our extra C++ call since the code
-      // around this call site knows nothing about it.
-      //
-      pushad
-
-      // And, yes, the offsets move again after each push. PUSHAD accounts
-      // for the first 0x20 bytes, then pushing pitch moves yaw by another
-      // word.
-      //
-      push [esp + 0x20 + 0x8]
-      push [esp + 0x24 + 0x4]
-      call ScaleMouseMovement
-      add esp, 0x8
-
-      popad
-
-      ret
-    }
+    ScaleMouseMovement(yaw, pitch);
   }
 
   RemoteControl::RemoteControl()
@@ -289,7 +264,7 @@ namespace Components
     // not have this problem. So hook the one call made by
     // CL_RemoteControlMove and leave the ordinary path alone.
     //
-    Utils::Hook(0x5A6C5D, CL_GetMouseMovementWithSensitivity_Stub, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1400F7459, CL_GetMouseMovementWithSensitivity_Hk, HOOK_CALL).install()->quick();
 
     Events::OnDvarInit([]
     {

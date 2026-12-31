@@ -1,0 +1,7219 @@
+{
+ "file": "vulkan_boundary.json",
+ "generated_by": "iw4x32/tools/scan_d3d9_boundary.py (pe_vtable_scan.py decodes the exe)",
+ "schema": 2,
+ "source": {
+  "file": "iw4x.exe",
+  "note": "pristine upstream iw4x.exe, image base 0x400000 - the same reference build iw4x32/reference/engine_patches.json describes",
+  "md5": "9c42ffa4f7aefd08fd501b40f5e41eab",
+  "image_base": "0x00400000"
+ },
+ "notes": [
+  "what the stock iw4x.exe renderer asks of Direct3D 9, and the Vulkan call that answers it: the contract a native Vulkan backend (no D3D9 device, no DXVK, no translation layer) has to satisfy.",
+  "iw4x.exe imports exactly ONE d3d9 function (Direct3DCreate9). Every other entry is a COM vtable call through an IDirect3D9 / IDirect3DDevice9 / IDirect3DSwapChain9 pointer the exe keeps, which is why the native loader intercepts by vtable slot today (iw4x32/native/src/d3d9_proxy.c).",
+  "the exe holds the device twice: the device CreateDevice returned, and the engine's own device wrapper object that the per-draw calls run on. Both are laid out like IDirect3DDevice9 and both are listed under objects.",
+  "an entry is written only where the scan PROVED the call. evidence.how says how: 'object-global' means the object pointer was followed from one of the listed globals; 'same-function-same-shape' means the object came out of a struct field the pass could not follow, and the call is claimed on the strength of the vtable slot, the pushed argument shape, and a proven device call in the same function.",
+  "d3d9_addr is one representative CALL SITE, not the only one - evidence.call_sites lists them all. An interceptor that patches the object's vtable needs no address at all: the slot number is the same at every site. The addresses prove the call exists and show which engine functions make it.",
+  "the addresses belong to ONE reference build: regenerate this file after an upstream sync and run --verify before trusting it.",
+  "vtable slot numbers are the declaration order of d3d9.h with IUnknown included (the layout DXVK and our loader use), pinned against the slot enum in iw4x32/native/src/d3d9_proxy.c."
+ ],
+ "fields": {
+  "d3d9_addr": "hex address of one call site of this method in the reference exe - the place a generator pins the boundary at for this build",
+  "d3d9_api": "the method's C++ signature as the engine calls it",
+  "d3d9_interface": "IDirect3D9 / IDirect3DDevice9 / IDirect3DSwapChain9 / IDirect3DQuery9 / import",
+  "d3d9_slot": "vtable index (IUnknown included); byte offset = d3d9_vtable_offset = slot * 4",
+  "d3d9_method": "method name",
+  "boundary_group": "device-creation / adapter-probe / surface-setup / resource-allocation / shaders / state / draw / present / device-loss / cleanup / not-renderer",
+  "intercept": "per-call = the Vulkan backend answers this call as it arrives; absorb = no one-to-one Vulkan call, it becomes pipeline / descriptor / attachment state; precompute = answered once while the backend sets up; unused = never called",
+  "vk_equiv": "the Vulkan call (or state) that answers it",
+  "evidence": "how the call was found, every call site of it, the functions that make it, the object globals it runs on, and the argument shape seen at the first site",
+  "notes": "what the engine uses the call for"
+ },
+ "interfaces": {
+  "IDirect3D9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "RegisterSoftwareDevice",
+     "signature": " RegisterSoftwareDevice(void* pInitializeFunction)",
+     "argc": 1
+    },
+    "4": {
+     "method": "GetAdapterCount",
+     "signature": "UINT GetAdapterCount()",
+     "argc": 0
+    },
+    "5": {
+     "method": "GetAdapterIdentifier",
+     "signature": " GetAdapterIdentifier(UINT Adapter, DWORD Flags, D3DADAPTER_IDENTIFIER9* pIdentifier)",
+     "argc": 3
+    },
+    "6": {
+     "method": "GetAdapterModeCount",
+     "signature": "UINT GetAdapterModeCount(UINT Adapter, D3DFORMAT Format)",
+     "argc": 2
+    },
+    "7": {
+     "method": "EnumAdapterModes",
+     "signature": " EnumAdapterModes(UINT Adapter, D3DFORMAT Format, UINT Mode, D3DDISPLAYMODE* pMode)",
+     "argc": 4
+    },
+    "8": {
+     "method": "GetAdapterDisplayMode",
+     "signature": " GetAdapterDisplayMode(UINT Adapter, D3DDISPLAYMODE* pMode)",
+     "argc": 2
+    },
+    "9": {
+     "method": "CheckDeviceType",
+     "signature": " CheckDeviceType(UINT Adapter, D3DDEVTYPE DevType, D3DFORMAT AdapterFormat, D3DFORMAT BackBufferFormat, BOOL bWindowed)",
+     "argc": 5
+    },
+    "10": {
+     "method": "CheckDeviceFormat",
+     "signature": " CheckDeviceFormat(UINT Adapter, D3DDEVTYPE DeviceType, D3DFORMAT AdapterFormat, DWORD Usage, D3DRESOURCETYPE RType, D3DFORMAT CheckFormat)",
+     "argc": 6
+    },
+    "11": {
+     "method": "CheckDeviceMultiSampleType",
+     "signature": " CheckDeviceMultiSampleType(UINT Adapter, D3DDEVTYPE DeviceType, D3DFORMAT SurfaceFormat, BOOL Windowed, D3DMULTISAMPLE_TYPE MultiSampleType, DWORD* pQualityLevels)",
+     "argc": 6
+    },
+    "12": {
+     "method": "CheckDepthStencilMatch",
+     "signature": " CheckDepthStencilMatch(UINT Adapter, D3DDEVTYPE DeviceType, D3DFORMAT AdapterFormat, D3DFORMAT RenderTargetFormat, D3DFORMAT DepthStencilFormat)",
+     "argc": 5
+    },
+    "13": {
+     "method": "CheckDeviceFormatConversion",
+     "signature": " CheckDeviceFormatConversion(UINT Adapter, D3DDEVTYPE DeviceType, D3DFORMAT SourceFormat, D3DFORMAT TargetFormat)",
+     "argc": 4
+    },
+    "14": {
+     "method": "GetDeviceCaps",
+     "signature": " GetDeviceCaps(UINT Adapter, D3DDEVTYPE DeviceType, D3DCAPS9* pCaps)",
+     "argc": 3
+    },
+    "15": {
+     "method": "GetAdapterMonitor",
+     "signature": "HMONITOR GetAdapterMonitor(UINT Adapter)",
+     "argc": 1
+    },
+    "16": {
+     "method": "CreateDevice",
+     "signature": " CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, HWND hFocusWindow, DWORD BehaviorFlags, D3DPRESENT_PARAMETERS* pPresentationParameters, IDirect3DDevice9** ppReturnedDeviceInterface)",
+     "argc": 6
+    }
+   },
+   "vtable_slots": 17,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DDevice9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "TestCooperativeLevel",
+     "signature": " TestCooperativeLevel()",
+     "argc": 0
+    },
+    "4": {
+     "method": "GetAvailableTextureMem",
+     "signature": "UINT GetAvailableTextureMem()",
+     "argc": 0
+    },
+    "5": {
+     "method": "EvictManagedResources",
+     "signature": " EvictManagedResources()",
+     "argc": 0
+    },
+    "6": {
+     "method": "GetDirect3D",
+     "signature": " GetDirect3D(IDirect3D9** ppD3D9)",
+     "argc": 1
+    },
+    "7": {
+     "method": "GetDeviceCaps",
+     "signature": " GetDeviceCaps(D3DCAPS9* pCaps)",
+     "argc": 1
+    },
+    "8": {
+     "method": "GetDisplayMode",
+     "signature": " GetDisplayMode(UINT iSwapChain, D3DDISPLAYMODE* pMode)",
+     "argc": 2
+    },
+    "9": {
+     "method": "GetCreationParameters",
+     "signature": " GetCreationParameters(D3DDEVICE_CREATION_PARAMETERS *pParameters)",
+     "argc": 1
+    },
+    "10": {
+     "method": "SetCursorProperties",
+     "signature": " SetCursorProperties(UINT XHotSpot, UINT YHotSpot, IDirect3DSurface9* pCursorBitmap)",
+     "argc": 3
+    },
+    "11": {
+     "method": "SetCursorPosition",
+     "signature": "void SetCursorPosition(int X, int Y, DWORD Flags)",
+     "argc": 3
+    },
+    "12": {
+     "method": "ShowCursor",
+     "signature": "BOOL ShowCursor(BOOL bShow)",
+     "argc": 1
+    },
+    "13": {
+     "method": "CreateAdditionalSwapChain",
+     "signature": " CreateAdditionalSwapChain(D3DPRESENT_PARAMETERS* pPresentationParameters, IDirect3DSwapChain9** pSwapChain)",
+     "argc": 2
+    },
+    "14": {
+     "method": "GetSwapChain",
+     "signature": " GetSwapChain(UINT iSwapChain, IDirect3DSwapChain9** pSwapChain)",
+     "argc": 2
+    },
+    "15": {
+     "method": "GetNumberOfSwapChains",
+     "signature": "UINT GetNumberOfSwapChains()",
+     "argc": 0
+    },
+    "16": {
+     "method": "Reset",
+     "signature": " Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)",
+     "argc": 1
+    },
+    "17": {
+     "method": "Present",
+     "signature": " Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, HWND hDestWindowOverride, CONST RGNDATA* pDirtyRegion)",
+     "argc": 4
+    },
+    "18": {
+     "method": "GetBackBuffer",
+     "signature": " GetBackBuffer(UINT iSwapChain, UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer)",
+     "argc": 4
+    },
+    "19": {
+     "method": "GetRasterStatus",
+     "signature": " GetRasterStatus(UINT iSwapChain, D3DRASTER_STATUS* pRasterStatus)",
+     "argc": 2
+    },
+    "20": {
+     "method": "SetDialogBoxMode",
+     "signature": " SetDialogBoxMode(BOOL bEnableDialogs)",
+     "argc": 1
+    },
+    "21": {
+     "method": "SetGammaRamp",
+     "signature": "void SetGammaRamp(UINT iSwapChain, DWORD Flags, CONST D3DGAMMARAMP* pRamp)",
+     "argc": 3
+    },
+    "22": {
+     "method": "GetGammaRamp",
+     "signature": "void GetGammaRamp(UINT iSwapChain, D3DGAMMARAMP* pRamp)",
+     "argc": 2
+    },
+    "23": {
+     "method": "CreateTexture",
+     "signature": " CreateTexture(UINT Width, UINT Height, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DTexture9** ppTexture, HANDLE* pSharedHandle)",
+     "argc": 8
+    },
+    "24": {
+     "method": "CreateVolumeTexture",
+     "signature": " CreateVolumeTexture(UINT Width, UINT Height, UINT Depth, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DVolumeTexture9** ppVolumeTexture, HANDLE* pSharedHandle)",
+     "argc": 9
+    },
+    "25": {
+     "method": "CreateCubeTexture",
+     "signature": " CreateCubeTexture(UINT EdgeLength, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DCubeTexture9** ppCubeTexture, HANDLE* pSharedHandle)",
+     "argc": 7
+    },
+    "26": {
+     "method": "CreateVertexBuffer",
+     "signature": " CreateVertexBuffer(UINT Length, DWORD Usage, DWORD FVF, D3DPOOL Pool, IDirect3DVertexBuffer9** ppVertexBuffer, HANDLE* pSharedHandle)",
+     "argc": 6
+    },
+    "27": {
+     "method": "CreateIndexBuffer",
+     "signature": " CreateIndexBuffer(UINT Length, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DIndexBuffer9** ppIndexBuffer, HANDLE* pSharedHandle)",
+     "argc": 6
+    },
+    "28": {
+     "method": "CreateRenderTarget",
+     "signature": " CreateRenderTarget(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, BOOL Lockable, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle)",
+     "argc": 8
+    },
+    "29": {
+     "method": "CreateDepthStencilSurface",
+     "signature": " CreateDepthStencilSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, BOOL Discard, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle)",
+     "argc": 8
+    },
+    "30": {
+     "method": "UpdateSurface",
+     "signature": " UpdateSurface(IDirect3DSurface9* pSourceSurface, CONST RECT* pSourceRect, IDirect3DSurface9* pDestinationSurface, CONST POINT* pDestPoint)",
+     "argc": 4
+    },
+    "31": {
+     "method": "UpdateTexture",
+     "signature": " UpdateTexture(IDirect3DBaseTexture9* pSourceTexture, IDirect3DBaseTexture9* pDestinationTexture)",
+     "argc": 2
+    },
+    "32": {
+     "method": "GetRenderTargetData",
+     "signature": " GetRenderTargetData(IDirect3DSurface9* pRenderTarget, IDirect3DSurface9* pDestSurface)",
+     "argc": 2
+    },
+    "33": {
+     "method": "GetFrontBufferData",
+     "signature": " GetFrontBufferData(UINT iSwapChain, IDirect3DSurface9* pDestSurface)",
+     "argc": 2
+    },
+    "34": {
+     "method": "StretchRect",
+     "signature": " StretchRect(IDirect3DSurface9* pSourceSurface, CONST RECT* pSourceRect, IDirect3DSurface9* pDestSurface, CONST RECT* pDestRect, D3DTEXTUREFILTERTYPE Filter)",
+     "argc": 5
+    },
+    "35": {
+     "method": "ColorFill",
+     "signature": " ColorFill(IDirect3DSurface9* pSurface, CONST RECT* pRect, D3DCOLOR color)",
+     "argc": 3
+    },
+    "36": {
+     "method": "CreateOffscreenPlainSurface",
+     "signature": " CreateOffscreenPlainSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DPOOL Pool, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle)",
+     "argc": 6
+    },
+    "37": {
+     "method": "SetRenderTarget",
+     "signature": " SetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9* pRenderTarget)",
+     "argc": 2
+    },
+    "38": {
+     "method": "GetRenderTarget",
+     "signature": " GetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9** ppRenderTarget)",
+     "argc": 2
+    },
+    "39": {
+     "method": "SetDepthStencilSurface",
+     "signature": " SetDepthStencilSurface(IDirect3DSurface9* pNewZStencil)",
+     "argc": 1
+    },
+    "40": {
+     "method": "GetDepthStencilSurface",
+     "signature": " GetDepthStencilSurface(IDirect3DSurface9** ppZStencilSurface)",
+     "argc": 1
+    },
+    "41": {
+     "method": "BeginScene",
+     "signature": " BeginScene()",
+     "argc": 0
+    },
+    "42": {
+     "method": "EndScene",
+     "signature": " EndScene()",
+     "argc": 0
+    },
+    "43": {
+     "method": "Clear",
+     "signature": " Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3DCOLOR Color, float Z, DWORD Stencil)",
+     "argc": 6
+    },
+    "44": {
+     "method": "SetTransform",
+     "signature": " SetTransform(D3DTRANSFORMSTATETYPE State, CONST D3DMATRIX* pMatrix)",
+     "argc": 2
+    },
+    "45": {
+     "method": "GetTransform",
+     "signature": " GetTransform(D3DTRANSFORMSTATETYPE State, D3DMATRIX* pMatrix)",
+     "argc": 2
+    },
+    "46": {
+     "method": "MultiplyTransform",
+     "signature": " MultiplyTransform(D3DTRANSFORMSTATETYPE, CONST D3DMATRIX*)",
+     "argc": 2
+    },
+    "47": {
+     "method": "SetViewport",
+     "signature": " SetViewport(CONST D3DVIEWPORT9* pViewport)",
+     "argc": 1
+    },
+    "48": {
+     "method": "GetViewport",
+     "signature": " GetViewport(D3DVIEWPORT9* pViewport)",
+     "argc": 1
+    },
+    "49": {
+     "method": "SetMaterial",
+     "signature": " SetMaterial(CONST D3DMATERIAL9* pMaterial)",
+     "argc": 1
+    },
+    "50": {
+     "method": "GetMaterial",
+     "signature": " GetMaterial(D3DMATERIAL9* pMaterial)",
+     "argc": 1
+    },
+    "51": {
+     "method": "SetLight",
+     "signature": " SetLight(DWORD Index, CONST D3DLIGHT9*)",
+     "argc": 2
+    },
+    "52": {
+     "method": "GetLight",
+     "signature": " GetLight(DWORD Index, D3DLIGHT9*)",
+     "argc": 2
+    },
+    "53": {
+     "method": "LightEnable",
+     "signature": " LightEnable(DWORD Index, BOOL Enable)",
+     "argc": 2
+    },
+    "54": {
+     "method": "GetLightEnable",
+     "signature": " GetLightEnable(DWORD Index, BOOL* pEnable)",
+     "argc": 2
+    },
+    "55": {
+     "method": "SetClipPlane",
+     "signature": " SetClipPlane(DWORD Index, CONST float* pPlane)",
+     "argc": 2
+    },
+    "56": {
+     "method": "GetClipPlane",
+     "signature": " GetClipPlane(DWORD Index, float* pPlane)",
+     "argc": 2
+    },
+    "57": {
+     "method": "SetRenderState",
+     "signature": " SetRenderState(D3DRENDERSTATETYPE State, DWORD Value)",
+     "argc": 2
+    },
+    "58": {
+     "method": "GetRenderState",
+     "signature": " GetRenderState(D3DRENDERSTATETYPE State, DWORD* pValue)",
+     "argc": 2
+    },
+    "59": {
+     "method": "CreateStateBlock",
+     "signature": " CreateStateBlock(D3DSTATEBLOCKTYPE Type, IDirect3DStateBlock9** ppSB)",
+     "argc": 2
+    },
+    "60": {
+     "method": "BeginStateBlock",
+     "signature": " BeginStateBlock()",
+     "argc": 0
+    },
+    "61": {
+     "method": "EndStateBlock",
+     "signature": " EndStateBlock(IDirect3DStateBlock9** ppSB)",
+     "argc": 1
+    },
+    "62": {
+     "method": "SetClipStatus",
+     "signature": " SetClipStatus(CONST D3DCLIPSTATUS9* pClipStatus)",
+     "argc": 1
+    },
+    "63": {
+     "method": "GetClipStatus",
+     "signature": " GetClipStatus(D3DCLIPSTATUS9* pClipStatus)",
+     "argc": 1
+    },
+    "64": {
+     "method": "GetTexture",
+     "signature": " GetTexture(DWORD Stage, IDirect3DBaseTexture9** ppTexture)",
+     "argc": 2
+    },
+    "65": {
+     "method": "SetTexture",
+     "signature": " SetTexture(DWORD Stage, IDirect3DBaseTexture9* pTexture)",
+     "argc": 2
+    },
+    "66": {
+     "method": "GetTextureStageState",
+     "signature": " GetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD* pValue)",
+     "argc": 3
+    },
+    "67": {
+     "method": "SetTextureStageState",
+     "signature": " SetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD Value)",
+     "argc": 3
+    },
+    "68": {
+     "method": "GetSamplerState",
+     "signature": " GetSamplerState(DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD* pValue)",
+     "argc": 3
+    },
+    "69": {
+     "method": "SetSamplerState",
+     "signature": " SetSamplerState(DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD Value)",
+     "argc": 3
+    },
+    "70": {
+     "method": "ValidateDevice",
+     "signature": " ValidateDevice(DWORD* pNumPasses)",
+     "argc": 1
+    },
+    "71": {
+     "method": "SetPaletteEntries",
+     "signature": " SetPaletteEntries(UINT PaletteNumber, CONST PALETTEENTRY* pEntries)",
+     "argc": 2
+    },
+    "72": {
+     "method": "GetPaletteEntries",
+     "signature": " GetPaletteEntries(UINT PaletteNumber, PALETTEENTRY* pEntries)",
+     "argc": 2
+    },
+    "73": {
+     "method": "SetCurrentTexturePalette",
+     "signature": " SetCurrentTexturePalette(UINT PaletteNumber)",
+     "argc": 1
+    },
+    "74": {
+     "method": "GetCurrentTexturePalette",
+     "signature": " GetCurrentTexturePalette(UINT *PaletteNumber)",
+     "argc": 1
+    },
+    "75": {
+     "method": "SetScissorRect",
+     "signature": " SetScissorRect(CONST RECT* pRect)",
+     "argc": 1
+    },
+    "76": {
+     "method": "GetScissorRect",
+     "signature": " GetScissorRect(RECT* pRect)",
+     "argc": 1
+    },
+    "77": {
+     "method": "SetSoftwareVertexProcessing",
+     "signature": " SetSoftwareVertexProcessing(BOOL bSoftware)",
+     "argc": 1
+    },
+    "78": {
+     "method": "GetSoftwareVertexProcessing",
+     "signature": "BOOL GetSoftwareVertexProcessing()",
+     "argc": 0
+    },
+    "79": {
+     "method": "SetNPatchMode",
+     "signature": " SetNPatchMode(float nSegments)",
+     "argc": 1
+    },
+    "80": {
+     "method": "GetNPatchMode",
+     "signature": "float GetNPatchMode()",
+     "argc": 0
+    },
+    "81": {
+     "method": "DrawPrimitive",
+     "signature": " DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount)",
+     "argc": 3
+    },
+    "82": {
+     "method": "DrawIndexedPrimitive",
+     "signature": " DrawIndexedPrimitive(D3DPRIMITIVETYPE, INT BaseVertexIndex, UINT MinVertexIndex, UINT NumVertices, UINT startIndex, UINT primCount)",
+     "argc": 6
+    },
+    "83": {
+     "method": "DrawPrimitiveUP",
+     "signature": " DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT PrimitiveCount, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride)",
+     "argc": 4
+    },
+    "84": {
+     "method": "DrawIndexedPrimitiveUP",
+     "signature": " DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT MinVertexIndex, UINT NumVertices, UINT PrimitiveCount, CONST void* pIndexData, D3DFORMAT IndexDataFormat, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride)",
+     "argc": 8
+    },
+    "85": {
+     "method": "ProcessVertices",
+     "signature": " ProcessVertices(UINT SrcStartIndex, UINT DestIndex, UINT VertexCount, IDirect3DVertexBuffer9* pDestBuffer, IDirect3DVertexDeclaration9* pVertexDecl, DWORD Flags)",
+     "argc": 6
+    },
+    "86": {
+     "method": "CreateVertexDeclaration",
+     "signature": " CreateVertexDeclaration(CONST D3DVERTEXELEMENT9* pVertexElements, IDirect3DVertexDeclaration9** ppDecl)",
+     "argc": 2
+    },
+    "87": {
+     "method": "SetVertexDeclaration",
+     "signature": " SetVertexDeclaration(IDirect3DVertexDeclaration9* pDecl)",
+     "argc": 1
+    },
+    "88": {
+     "method": "GetVertexDeclaration",
+     "signature": " GetVertexDeclaration(IDirect3DVertexDeclaration9** ppDecl)",
+     "argc": 1
+    },
+    "89": {
+     "method": "SetFVF",
+     "signature": " SetFVF(DWORD FVF)",
+     "argc": 1
+    },
+    "90": {
+     "method": "GetFVF",
+     "signature": " GetFVF(DWORD* pFVF)",
+     "argc": 1
+    },
+    "91": {
+     "method": "CreateVertexShader",
+     "signature": " CreateVertexShader(CONST DWORD* pFunction, IDirect3DVertexShader9** ppShader)",
+     "argc": 2
+    },
+    "92": {
+     "method": "SetVertexShader",
+     "signature": " SetVertexShader(IDirect3DVertexShader9* pShader)",
+     "argc": 1
+    },
+    "93": {
+     "method": "GetVertexShader",
+     "signature": " GetVertexShader(IDirect3DVertexShader9** ppShader)",
+     "argc": 1
+    },
+    "94": {
+     "method": "SetVertexShaderConstantF",
+     "signature": " SetVertexShaderConstantF(UINT StartRegister, CONST float* pConstantData, UINT Vector4fCount)",
+     "argc": 3
+    },
+    "95": {
+     "method": "GetVertexShaderConstantF",
+     "signature": " GetVertexShaderConstantF(UINT StartRegister, float* pConstantData, UINT Vector4fCount)",
+     "argc": 3
+    },
+    "96": {
+     "method": "SetVertexShaderConstantI",
+     "signature": " SetVertexShaderConstantI(UINT StartRegister, CONST int* pConstantData, UINT Vector4iCount)",
+     "argc": 3
+    },
+    "97": {
+     "method": "GetVertexShaderConstantI",
+     "signature": " GetVertexShaderConstantI(UINT StartRegister, int* pConstantData, UINT Vector4iCount)",
+     "argc": 3
+    },
+    "98": {
+     "method": "SetVertexShaderConstantB",
+     "signature": " SetVertexShaderConstantB(UINT StartRegister, CONST BOOL* pConstantData, UINT BoolCount)",
+     "argc": 3
+    },
+    "99": {
+     "method": "GetVertexShaderConstantB",
+     "signature": " GetVertexShaderConstantB(UINT StartRegister, BOOL* pConstantData, UINT BoolCount)",
+     "argc": 3
+    },
+    "100": {
+     "method": "SetStreamSource",
+     "signature": " SetStreamSource(UINT StreamNumber, IDirect3DVertexBuffer9* pStreamData, UINT OffsetInBytes, UINT Stride)",
+     "argc": 4
+    },
+    "101": {
+     "method": "GetStreamSource",
+     "signature": " GetStreamSource(UINT StreamNumber, IDirect3DVertexBuffer9** ppStreamData, UINT* pOffsetInBytes, UINT* pStride)",
+     "argc": 4
+    },
+    "102": {
+     "method": "SetStreamSourceFreq",
+     "signature": " SetStreamSourceFreq(UINT StreamNumber, UINT Setting)",
+     "argc": 2
+    },
+    "103": {
+     "method": "GetStreamSourceFreq",
+     "signature": " GetStreamSourceFreq(UINT StreamNumber, UINT* pSetting)",
+     "argc": 2
+    },
+    "104": {
+     "method": "SetIndices",
+     "signature": " SetIndices(IDirect3DIndexBuffer9* pIndexData)",
+     "argc": 1
+    },
+    "105": {
+     "method": "GetIndices",
+     "signature": " GetIndices(IDirect3DIndexBuffer9** ppIndexData)",
+     "argc": 1
+    },
+    "106": {
+     "method": "CreatePixelShader",
+     "signature": " CreatePixelShader(CONST DWORD* pFunction, IDirect3DPixelShader9** ppShader)",
+     "argc": 2
+    },
+    "107": {
+     "method": "SetPixelShader",
+     "signature": " SetPixelShader(IDirect3DPixelShader9* pShader)",
+     "argc": 1
+    },
+    "108": {
+     "method": "GetPixelShader",
+     "signature": " GetPixelShader(IDirect3DPixelShader9** ppShader)",
+     "argc": 1
+    },
+    "109": {
+     "method": "SetPixelShaderConstantF",
+     "signature": " SetPixelShaderConstantF(UINT StartRegister, CONST float* pConstantData, UINT Vector4fCount)",
+     "argc": 3
+    },
+    "110": {
+     "method": "GetPixelShaderConstantF",
+     "signature": " GetPixelShaderConstantF(UINT StartRegister, float* pConstantData, UINT Vector4fCount)",
+     "argc": 3
+    },
+    "111": {
+     "method": "SetPixelShaderConstantI",
+     "signature": " SetPixelShaderConstantI(UINT StartRegister, CONST int* pConstantData, UINT Vector4iCount)",
+     "argc": 3
+    },
+    "112": {
+     "method": "GetPixelShaderConstantI",
+     "signature": " GetPixelShaderConstantI(UINT StartRegister, int* pConstantData, UINT Vector4iCount)",
+     "argc": 3
+    },
+    "113": {
+     "method": "SetPixelShaderConstantB",
+     "signature": " SetPixelShaderConstantB(UINT StartRegister, CONST BOOL* pConstantData, UINT BoolCount)",
+     "argc": 3
+    },
+    "114": {
+     "method": "GetPixelShaderConstantB",
+     "signature": " GetPixelShaderConstantB(UINT StartRegister, BOOL* pConstantData, UINT BoolCount)",
+     "argc": 3
+    },
+    "115": {
+     "method": "DrawRectPatch",
+     "signature": " DrawRectPatch(UINT Handle, CONST float* pNumSegs, CONST D3DRECTPATCH_INFO* pRectPatchInfo)",
+     "argc": 3
+    },
+    "116": {
+     "method": "DrawTriPatch",
+     "signature": " DrawTriPatch(UINT Handle, CONST float* pNumSegs, CONST D3DTRIPATCH_INFO* pTriPatchInfo)",
+     "argc": 3
+    },
+    "117": {
+     "method": "DeletePatch",
+     "signature": " DeletePatch(UINT Handle)",
+     "argc": 1
+    },
+    "118": {
+     "method": "CreateQuery",
+     "signature": " CreateQuery(D3DQUERYTYPE Type, IDirect3DQuery9** ppQuery)",
+     "argc": 2
+    }
+   },
+   "vtable_slots": 119,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DSwapChain9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "Present",
+     "signature": " Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, HWND hDestWindowOverride, CONST RGNDATA* pDirtyRegion, DWORD dwFlags)",
+     "argc": 5
+    },
+    "4": {
+     "method": "GetFrontBufferData",
+     "signature": " GetFrontBufferData(IDirect3DSurface9* pDestSurface)",
+     "argc": 1
+    },
+    "5": {
+     "method": "GetBackBuffer",
+     "signature": " GetBackBuffer(UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer)",
+     "argc": 3
+    },
+    "6": {
+     "method": "GetRasterStatus",
+     "signature": " GetRasterStatus(D3DRASTER_STATUS* pRasterStatus)",
+     "argc": 1
+    },
+    "7": {
+     "method": "GetDisplayMode",
+     "signature": " GetDisplayMode(D3DDISPLAYMODE* pMode)",
+     "argc": 1
+    },
+    "8": {
+     "method": "GetDevice",
+     "signature": " GetDevice(IDirect3DDevice9** ppDevice)",
+     "argc": 1
+    },
+    "9": {
+     "method": "GetPresentParameters",
+     "signature": " GetPresentParameters(D3DPRESENT_PARAMETERS* pPresentationParameters)",
+     "argc": 1
+    }
+   },
+   "vtable_slots": 10,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DQuery9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "GetDevice",
+     "signature": " GetDevice(IDirect3DDevice9** ppDevice)",
+     "argc": 1
+    },
+    "4": {
+     "method": "GetType",
+     "signature": "D3DQUERYTYPE GetType()",
+     "argc": 0
+    },
+    "5": {
+     "method": "GetDataSize",
+     "signature": "DWORD GetDataSize()",
+     "argc": 0
+    },
+    "6": {
+     "method": "Issue",
+     "signature": " Issue(DWORD dwIssueFlags)",
+     "argc": 1
+    },
+    "7": {
+     "method": "GetData",
+     "signature": " GetData(void* pData, DWORD dwSize, DWORD dwGetDataFlags)",
+     "argc": 3
+    }
+   },
+   "vtable_slots": 8,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DStateBlock9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "GetDevice",
+     "signature": " GetDevice(IDirect3DDevice9** ppDevice)",
+     "argc": 1
+    },
+    "4": {
+     "method": "Capture",
+     "signature": " Capture()",
+     "argc": 0
+    },
+    "5": {
+     "method": "Apply",
+     "signature": " Apply()",
+     "argc": 0
+    }
+   },
+   "vtable_slots": 6,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DResource9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "GetDevice",
+     "signature": " GetDevice(IDirect3DDevice9** ppDevice)",
+     "argc": 1
+    },
+    "4": {
+     "method": "SetPrivateData",
+     "signature": " SetPrivateData(REFGUID refguid, CONST void* pData, DWORD SizeOfData, DWORD Flags)",
+     "argc": 4
+    },
+    "5": {
+     "method": "GetPrivateData",
+     "signature": " GetPrivateData(REFGUID refguid, void* pData, DWORD* pSizeOfData)",
+     "argc": 3
+    },
+    "6": {
+     "method": "FreePrivateData",
+     "signature": " FreePrivateData(REFGUID refguid)",
+     "argc": 1
+    },
+    "7": {
+     "method": "SetPriority",
+     "signature": "DWORD SetPriority(DWORD PriorityNew)",
+     "argc": 1
+    },
+    "8": {
+     "method": "GetPriority",
+     "signature": "DWORD GetPriority()",
+     "argc": 0
+    },
+    "9": {
+     "method": "PreLoad",
+     "signature": "void PreLoad()",
+     "argc": 0
+    },
+    "10": {
+     "method": "GetType",
+     "signature": "D3DRESOURCETYPE GetType()",
+     "argc": 0
+    }
+   },
+   "vtable_slots": 11,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DBaseTexture9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "GetDevice",
+     "signature": " GetDevice(IDirect3DDevice9** ppDevice)",
+     "argc": 1
+    },
+    "4": {
+     "method": "SetPrivateData",
+     "signature": " SetPrivateData(REFGUID refguid, CONST void* pData, DWORD SizeOfData, DWORD Flags)",
+     "argc": 4
+    },
+    "5": {
+     "method": "GetPrivateData",
+     "signature": " GetPrivateData(REFGUID refguid, void* pData, DWORD* pSizeOfData)",
+     "argc": 3
+    },
+    "6": {
+     "method": "FreePrivateData",
+     "signature": " FreePrivateData(REFGUID refguid)",
+     "argc": 1
+    },
+    "7": {
+     "method": "SetPriority",
+     "signature": "DWORD SetPriority(DWORD PriorityNew)",
+     "argc": 1
+    },
+    "8": {
+     "method": "GetPriority",
+     "signature": "DWORD GetPriority()",
+     "argc": 0
+    },
+    "9": {
+     "method": "PreLoad",
+     "signature": "void PreLoad()",
+     "argc": 0
+    },
+    "10": {
+     "method": "GetType",
+     "signature": "D3DRESOURCETYPE GetType()",
+     "argc": 0
+    },
+    "11": {
+     "method": "SetLOD",
+     "signature": "DWORD SetLOD(DWORD LODNew)",
+     "argc": 1
+    },
+    "12": {
+     "method": "GetLOD",
+     "signature": "DWORD GetLOD()",
+     "argc": 0
+    },
+    "13": {
+     "method": "GetLevelCount",
+     "signature": "DWORD GetLevelCount()",
+     "argc": 0
+    },
+    "14": {
+     "method": "SetAutoGenFilterType",
+     "signature": " SetAutoGenFilterType(D3DTEXTUREFILTERTYPE FilterType)",
+     "argc": 1
+    },
+    "15": {
+     "method": "GetAutoGenFilterType",
+     "signature": "D3DTEXTUREFILTERTYPE GetAutoGenFilterType()",
+     "argc": 0
+    },
+    "16": {
+     "method": "GenerateMipSubLevels",
+     "signature": "void GenerateMipSubLevels()",
+     "argc": 0
+    }
+   },
+   "vtable_slots": 17,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DTexture9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "GetDevice",
+     "signature": " GetDevice(IDirect3DDevice9** ppDevice)",
+     "argc": 1
+    },
+    "4": {
+     "method": "SetPrivateData",
+     "signature": " SetPrivateData(REFGUID refguid, CONST void* pData, DWORD SizeOfData, DWORD Flags)",
+     "argc": 4
+    },
+    "5": {
+     "method": "GetPrivateData",
+     "signature": " GetPrivateData(REFGUID refguid, void* pData, DWORD* pSizeOfData)",
+     "argc": 3
+    },
+    "6": {
+     "method": "FreePrivateData",
+     "signature": " FreePrivateData(REFGUID refguid)",
+     "argc": 1
+    },
+    "7": {
+     "method": "SetPriority",
+     "signature": "DWORD SetPriority(DWORD PriorityNew)",
+     "argc": 1
+    },
+    "8": {
+     "method": "GetPriority",
+     "signature": "DWORD GetPriority()",
+     "argc": 0
+    },
+    "9": {
+     "method": "PreLoad",
+     "signature": "void PreLoad()",
+     "argc": 0
+    },
+    "10": {
+     "method": "GetType",
+     "signature": "D3DRESOURCETYPE GetType()",
+     "argc": 0
+    },
+    "11": {
+     "method": "SetLOD",
+     "signature": "DWORD SetLOD(DWORD LODNew)",
+     "argc": 1
+    },
+    "12": {
+     "method": "GetLOD",
+     "signature": "DWORD GetLOD()",
+     "argc": 0
+    },
+    "13": {
+     "method": "GetLevelCount",
+     "signature": "DWORD GetLevelCount()",
+     "argc": 0
+    },
+    "14": {
+     "method": "SetAutoGenFilterType",
+     "signature": " SetAutoGenFilterType(D3DTEXTUREFILTERTYPE FilterType)",
+     "argc": 1
+    },
+    "15": {
+     "method": "GetAutoGenFilterType",
+     "signature": "D3DTEXTUREFILTERTYPE GetAutoGenFilterType()",
+     "argc": 0
+    },
+    "16": {
+     "method": "GenerateMipSubLevels",
+     "signature": "void GenerateMipSubLevels()",
+     "argc": 0
+    },
+    "17": {
+     "method": "GetLevelDesc",
+     "signature": " GetLevelDesc(UINT Level, D3DSURFACE_DESC *pDesc)",
+     "argc": 2
+    },
+    "18": {
+     "method": "GetSurfaceLevel",
+     "signature": " GetSurfaceLevel(UINT Level, IDirect3DSurface9** ppSurfaceLevel)",
+     "argc": 2
+    },
+    "19": {
+     "method": "LockRect",
+     "signature": " LockRect(UINT Level, D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD Flags)",
+     "argc": 4
+    },
+    "20": {
+     "method": "UnlockRect",
+     "signature": " UnlockRect(UINT Level)",
+     "argc": 1
+    },
+    "21": {
+     "method": "AddDirtyRect",
+     "signature": " AddDirtyRect(CONST RECT* pDirtyRect)",
+     "argc": 1
+    }
+   },
+   "vtable_slots": 22,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DVolumeTexture9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "GetDevice",
+     "signature": " GetDevice(IDirect3DDevice9** ppDevice)",
+     "argc": 1
+    },
+    "4": {
+     "method": "SetPrivateData",
+     "signature": " SetPrivateData(REFGUID refguid, CONST void* pData, DWORD SizeOfData, DWORD Flags)",
+     "argc": 4
+    },
+    "5": {
+     "method": "GetPrivateData",
+     "signature": " GetPrivateData(REFGUID refguid, void* pData, DWORD* pSizeOfData)",
+     "argc": 3
+    },
+    "6": {
+     "method": "FreePrivateData",
+     "signature": " FreePrivateData(REFGUID refguid)",
+     "argc": 1
+    },
+    "7": {
+     "method": "SetPriority",
+     "signature": "DWORD SetPriority(DWORD PriorityNew)",
+     "argc": 1
+    },
+    "8": {
+     "method": "GetPriority",
+     "signature": "DWORD GetPriority()",
+     "argc": 0
+    },
+    "9": {
+     "method": "PreLoad",
+     "signature": "void PreLoad()",
+     "argc": 0
+    },
+    "10": {
+     "method": "GetType",
+     "signature": "D3DRESOURCETYPE GetType()",
+     "argc": 0
+    },
+    "11": {
+     "method": "SetLOD",
+     "signature": "DWORD SetLOD(DWORD LODNew)",
+     "argc": 1
+    },
+    "12": {
+     "method": "GetLOD",
+     "signature": "DWORD GetLOD()",
+     "argc": 0
+    },
+    "13": {
+     "method": "GetLevelCount",
+     "signature": "DWORD GetLevelCount()",
+     "argc": 0
+    },
+    "14": {
+     "method": "SetAutoGenFilterType",
+     "signature": " SetAutoGenFilterType(D3DTEXTUREFILTERTYPE FilterType)",
+     "argc": 1
+    },
+    "15": {
+     "method": "GetAutoGenFilterType",
+     "signature": "D3DTEXTUREFILTERTYPE GetAutoGenFilterType()",
+     "argc": 0
+    },
+    "16": {
+     "method": "GenerateMipSubLevels",
+     "signature": "void GenerateMipSubLevels()",
+     "argc": 0
+    },
+    "17": {
+     "method": "GetLevelDesc",
+     "signature": " GetLevelDesc(UINT Level, D3DVOLUME_DESC *pDesc)",
+     "argc": 2
+    },
+    "18": {
+     "method": "GetVolumeLevel",
+     "signature": " GetVolumeLevel(UINT Level, IDirect3DVolume9** ppVolumeLevel)",
+     "argc": 2
+    },
+    "19": {
+     "method": "LockBox",
+     "signature": " LockBox(UINT Level, D3DLOCKED_BOX* pLockedVolume, CONST D3DBOX* pBox, DWORD Flags)",
+     "argc": 4
+    },
+    "20": {
+     "method": "UnlockBox",
+     "signature": " UnlockBox(UINT Level)",
+     "argc": 1
+    },
+    "21": {
+     "method": "AddDirtyBox",
+     "signature": " AddDirtyBox(CONST D3DBOX* pDirtyBox)",
+     "argc": 1
+    }
+   },
+   "vtable_slots": 22,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DCubeTexture9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "GetDevice",
+     "signature": " GetDevice(IDirect3DDevice9** ppDevice)",
+     "argc": 1
+    },
+    "4": {
+     "method": "SetPrivateData",
+     "signature": " SetPrivateData(REFGUID refguid, CONST void* pData, DWORD SizeOfData, DWORD Flags)",
+     "argc": 4
+    },
+    "5": {
+     "method": "GetPrivateData",
+     "signature": " GetPrivateData(REFGUID refguid, void* pData, DWORD* pSizeOfData)",
+     "argc": 3
+    },
+    "6": {
+     "method": "FreePrivateData",
+     "signature": " FreePrivateData(REFGUID refguid)",
+     "argc": 1
+    },
+    "7": {
+     "method": "SetPriority",
+     "signature": "DWORD SetPriority(DWORD PriorityNew)",
+     "argc": 1
+    },
+    "8": {
+     "method": "GetPriority",
+     "signature": "DWORD GetPriority()",
+     "argc": 0
+    },
+    "9": {
+     "method": "PreLoad",
+     "signature": "void PreLoad()",
+     "argc": 0
+    },
+    "10": {
+     "method": "GetType",
+     "signature": "D3DRESOURCETYPE GetType()",
+     "argc": 0
+    },
+    "11": {
+     "method": "SetLOD",
+     "signature": "DWORD SetLOD(DWORD LODNew)",
+     "argc": 1
+    },
+    "12": {
+     "method": "GetLOD",
+     "signature": "DWORD GetLOD()",
+     "argc": 0
+    },
+    "13": {
+     "method": "GetLevelCount",
+     "signature": "DWORD GetLevelCount()",
+     "argc": 0
+    },
+    "14": {
+     "method": "SetAutoGenFilterType",
+     "signature": " SetAutoGenFilterType(D3DTEXTUREFILTERTYPE FilterType)",
+     "argc": 1
+    },
+    "15": {
+     "method": "GetAutoGenFilterType",
+     "signature": "D3DTEXTUREFILTERTYPE GetAutoGenFilterType()",
+     "argc": 0
+    },
+    "16": {
+     "method": "GenerateMipSubLevels",
+     "signature": "void GenerateMipSubLevels()",
+     "argc": 0
+    },
+    "17": {
+     "method": "GetLevelDesc",
+     "signature": " GetLevelDesc(UINT Level, D3DSURFACE_DESC *pDesc)",
+     "argc": 2
+    },
+    "18": {
+     "method": "GetCubeMapSurface",
+     "signature": " GetCubeMapSurface(D3DCUBEMAP_FACES FaceType, UINT Level, IDirect3DSurface9** ppCubeMapSurface)",
+     "argc": 3
+    },
+    "19": {
+     "method": "LockRect",
+     "signature": " LockRect(D3DCUBEMAP_FACES FaceType, UINT Level, D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD Flags)",
+     "argc": 5
+    },
+    "20": {
+     "method": "UnlockRect",
+     "signature": " UnlockRect(D3DCUBEMAP_FACES FaceType, UINT Level)",
+     "argc": 2
+    },
+    "21": {
+     "method": "AddDirtyRect",
+     "signature": " AddDirtyRect(D3DCUBEMAP_FACES FaceType, CONST RECT* pDirtyRect)",
+     "argc": 2
+    }
+   },
+   "vtable_slots": 22,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DSurface9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "GetDevice",
+     "signature": " GetDevice(IDirect3DDevice9** ppDevice)",
+     "argc": 1
+    },
+    "4": {
+     "method": "SetPrivateData",
+     "signature": " SetPrivateData(REFGUID refguid, CONST void* pData, DWORD SizeOfData, DWORD Flags)",
+     "argc": 4
+    },
+    "5": {
+     "method": "GetPrivateData",
+     "signature": " GetPrivateData(REFGUID refguid, void* pData, DWORD* pSizeOfData)",
+     "argc": 3
+    },
+    "6": {
+     "method": "FreePrivateData",
+     "signature": " FreePrivateData(REFGUID refguid)",
+     "argc": 1
+    },
+    "7": {
+     "method": "SetPriority",
+     "signature": "DWORD SetPriority(DWORD PriorityNew)",
+     "argc": 1
+    },
+    "8": {
+     "method": "GetPriority",
+     "signature": "DWORD GetPriority()",
+     "argc": 0
+    },
+    "9": {
+     "method": "PreLoad",
+     "signature": "void PreLoad()",
+     "argc": 0
+    },
+    "10": {
+     "method": "GetType",
+     "signature": "D3DRESOURCETYPE GetType()",
+     "argc": 0
+    },
+    "11": {
+     "method": "GetContainer",
+     "signature": " GetContainer(REFIID riid, void** ppContainer)",
+     "argc": 2
+    },
+    "12": {
+     "method": "GetDesc",
+     "signature": " GetDesc(D3DSURFACE_DESC *pDesc)",
+     "argc": 1
+    },
+    "13": {
+     "method": "LockRect",
+     "signature": " LockRect(D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD Flags)",
+     "argc": 3
+    },
+    "14": {
+     "method": "UnlockRect",
+     "signature": " UnlockRect()",
+     "argc": 0
+    },
+    "15": {
+     "method": "GetDC",
+     "signature": " GetDC(HDC *phdc)",
+     "argc": 1
+    },
+    "16": {
+     "method": "ReleaseDC",
+     "signature": " ReleaseDC(HDC hdc)",
+     "argc": 1
+    }
+   },
+   "vtable_slots": 17,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DVolume9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "GetDevice",
+     "signature": " GetDevice(IDirect3DDevice9** ppDevice)",
+     "argc": 1
+    },
+    "4": {
+     "method": "SetPrivateData",
+     "signature": " SetPrivateData(REFGUID refguid, CONST void* pData, DWORD SizeOfData, DWORD Flags)",
+     "argc": 4
+    },
+    "5": {
+     "method": "GetPrivateData",
+     "signature": " GetPrivateData(REFGUID refguid, void* pData, DWORD* pSizeOfData)",
+     "argc": 3
+    },
+    "6": {
+     "method": "FreePrivateData",
+     "signature": " FreePrivateData(REFGUID refguid)",
+     "argc": 1
+    },
+    "7": {
+     "method": "GetContainer",
+     "signature": " GetContainer(REFIID riid, void** ppContainer)",
+     "argc": 2
+    },
+    "8": {
+     "method": "GetDesc",
+     "signature": " GetDesc(D3DVOLUME_DESC *pDesc)",
+     "argc": 1
+    },
+    "9": {
+     "method": "LockBox",
+     "signature": " LockBox(D3DLOCKED_BOX * pLockedVolume, CONST D3DBOX* pBox, DWORD Flags)",
+     "argc": 3
+    },
+    "10": {
+     "method": "UnlockBox",
+     "signature": " UnlockBox()",
+     "argc": 0
+    }
+   },
+   "vtable_slots": 11,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DVertexBuffer9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "GetDevice",
+     "signature": " GetDevice(IDirect3DDevice9** ppDevice)",
+     "argc": 1
+    },
+    "4": {
+     "method": "SetPrivateData",
+     "signature": " SetPrivateData(REFGUID refguid, CONST void* pData, DWORD SizeOfData, DWORD Flags)",
+     "argc": 4
+    },
+    "5": {
+     "method": "GetPrivateData",
+     "signature": " GetPrivateData(REFGUID refguid, void* pData, DWORD* pSizeOfData)",
+     "argc": 3
+    },
+    "6": {
+     "method": "FreePrivateData",
+     "signature": " FreePrivateData(REFGUID refguid)",
+     "argc": 1
+    },
+    "7": {
+     "method": "SetPriority",
+     "signature": "DWORD SetPriority(DWORD PriorityNew)",
+     "argc": 1
+    },
+    "8": {
+     "method": "GetPriority",
+     "signature": "DWORD GetPriority()",
+     "argc": 0
+    },
+    "9": {
+     "method": "PreLoad",
+     "signature": "void PreLoad()",
+     "argc": 0
+    },
+    "10": {
+     "method": "GetType",
+     "signature": "D3DRESOURCETYPE GetType()",
+     "argc": 0
+    },
+    "11": {
+     "method": "Lock",
+     "signature": " Lock(UINT OffsetToLock, UINT SizeToLock, void** ppbData, DWORD Flags)",
+     "argc": 4
+    },
+    "12": {
+     "method": "Unlock",
+     "signature": " Unlock()",
+     "argc": 0
+    },
+    "13": {
+     "method": "GetDesc",
+     "signature": " GetDesc(D3DVERTEXBUFFER_DESC *pDesc)",
+     "argc": 1
+    }
+   },
+   "vtable_slots": 14,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DIndexBuffer9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "GetDevice",
+     "signature": " GetDevice(IDirect3DDevice9** ppDevice)",
+     "argc": 1
+    },
+    "4": {
+     "method": "SetPrivateData",
+     "signature": " SetPrivateData(REFGUID refguid, CONST void* pData, DWORD SizeOfData, DWORD Flags)",
+     "argc": 4
+    },
+    "5": {
+     "method": "GetPrivateData",
+     "signature": " GetPrivateData(REFGUID refguid, void* pData, DWORD* pSizeOfData)",
+     "argc": 3
+    },
+    "6": {
+     "method": "FreePrivateData",
+     "signature": " FreePrivateData(REFGUID refguid)",
+     "argc": 1
+    },
+    "7": {
+     "method": "SetPriority",
+     "signature": "DWORD SetPriority(DWORD PriorityNew)",
+     "argc": 1
+    },
+    "8": {
+     "method": "GetPriority",
+     "signature": "DWORD GetPriority()",
+     "argc": 0
+    },
+    "9": {
+     "method": "PreLoad",
+     "signature": "void PreLoad()",
+     "argc": 0
+    },
+    "10": {
+     "method": "GetType",
+     "signature": "D3DRESOURCETYPE GetType()",
+     "argc": 0
+    },
+    "11": {
+     "method": "Lock",
+     "signature": " Lock(UINT OffsetToLock, UINT SizeToLock, void** ppbData, DWORD Flags)",
+     "argc": 4
+    },
+    "12": {
+     "method": "Unlock",
+     "signature": " Unlock()",
+     "argc": 0
+    },
+    "13": {
+     "method": "GetDesc",
+     "signature": " GetDesc(D3DINDEXBUFFER_DESC *pDesc)",
+     "argc": 1
+    }
+   },
+   "vtable_slots": 14,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DVertexDeclaration9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "GetDevice",
+     "signature": " GetDevice(IDirect3DDevice9** ppDevice)",
+     "argc": 1
+    },
+    "4": {
+     "method": "GetDeclaration",
+     "signature": " GetDeclaration(D3DVERTEXELEMENT9* pElement, UINT* pNumElements)",
+     "argc": 2
+    }
+   },
+   "vtable_slots": 5,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DVertexShader9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "GetDevice",
+     "signature": " GetDevice(IDirect3DDevice9** ppDevice)",
+     "argc": 1
+    },
+    "4": {
+     "method": "GetFunction",
+     "signature": " GetFunction(void*, UINT* pSizeOfData)",
+     "argc": 2
+    }
+   },
+   "vtable_slots": 5,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  },
+  "IDirect3DPixelShader9": {
+   "slots": {
+    "0": {
+     "method": "QueryInterface",
+     "signature": " QueryInterface(REFIID riid, void** ppvObj)",
+     "argc": 2
+    },
+    "1": {
+     "method": "AddRef",
+     "signature": "ULONG AddRef()",
+     "argc": 0
+    },
+    "2": {
+     "method": "Release",
+     "signature": "ULONG Release()",
+     "argc": 0
+    },
+    "3": {
+     "method": "GetDevice",
+     "signature": " GetDevice(IDirect3DDevice9** ppDevice)",
+     "argc": 1
+    },
+    "4": {
+     "method": "GetFunction",
+     "signature": " GetFunction(void*, UINT* pSizeOfData)",
+     "argc": 2
+    }
+   },
+   "vtable_slots": 5,
+   "vtable_from": "deps/dxsdk/Include/d3d9.h"
+  }
+ },
+ "objects": {
+  "IDirect3D9": [
+   "0x066DEF84"
+  ],
+  "IDirect3DDevice9": [
+   "0x066DEF88",
+   "0x06CB07C0"
+  ],
+  "IDirect3DSwapChain9": [],
+  "IDirect3DQuery9": []
+ },
+ "object_roles": {
+  "0x066DEF84": {
+   "interface": "IDirect3D9",
+   "role": "the IDirect3D9 that Direct3DCreate9 returned"
+  },
+  "0x066DEF88": {
+   "interface": "IDirect3DDevice9",
+   "role": "a device-shaped object the engine draws through (its own device wrapper: vtable-compatible with IDirect3DDevice9)"
+  },
+  "0x06CB07C0": {
+   "interface": "IDirect3DDevice9",
+   "role": "a device-shaped object the engine draws through (its own device wrapper: vtable-compatible with IDirect3DDevice9)"
+  }
+ },
+ "imports": {
+  "Direct3DCreate9": {
+   "iat": "0x006D74D0",
+   "thunk": "0x00689FD0",
+   "engine_call_sites": [
+    "0x004EEF86",
+    "0x0050740B"
+   ]
+  },
+  "KERNEL32.dll!GetTickCount": {
+   "iat": "0x006D729C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00403001",
+    "0x00404511",
+    "0x0042BEE1",
+    "0x00438651",
+    "0x00446771",
+    "0x004A8201",
+    "0x004CA5C1",
+    "0x004CC1B1",
+    "0x004F3C21",
+    "0x004FAC71",
+    "0x0069B370",
+    "0x006CA0B3"
+   ]
+  },
+  "KERNEL32.dll!InterlockedIncrement": {
+   "iat": "0x006D718C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004041C5",
+    "0x0040794D",
+    "0x00417747",
+    "0x0041DF74",
+    "0x00424F41",
+    "0x00435085",
+    "0x004360C5",
+    "0x00436C67",
+    "0x00438F11",
+    "0x00453C07",
+    "0x0045A286",
+    "0x00465923",
+    "0x00467927",
+    "0x0046B665",
+    "0x0047A10C",
+    "0x004862D5",
+    "0x0048E6BB",
+    "0x0049A106",
+    "0x004A1E0B",
+    "0x004B3C19",
+    "0x004B433F",
+    "0x004B76D5",
+    "0x004BFFB8",
+    "0x004C679A",
+    "0x004C8AFD",
+    "0x004D9B11",
+    "0x004F73C8",
+    "0x0050125E",
+    "0x00505248",
+    "0x00505378",
+    "0x0052CA46",
+    "0x005BFC48",
+    "0x005D2939",
+    "0x005D450B",
+    "0x0060FC23",
+    "0x0060FCF6",
+    "0x0060FDAE",
+    "0x0061BF29",
+    "0x006479C5",
+    "0x006BDF22",
+    "0x006BE230",
+    "0x006BE2E6",
+    "0x006BE49C",
+    "0x006BE4A9",
+    "0x006BE4B6",
+    "0x006BE4C3",
+    "0x006BE4D0",
+    "0x006BE4E8",
+    "0x006BE4F8",
+    "0x006BE50C",
+    "0x006BE8C7"
+   ]
+  },
+  "binkw32.dll!_BinkGetRects@8": {
+   "iat": "0x006D74C4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00404639"
+   ]
+  },
+  "KERNEL32.dll!ResetEvent": {
+   "iat": "0x006D71A4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00404A26",
+    "0x00407336",
+    "0x0042F0D6",
+    "0x00446336",
+    "0x00474666",
+    "0x0047E881",
+    "0x0048D326",
+    "0x0048E116",
+    "0x0049DA28",
+    "0x004AF2F3",
+    "0x004D1FEE",
+    "0x006115E4"
+   ]
+  },
+  "KERNEL32.dll!SetEvent": {
+   "iat": "0x006D71A0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00404A33",
+    "0x00414AB1",
+    "0x0041C280",
+    "0x0042EC92",
+    "0x004413B6",
+    "0x004693C8",
+    "0x0046AFF6",
+    "0x00485616",
+    "0x00486596",
+    "0x0049DA35",
+    "0x0049F8CA",
+    "0x004AA788",
+    "0x004AAAE6",
+    "0x004C3683",
+    "0x004D2011",
+    "0x004E0F86",
+    "0x004F3496",
+    "0x004F5256",
+    "0x004F637A",
+    "0x004F7486",
+    "0x006115A6",
+    "0x0069AD52",
+    "0x0069AD76",
+    "0x0069AE03"
+   ]
+  },
+  "KERNEL32.dll!CreateFileW": {
+   "iat": "0x006D7280",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00405A63",
+    "0x0040A573",
+    "0x0040FE26",
+    "0x0042DC7E",
+    "0x0042DC99",
+    "0x004545B6",
+    "0x0045AFDE",
+    "0x0045AFF9",
+    "0x00461E93",
+    "0x0046B1CE",
+    "0x0046B1E9",
+    "0x004841CB",
+    "0x0048B7B4",
+    "0x004BB72B",
+    "0x004CE683",
+    "0x004D4637",
+    "0x004D4652",
+    "0x004EB4BE",
+    "0x004FDE4B",
+    "0x005054EE"
+   ]
+  },
+  "KERNEL32.dll!lstrcmpiW": {
+   "iat": "0x006D727C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00405AFB",
+    "0x0040A602",
+    "0x0040FE8A",
+    "0x0045461A",
+    "0x00461F2B",
+    "0x00484279",
+    "0x0048B866",
+    "0x004BB7D9",
+    "0x004CE712",
+    "0x004EB51D",
+    "0x004FDEF9",
+    "0x0050554D"
+   ]
+  },
+  "KERNEL32.dll!GetProcessHeap": {
+   "iat": "0x006D7278",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00405B24",
+    "0x0040A62B",
+    "0x0040FDBB",
+    "0x0040FDCF",
+    "0x0042DCDA",
+    "0x0043253E",
+    "0x00432553",
+    "0x00432587",
+    "0x0045454B",
+    "0x0045455F",
+    "0x0045B03A",
+    "0x00461F54",
+    "0x0046B22A",
+    "0x0048415E",
+    "0x00484172",
+    "0x00484299",
+    "0x004842A8",
+    "0x0048B747",
+    "0x0048B75B",
+    "0x0048B886",
+    "0x0048B895",
+    "0x004BB6BE",
+    "0x004BB6D2",
+    "0x004BB7F9",
+    "0x004BB808",
+    "0x004CE73B",
+    "0x004D4693",
+    "0x004DC3D3",
+    "0x004DC60D",
+    "0x004DC621",
+    "0x004EB453",
+    "0x004EB467",
+    "0x004FDDDE",
+    "0x004FDDF2",
+    "0x004FDF19",
+    "0x004FDF28",
+    "0x00505483",
+    "0x00505497",
+    "0x00689B84",
+    "0x00689C04",
+    "0x006BAA5E",
+    "0x006BAA8A",
+    "0x006BAAB3",
+    "0x006D0167",
+    "0x006D01EA"
+   ]
+  },
+  "KERNEL32.dll!HeapFree": {
+   "iat": "0x006D7274",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00405B2B",
+    "0x0040A632",
+    "0x0040FEC0",
+    "0x0040FECC",
+    "0x0042DCE1",
+    "0x00432545",
+    "0x0043258E",
+    "0x00454650",
+    "0x0045465C",
+    "0x0045B041",
+    "0x00461F5B",
+    "0x0046B231",
+    "0x004842A0",
+    "0x004842AF",
+    "0x0048B88D",
+    "0x0048B89C",
+    "0x004BB800",
+    "0x004BB80F",
+    "0x004CE742",
+    "0x004D469A",
+    "0x004DC614",
+    "0x004DC628",
+    "0x004EB553",
+    "0x004EB55F",
+    "0x004FDF20",
+    "0x004FDF2F",
+    "0x00505583",
+    "0x0050558F",
+    "0x00689AA1",
+    "0x00689B38",
+    "0x00689BC7",
+    "0x00689C47",
+    "0x006B5D5A",
+    "0x006BAA8D",
+    "0x006BAAB6",
+    "0x006C0ECB",
+    "0x006C0FB9",
+    "0x006D01F1"
+   ]
+  },
+  "KERNEL32.dll!CloseHandle": {
+   "iat": "0x006D7188",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00405B33",
+    "0x00405B3A",
+    "0x0040A63A",
+    "0x0040A641",
+    "0x0040FEB4",
+    "0x004113C5",
+    "0x00416535",
+    "0x00418E14",
+    "0x00418E23",
+    "0x00418E36",
+    "0x0042DCD1",
+    "0x00454644",
+    "0x0045B031",
+    "0x00461F63",
+    "0x00461F6A",
+    "0x0046B221",
+    "0x004739AA",
+    "0x004739C7",
+    "0x00484289",
+    "0x0048B876",
+    "0x0048C618",
+    "0x0049F8D1",
+    "0x0049F903",
+    "0x0049F912",
+    "0x004A4883",
+    "0x004BB7E9",
+    "0x004C6EED",
+    "0x004CCE3D",
+    "0x004CE74A",
+    "0x004CE751",
+    "0x004CF822",
+    "0x004D468A",
+    "0x004D7401",
+    "0x004D880F",
+    "0x004D8818",
+    "0x004D8822",
+    "0x004EB547",
+    "0x004FCC50",
+    "0x004FCC59",
+    "0x004FCC63",
+    "0x004FDF09",
+    "0x00505577",
+    "0x005BC9E5",
+    "0x0064D131",
+    "0x00689E67",
+    "0x00689E75",
+    "0x00689E7E",
+    "0x0069ABE0",
+    "0x0069ABEA",
+    "0x0069ABF3",
+    "0x0069AE21",
+    "0x0069AE2B",
+    "0x0069AE35",
+    "0x0069AE4C",
+    "0x0069AE5D",
+    "0x0069AE66",
+    "0x0069B08E",
+    "0x0069B09B",
+    "0x006C5C9D",
+    "0x006CE420",
+    "0x006CE683"
+   ]
+  },
+  "iw4x.dll!SteamGameServer": {
+   "iat": "0x006D75B4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00409EDB",
+    "0x004678B4",
+    "0x0047862B",
+    "0x004CE22D",
+    "0x00682AFF",
+    "0x00682BBC"
+   ]
+  },
+  "KERNEL32.dll!InterlockedDecrement": {
+   "iat": "0x006D7190",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0040C06A",
+    "0x0041810D",
+    "0x00420291",
+    "0x00420314",
+    "0x004350E6",
+    "0x004358AE",
+    "0x004358BC",
+    "0x00436130",
+    "0x00438FB5",
+    "0x004390A1",
+    "0x0044E0EC",
+    "0x0044E8E9",
+    "0x0045AF5F",
+    "0x004679A1",
+    "0x0046B6BF",
+    "0x00471D28",
+    "0x00479962",
+    "0x0047A25A",
+    "0x0047AB99",
+    "0x0047C563",
+    "0x0047CDAE",
+    "0x00486317",
+    "0x0048E735",
+    "0x004947A1",
+    "0x00495A9B",
+    "0x0049FAC4",
+    "0x004A0294",
+    "0x004AB329",
+    "0x004B3CB5",
+    "0x004B3CED",
+    "0x004B4422",
+    "0x004B7719",
+    "0x004C001C",
+    "0x004C339A",
+    "0x004C6811",
+    "0x004C686F",
+    "0x004C85A3",
+    "0x004E5D20",
+    "0x004ED98A",
+    "0x004F1513",
+    "0x004F476F",
+    "0x004F7455",
+    "0x004F7466",
+    "0x004F7491",
+    "0x004FACFD",
+    "0x00501322",
+    "0x00501355",
+    "0x00502D35",
+    "0x00504F06",
+    "0x0050540A",
+    "0x00528306",
+    "0x0052CAD0",
+    "0x005BADF4",
+    "0x005BAEE3",
+    "0x005BB2AA",
+    "0x005BB4C6",
+    "0x005BB757",
+    "0x005BB7AE",
+    "0x005BB9F5",
+    "0x005BBC31",
+    "0x005BC602",
+    "0x005BC779",
+    "0x005C2106",
+    "0x005D2483",
+    "0x005D254B",
+    "0x005D259F",
+    "0x005D2622",
+    "0x005D291A",
+    "0x005D2A3C",
+    "0x005D3055",
+    "0x005D45C9",
+    "0x005D4EFC",
+    "0x005D4F9E",
+    "0x005D5011",
+    "0x00647A1C",
+    "0x00647A2B",
+    "0x006481AB",
+    "0x0064834E",
+    "0x006BDEF7",
+    "0x006BE20B",
+    "0x006BE2C2",
+    "0x006BE526",
+    "0x006BE533",
+    "0x006BE540",
+    "0x006BE54D",
+    "0x006BE55A",
+    "0x006BE572",
+    "0x006BE582",
+    "0x006BE596",
+    "0x006BEA2E"
+   ]
+  },
+  "KERNEL32.dll!WaitForSingleObject": {
+   "iat": "0x006D71AC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0040C5F8",
+    "0x00424518",
+    "0x0042ED18",
+    "0x00441288",
+    "0x0044E418",
+    "0x004662A8",
+    "0x00489A88",
+    "0x004AF2D8",
+    "0x004B3FA8",
+    "0x004C3677",
+    "0x004CA4A8",
+    "0x004CF318",
+    "0x004D1FBD",
+    "0x004D2308",
+    "0x004DAD28",
+    "0x004FBC68",
+    "0x004FFAE8",
+    "0x00502698",
+    "0x00689DB3",
+    "0x00689E57",
+    "0x0069ACAC",
+    "0x0069ACBB",
+    "0x0069ADF5",
+    "0x0069B072",
+    "0x0069B0B2"
+   ]
+  },
+  "KERNEL32.dll!HeapSize": {
+   "iat": "0x006D7290",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0040FDBE",
+    "0x0045454E",
+    "0x00484161",
+    "0x0048B74A",
+    "0x004BB6C1",
+    "0x004EB456",
+    "0x004FDDE1",
+    "0x00505486",
+    "0x006C863C"
+   ]
+  },
+  "KERNEL32.dll!HeapAlloc": {
+   "iat": "0x006D728C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0040FDD2",
+    "0x0043255A",
+    "0x00454562",
+    "0x00484175",
+    "0x0048B75E",
+    "0x004BB6D5",
+    "0x004DC3DA",
+    "0x004EB46A",
+    "0x004FDDF5",
+    "0x0050549A",
+    "0x00689A4B",
+    "0x00689AF4",
+    "0x00689B87",
+    "0x00689C07",
+    "0x006B6F9D",
+    "0x006B9156",
+    "0x006BA3F6",
+    "0x006BAA61",
+    "0x006C0BB1",
+    "0x006C0F88",
+    "0x006D016E"
+   ]
+  },
+  "KERNEL32.dll!GetFullPathNameW": {
+   "iat": "0x006D7288",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0040FDF4",
+    "0x00454584",
+    "0x00484197",
+    "0x0048B780",
+    "0x004BB6F7",
+    "0x004EB48C",
+    "0x004FDE17",
+    "0x005054BC"
+   ]
+  },
+  "KERNEL32.dll!GetCurrentProcessId": {
+   "iat": "0x006D7248",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00411368",
+    "0x00418C3A",
+    "0x00689E13",
+    "0x006CA0A3"
+   ]
+  },
+  "KERNEL32.dll!CreateFileA": {
+   "iat": "0x006D71EC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00411391",
+    "0x00418DA4",
+    "0x0045EA57",
+    "0x004B2F34",
+    "0x006CE36F",
+    "0x006CE3A8",
+    "0x006CE6A0",
+    "0x006D03B7"
+   ]
+  },
+  "KERNEL32.dll!ReadFile": {
+   "iat": "0x006D7244",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004113B3",
+    "0x006A5EDC",
+    "0x006A5F9B",
+    "0x006C64B5",
+    "0x006C656D",
+    "0x006C6799"
+   ]
+  },
+  "USER32.dll!GetActiveWindow": {
+   "iat": "0x006D7328",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004113F8",
+    "0x00433976",
+    "0x00469F48",
+    "0x004B151A",
+    "0x004B1624",
+    "0x004B2E9E",
+    "0x0064CD9E",
+    "0x0064D0D8",
+    "0x0064D364"
+   ]
+  },
+  "USER32.dll!MessageBoxA": {
+   "iat": "0x006D7304",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004113FF",
+    "0x0043397D",
+    "0x00449584",
+    "0x00451405",
+    "0x00469F4F",
+    "0x004B1521",
+    "0x004B162B",
+    "0x004B2EA5",
+    "0x0060BBA5",
+    "0x0064CDA5",
+    "0x0064D0DF",
+    "0x0064D36B"
+   ]
+  },
+  "KERNEL32.dll!WriteFile": {
+   "iat": "0x006D7240",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00411458",
+    "0x004DC45D",
+    "0x006C3538",
+    "0x006C6B8A",
+    "0x006C6BCB",
+    "0x006C6CE5",
+    "0x006C6D88",
+    "0x006C6E5F",
+    "0x006C6EA7"
+   ]
+  },
+  "iw4x.dll!SteamAPI_Shutdown": {
+   "iat": "0x006D75E8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00411F8E"
+   ]
+  },
+  "KERNEL32.dll!GetFileAttributesA": {
+   "iat": "0x006D71E0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0041225F"
+   ]
+  },
+  "KERNEL32.dll!SetFileAttributesA": {
+   "iat": "0x006D71DC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00412274"
+   ]
+  },
+  "KERNEL32.dll!VirtualAlloc": {
+   "iat": "0x006D71E4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004127F0",
+    "0x0041345E",
+    "0x00420864",
+    "0x00430EA7",
+    "0x00430EB5",
+    "0x0043B1B4",
+    "0x0045D22C",
+    "0x0045D23E",
+    "0x0045D2CD",
+    "0x00475BD3",
+    "0x00479A71",
+    "0x0047A7C6",
+    "0x0047AF67",
+    "0x0047AF74",
+    "0x00492FCD",
+    "0x004A62B3",
+    "0x004CFBB7",
+    "0x004CFBC4",
+    "0x004FF590",
+    "0x0064418A",
+    "0x0064A02F",
+    "0x006C0FA2",
+    "0x006C102D"
+   ]
+  },
+  "iw4x.dll!SteamMatchmaking": {
+   "iat": "0x006D75B0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0041367B",
+    "0x004136DF",
+    "0x00413703",
+    "0x0048C934",
+    "0x004A2C50",
+    "0x004A2C89",
+    "0x004AC412",
+    "0x004C0ABB",
+    "0x004CE235",
+    "0x00682A5D",
+    "0x006834FA"
+   ]
+  },
+  "iw4x.dll!SteamUser": {
+   "iat": "0x006D75CC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004136AC",
+    "0x00439C85",
+    "0x0043B77A",
+    "0x00449A7A",
+    "0x0044AAF3",
+    "0x00467CC0",
+    "0x0047BDAA",
+    "0x0048C95C",
+    "0x00682995",
+    "0x00682EBF",
+    "0x006830B1"
+   ]
+  },
+  "KERNEL32.dll!GetFileSize": {
+   "iat": "0x006D7178",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004159F9",
+    "0x004854AF",
+    "0x005BC92C"
+   ]
+  },
+  "KERNEL32.dll!Sleep": {
+   "iat": "0x006D7198",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004169C5",
+    "0x00426622",
+    "0x004693F2",
+    "0x0048561E",
+    "0x00506569",
+    "0x00507285",
+    "0x0064AE86",
+    "0x0064C16B",
+    "0x0064C1C4",
+    "0x0064C26D",
+    "0x006832C7",
+    "0x006AA076",
+    "0x006C78AF",
+    "0x006C78F7",
+    "0x006C7942",
+    "0x006C7992"
+   ]
+  },
+  "iw4x.dll!SteamNetworking": {
+   "iat": "0x006D75B8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00416B98",
+    "0x004C85C1",
+    "0x004E6661"
+   ]
+  },
+  "KERNEL32.dll!GetModuleHandleA": {
+   "iat": "0x006D71FC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00416D87",
+    "0x004305EB",
+    "0x004326EB",
+    "0x0046B382",
+    "0x004B14B8",
+    "0x004DC36A",
+    "0x00507677",
+    "0x0054C41F",
+    "0x006B8A96",
+    "0x006BD05A",
+    "0x006BE67B",
+    "0x006BE6F8",
+    "0x006BE76F",
+    "0x006BE861",
+    "0x006BEB2E",
+    "0x006C849F",
+    "0x006D05DF",
+    "0x006D060C",
+    "0x006D0739",
+    "0x006D0840"
+   ]
+  },
+  "USER32.dll!SetWindowsHookExA": {
+   "iat": "0x006D73BC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00416D97",
+    "0x0046B392"
+   ]
+  },
+  "USER32.dll!UnhookWindowsHookEx": {
+   "iat": "0x006D73B8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00416DAD",
+    "0x0046B3A8"
+   ]
+  },
+  "KERNEL32.dll!GetModuleHandleExA": {
+   "iat": "0x006D7158",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00418C26"
+   ]
+  },
+  "KERNEL32.dll!GetModuleFileNameA": {
+   "iat": "0x006D71F8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00418C5A",
+    "0x004326FC",
+    "0x0064D177",
+    "0x0064D212",
+    "0x006C343D",
+    "0x006C9E9E"
+   ]
+  },
+  "KERNEL32.dll!GetFullPathNameA": {
+   "iat": "0x006D7164",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00418C89"
+   ]
+  },
+  "KERNEL32.dll!ReleaseSemaphore": {
+   "iat": "0x006D7168",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00418E03",
+    "0x004A48AC"
+   ]
+  },
+  "KERNEL32.dll!GetLastError": {
+   "iat": "0x006D717C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00418E18",
+    "0x00418E27",
+    "0x00418E6B",
+    "0x0049F8E3",
+    "0x004A4899",
+    "0x005B9B69",
+    "0x005BA85D",
+    "0x0064CFCC",
+    "0x00693283",
+    "0x00693340",
+    "0x0069B308",
+    "0x006A5CCC",
+    "0x006A5D02",
+    "0x006A5D3F",
+    "0x006A5D7A",
+    "0x006A5D9C",
+    "0x006A5F53",
+    "0x006B5D6B",
+    "0x006B6EBA",
+    "0x006B7719",
+    "0x006B7AAE",
+    "0x006B91F4",
+    "0x006B9281",
+    "0x006B9D4E",
+    "0x006B9E4B",
+    "0x006B9F81",
+    "0x006BA1A7",
+    "0x006BB419",
+    "0x006BB4F9",
+    "0x006BBBF4",
+    "0x006BBE9E",
+    "0x006BC4F2",
+    "0x006BE911",
+    "0x006BED09",
+    "0x006C5605",
+    "0x006C5CA7",
+    "0x006C5E46",
+    "0x006C6577",
+    "0x006C66BE",
+    "0x006C67A3",
+    "0x006C683F",
+    "0x006C6E72",
+    "0x006C6EBD",
+    "0x006C95D2",
+    "0x006C9F5D",
+    "0x006CB1C4",
+    "0x006CBA5B",
+    "0x006CC98A",
+    "0x006CE3CD",
+    "0x006CE40E",
+    "0x006CE6AF",
+    "0x006CEEF0",
+    "0x006D0279",
+    "0x006D3BBF",
+    "0x006D4113",
+    "0x006D42CA"
+   ]
+  },
+  "KERNEL32.dll!SetLastError": {
+   "iat": "0x006D716C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00418E5A",
+    "0x0049F8D9",
+    "0x004A488A",
+    "0x004A48B3",
+    "0x004A48C8",
+    "0x0069334B",
+    "0x0069AEC4",
+    "0x0069AF0A",
+    "0x0069AFB3",
+    "0x0069AFE5",
+    "0x006AC440",
+    "0x006AC46E",
+    "0x006AD28E",
+    "0x006BE97B",
+    "0x006C8501",
+    "0x006D0637",
+    "0x006D078C",
+    "0x006D07F9"
+   ]
+  },
+  "KERNEL32.dll!LeaveCriticalSection": {
+   "iat": "0x006D7208",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0041B8CF",
+    "0x006B9048",
+    "0x006B9072",
+    "0x006C0AA8",
+    "0x006C99B3",
+    "0x006C9A7C"
+   ]
+  },
+  "iw4x.dll!SteamAPI_UnregisterCallResult": {
+   "iat": "0x006D75C4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0041DB32",
+    "0x0045A9BF",
+    "0x0068352D"
+   ]
+  },
+  "iw4x.dll!SteamAPI_RegisterCallResult": {
+   "iat": "0x006D75C0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0041DB60",
+    "0x0068354F"
+   ]
+  },
+  "WSOCK32.dll!#3": {
+   "iat": "0x006D7410",
+   "thunk": "0x00688B1C",
+   "engine_call_sites": [
+    "0x0041DEA2",
+    "0x0047BFCD",
+    "0x0047C059",
+    "0x0068391F",
+    "0x00683C68",
+    "0x00683DA5",
+    "0x00683DF1",
+    "0x00683EDF",
+    "0x00693CCB",
+    "0x00693CD9",
+    "0x0069AE3D",
+    "0x0069D5D6",
+    "0x0069D76B",
+    "0x006A05F5",
+    "0x006A61A7",
+    "0x006A76A6",
+    "0x006A8D8F",
+    "0x006A9CEB",
+    "0x0045C651",
+    "0x004D70CC",
+    "0x004D8B20",
+    "0x004D8B3E",
+    "0x004D8B5C",
+    "0x0064D4DA",
+    "0x00684056",
+    "0x0068410B",
+    "0x006841E7",
+    "0x0068424A",
+    "0x006842AD"
+   ]
+  },
+  "iw4x.dll!SteamGameServer_Init": {
+   "iat": "0x006D75DC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00422E2C"
+   ]
+  },
+  "KERNEL32.dll!OutputDebugStringA": {
+   "iat": "0x006D726C",
+   "thunk": "0x00478646",
+   "engine_call_sites": [
+    "0x00422E3E",
+    "0x004CE1FE"
+   ]
+  },
+  "iw4x.dll!SteamMasterServerUpdater": {
+   "iat": "0x006D75D8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00422E4A",
+    "0x00422E50",
+    "0x004678A4"
+   ]
+  },
+  "iw4x.dll!SteamAPI_RegisterCallback": {
+   "iat": "0x006D75F0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00424272"
+   ]
+  },
+  "KERNEL32.dll!GetSystemTimeAsFileTime": {
+   "iat": "0x006D7270",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004249D7",
+    "0x0049A34A",
+    "0x006B5CBF",
+    "0x006BAC59",
+    "0x006CA097"
+   ]
+  },
+  "KERNEL32.dll!FileTimeToSystemTime": {
+   "iat": "0x006D72A4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004249E7",
+    "0x0049A35A",
+    "0x006B7959",
+    "0x006B79CB",
+    "0x006B7A39",
+    "0x006B9DB5",
+    "0x006BBCF6",
+    "0x006BBD68",
+    "0x006BBDDA",
+    "0x006BC380",
+    "0x006BC3F2",
+    "0x006BC464"
+   ]
+  },
+  "KERNEL32.dll!SetThreadPriority": {
+   "iat": "0x006D71C0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00428818",
+    "0x00437658",
+    "0x004786A1",
+    "0x00486468",
+    "0x004A1067",
+    "0x004DAA28",
+    "0x004DCF0F",
+    "0x0064AE7D",
+    "0x0064AF4A",
+    "0x0064C22E",
+    "0x0064C3DD"
+   ]
+  },
+  "USER32.dll!LoadIconA": {
+   "iat": "0x006D7374",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004288FA",
+    "0x00475F42",
+    "0x0064D2A0"
+   ]
+  },
+  "USER32.dll!LoadCursorA": {
+   "iat": "0x006D72F0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0042890A",
+    "0x00475F53",
+    "0x0064D2B1"
+   ]
+  },
+  "USER32.dll!RegisterClassA": {
+   "iat": "0x006D7390",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0042892D",
+    "0x00475F72"
+   ]
+  },
+  "USER32.dll!AdjustWindowRect": {
+   "iat": "0x006D737C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00428961",
+    "0x00473396",
+    "0x004760A1"
+   ]
+  },
+  "USER32.dll!GetDesktopWindow": {
+   "iat": "0x006D731C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0042896D",
+    "0x004A2386",
+    "0x004CFA26"
+   ]
+  },
+  "USER32.dll!GetDC": {
+   "iat": "0x006D7318",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00428970",
+    "0x00428A09",
+    "0x004CFA2F"
+   ]
+  },
+  "GDI32.dll!GetDeviceCaps": {
+   "iat": "0x006D7040",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00428981",
+    "0x0042898A",
+    "0x00428991"
+   ]
+  },
+  "USER32.dll!ReleaseDC": {
+   "iat": "0x006D7314",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00428994",
+    "0x00428A57",
+    "0x004CFA71"
+   ]
+  },
+  "KERNEL32.dll!MulDiv": {
+   "iat": "0x006D725C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00428A1B"
+   ]
+  },
+  "GDI32.dll!CreateFontA": {
+   "iat": "0x006D703C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00428A44"
+   ]
+  },
+  "USER32.dll!LoadImageA": {
+   "iat": "0x006D7388",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00428A6C",
+    "0x00475FA6"
+   ]
+  },
+  "USER32.dll!SetWindowLongA": {
+   "iat": "0x006D7308",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00428B2B"
+   ]
+  },
+  "USER32.dll!SetFocus": {
+   "iat": "0x006D7334",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00428B50",
+    "0x004514D1",
+    "0x0047027E",
+    "0x0064DCEA"
+   ]
+  },
+  "USER32.dll!SetWindowTextA": {
+   "iat": "0x006D73A8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00428B8C",
+    "0x00470230"
+   ]
+  },
+  "WINMM.dll!timeGetTime": {
+   "iat": "0x006D73DC",
+   "thunk": "0x00469D40",
+   "engine_call_sites": [
+    "0x0042A670",
+    "0x00404CA0",
+    "0x004114A3",
+    "0x0042E1B7",
+    "0x0042E1DD",
+    "0x00463050",
+    "0x004A742F",
+    "0x004BF9E3",
+    "0x004DAD53",
+    "0x005060D5",
+    "0x005AEFA0",
+    "0x00625F6F",
+    "0x00625FBB",
+    "0x00659A13"
+   ]
+  },
+  "KERNEL32.dll!GetFileInformationByHandle": {
+   "iat": "0x006D7284",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0042DCA8",
+    "0x0045B008",
+    "0x0046B1F8",
+    "0x004D4661",
+    "0x006BBCA0"
+   ]
+  },
+  "KERNEL32.dll!InitializeCriticalSection": {
+   "iat": "0x006D7200",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0042F0B3",
+    "0x006C844A"
+   ]
+  },
+  "KERNEL32.dll!GetCurrentThreadId": {
+   "iat": "0x006D719C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004301B1",
+    "0x0045A1A2",
+    "0x0047E870",
+    "0x004B0270",
+    "0x004B20E0",
+    "0x004C37D0",
+    "0x004CFA19",
+    "0x006BB426",
+    "0x006BE963",
+    "0x006BEC91",
+    "0x006CA0AB"
+   ]
+  },
+  "KERNEL32.dll!GetCurrentProcess": {
+   "iat": "0x006D71B4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004301BC",
+    "0x00473433",
+    "0x00473459",
+    "0x00611361",
+    "0x0064C130",
+    "0x0069AC15",
+    "0x006B95FB",
+    "0x006CA1EB"
+   ]
+  },
+  "KERNEL32.dll!GetCurrentThread": {
+   "iat": "0x006D71BC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004301C4",
+    "0x00478682",
+    "0x0064AE67",
+    "0x0064C216"
+   ]
+  },
+  "KERNEL32.dll!DuplicateHandle": {
+   "iat": "0x006D71B8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004301D8",
+    "0x0069AC3B"
+   ]
+  },
+  "iw4x.dll!SteamFriends": {
+   "iat": "0x006D75EC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004304B9",
+    "0x00441FC7"
+   ]
+  },
+  "USER32.dll!ShowWindow": {
+   "iat": "0x006D7350",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00430602",
+    "0x0044D731",
+    "0x004528AC",
+    "0x004A7B1C",
+    "0x004E1F01",
+    "0x005079CF"
+   ]
+  },
+  "USER32.dll!SendMessageA": {
+   "iat": "0x006D7380",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0043061B",
+    "0x00476047"
+   ]
+  },
+  "USER32.dll!OpenClipboard": {
+   "iat": "0x006D7368",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00431664"
+   ]
+  },
+  "USER32.dll!GetClipboardData": {
+   "iat": "0x006D7364",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00431671"
+   ]
+  },
+  "KERNEL32.dll!GlobalLock": {
+   "iat": "0x006D7228",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0043167F"
+   ]
+  },
+  "KERNEL32.dll!GlobalSize": {
+   "iat": "0x006D7224",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00431693",
+    "0x004316A4"
+   ]
+  },
+  "KERNEL32.dll!GlobalUnlock": {
+   "iat": "0x006D7220",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004316B2"
+   ]
+  },
+  "USER32.dll!CloseClipboard": {
+   "iat": "0x006D7360",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004316C8"
+   ]
+  },
+  "KERNEL32.dll!GetModuleFileNameW": {
+   "iat": "0x006D72B0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0043256D"
+   ]
+  },
+  "KERNEL32.dll!VirtualFree": {
+   "iat": "0x006D71E8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00432AEE",
+    "0x0043592F",
+    "0x00435940",
+    "0x0046180D",
+    "0x0047AF88",
+    "0x0048B56F",
+    "0x00496D6C",
+    "0x0049AB1E",
+    "0x004A049B",
+    "0x004AB3DE",
+    "0x004CFBD1",
+    "0x004D5615",
+    "0x0064A0C5"
+   ]
+  },
+  "USER32.dll!DestroyWindow": {
+   "iat": "0x006D739C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0043395E",
+    "0x0044D742",
+    "0x004528C5",
+    "0x0054C470",
+    "0x0054C4C2"
+   ]
+  },
+  "KERNEL32.dll!GetTimeZoneInformation": {
+   "iat": "0x006D7294",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00434A8B",
+    "0x0044967E",
+    "0x004939EB",
+    "0x006C7166"
+   ]
+  },
+  "KERNEL32.dll!GetSystemTime": {
+   "iat": "0x006D7254",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00434AD9",
+    "0x0044191A",
+    "0x00473D32",
+    "0x004FB74E"
+   ]
+  },
+  "KERNEL32.dll!InterlockedCompareExchange": {
+   "iat": "0x006D7194",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00437179",
+    "0x00453AAE",
+    "0x00453D16",
+    "0x0046881F",
+    "0x004798AA",
+    "0x0049D84E",
+    "0x004A1E04",
+    "0x004BDF3B",
+    "0x004BEFB4",
+    "0x004D10AA",
+    "0x004D722F",
+    "0x0050536D",
+    "0x0050FD56",
+    "0x0051161A",
+    "0x00528275",
+    "0x0052C236",
+    "0x0052C6CB",
+    "0x0052C76A",
+    "0x0052CBD9",
+    "0x00548E73",
+    "0x0054A0AC",
+    "0x00643624",
+    "0x00648849"
+   ]
+  },
+  "KERNEL32.dll!CreateThread": {
+   "iat": "0x006D71C8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0043761E",
+    "0x0043A77B",
+    "0x004A102E",
+    "0x004DA9EE",
+    "0x00501D4D",
+    "0x00611570",
+    "0x006BB4EF"
+   ]
+  },
+  "KERNEL32.dll!ResumeThread": {
+   "iat": "0x006D71D0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00437665",
+    "0x0043A7B2",
+    "0x004A1074",
+    "0x004DAA35",
+    "0x004F410C",
+    "0x00501D85"
+   ]
+  },
+  "KERNEL32.dll!SleepEx": {
+   "iat": "0x006D7184",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00437A67",
+    "0x004394E7",
+    "0x005B9BBC",
+    "0x005BA8C9",
+    "0x0069D2B7"
+   ]
+  },
+  "ole32.dll!StringFromGUID2": {
+   "iat": "0x006D75A8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0043CA3A",
+    "0x0043ECBA",
+    "0x004675EA"
+   ]
+  },
+  "ADVAPI32.dll!RegOpenKeyExW": {
+   "iat": "0x006D7014",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0043CA5D",
+    "0x0043ECDD",
+    "0x0046760D",
+    "0x006899F2"
+   ]
+  },
+  "ADVAPI32.dll!RegCloseKey": {
+   "iat": "0x006D7004",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0043CA6E",
+    "0x0043ECEE",
+    "0x0044A5A2",
+    "0x0044A5E4",
+    "0x0046761E",
+    "0x00689AAC"
+   ]
+  },
+  "USER32.dll!TranslateMessage": {
+   "iat": "0x006D7354",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0043D61B"
+   ]
+  },
+  "USER32.dll!DispatchMessageA": {
+   "iat": "0x006D7358",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0043D622"
+   ]
+  },
+  "KERNEL32.dll!ExitProcess": {
+   "iat": "0x006D72A0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00449591",
+    "0x004A7710",
+    "0x004C3A2A",
+    "0x006B8AC5"
+   ]
+  },
+  "KERNEL32.dll!GetComputerNameA": {
+   "iat": "0x006D7298",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00449637"
+   ]
+  },
+  "ADVAPI32.dll!RegOpenKeyA": {
+   "iat": "0x006D700C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0044A521"
+   ]
+  },
+  "ADVAPI32.dll!RegQueryValueExA": {
+   "iat": "0x006D7008",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0044A594"
+   ]
+  },
+  "KERNEL32.dll!InterlockedExchangeAdd": {
+   "iat": "0x006D7174",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0044E8CD",
+    "0x00453A8D",
+    "0x00453C13",
+    "0x00453D33",
+    "0x00471D0B",
+    "0x00495A7F",
+    "0x0049C08A",
+    "0x0049FAB6",
+    "0x004B4406",
+    "0x004C33C5",
+    "0x004C33D6",
+    "0x004C33DE",
+    "0x004CD3BF",
+    "0x004E79C1",
+    "0x005012FE",
+    "0x0050B588",
+    "0x0050B5F3",
+    "0x0050B726",
+    "0x0050B9D6",
+    "0x0050FC82",
+    "0x00514FC1",
+    "0x005163E7",
+    "0x00516433",
+    "0x005240D4",
+    "0x00524711",
+    "0x0052C449",
+    "0x0052C452",
+    "0x0052C516",
+    "0x0052C556",
+    "0x0052C57E",
+    "0x0052C58F",
+    "0x0052C64D",
+    "0x0052CB5F",
+    "0x0052CB74",
+    "0x0054144B",
+    "0x00541474",
+    "0x00546DF1",
+    "0x00546E5E",
+    "0x00547321",
+    "0x005475B5",
+    "0x00547865",
+    "0x00547B11",
+    "0x00547D92",
+    "0x00549E3A",
+    "0x00549F4B",
+    "0x0054A000",
+    "0x005BFD6A",
+    "0x005D2A24"
+   ]
+  },
+  "iw4x.dll!SteamAPI_Init": {
+   "iat": "0x006D75E4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00451151"
+   ]
+  },
+  "iw4x.dll!SteamUtils": {
+   "iat": "0x006D75E0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00451169"
+   ]
+  },
+  "KERNEL32.dll!SetErrorMode": {
+   "iat": "0x006D7250",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0045149C"
+   ]
+  },
+  "USER32.dll!CloseWindow": {
+   "iat": "0x006D73AC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004528B8"
+   ]
+  },
+  "KERNEL32.dll!SuspendThread": {
+   "iat": "0x006D71CC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00455CBC",
+    "0x0045A1CB"
+   ]
+  },
+  "WINMM.dll!waveInGetNumDevs": {
+   "iat": "0x006D73F4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00457C06",
+    "0x00462AB6",
+    "0x00468966",
+    "0x004C1FB6",
+    "0x004D5A06"
+   ]
+  },
+  "WINMM.dll!mixerGetNumDevs": {
+   "iat": "0x006D73F0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00457C15",
+    "0x00462ACA",
+    "0x0046897A",
+    "0x004C1FCB",
+    "0x004D5A15"
+   ]
+  },
+  "WINMM.dll!mixerOpen": {
+   "iat": "0x006D73EC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00457C31",
+    "0x00462AE1",
+    "0x00468991",
+    "0x004C1FE3",
+    "0x004D5A31"
+   ]
+  },
+  "WINMM.dll!mixerGetLineInfoA": {
+   "iat": "0x006D73E8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00457C61",
+    "0x00457C85",
+    "0x00462B2B",
+    "0x004689CA",
+    "0x004C2023",
+    "0x004D5A61",
+    "0x004D5A90"
+   ]
+  },
+  "WINMM.dll!mixerClose": {
+   "iat": "0x006D73E4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00457CB3",
+    "0x00457D73",
+    "0x004C202E",
+    "0x004C2088",
+    "0x004C2129",
+    "0x004D5B62"
+   ]
+  },
+  "WINMM.dll!mixerGetLineControlsA": {
+   "iat": "0x006D73E0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00457D05",
+    "0x00462B90",
+    "0x00468A1D",
+    "0x004C20DD",
+    "0x004D5AF4"
+   ]
+  },
+  "WINMM.dll!mixerGetControlDetailsA": {
+   "iat": "0x006D7404",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00457D46",
+    "0x00462C2C",
+    "0x00468AC8",
+    "0x00468B00",
+    "0x004C211E",
+    "0x004D5B34"
+   ]
+  },
+  "WINMM.dll!mixerSetControlDetails": {
+   "iat": "0x006D73F8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00457D68",
+    "0x00468B4C",
+    "0x004D5B55"
+   ]
+  },
+  "iw4x.dll!SteamAPI_UnregisterCallback": {
+   "iat": "0x006D75C8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0045A984",
+    "0x0045A990",
+    "0x0045A99C",
+    "0x004678D9",
+    "0x004678E5",
+    "0x004678F1",
+    "0x004678FD",
+    "0x00467909",
+    "0x00467915"
+   ]
+  },
+  "USER32.dll!GetWindowRect": {
+   "iat": "0x006D7330",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00463D8E",
+    "0x004734D4",
+    "0x00476053",
+    "0x0064C42E"
+   ]
+  },
+  "USER32.dll!SetCursorPos": {
+   "iat": "0x006D732C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00463DC0",
+    "0x0048A28B",
+    "0x0064C46B",
+    "0x0064C480"
+   ]
+  },
+  "iw4x.dll!SteamAPI_RunCallbacks": {
+   "iat": "0x006D75D0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004663B4"
+   ]
+  },
+  "iw4x.dll!SteamGameServer_Shutdown": {
+   "iat": "0x006D75D4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004678C3"
+   ]
+  },
+  "WINMM.dll!timeBeginPeriod": {
+   "iat": "0x006D73FC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00467A78"
+   ]
+  },
+  "KERNEL32.dll!GetVersionExA": {
+   "iat": "0x006D722C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00467AC7",
+    "0x006BAA7D",
+    "0x006C7D4B"
+   ]
+  },
+  "SHELL32.dll!ShellExecuteA": {
+   "iat": "0x006D72E8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00469F67",
+    "0x00471A9A"
+   ]
+  },
+  "USER32.dll!GetWindowTextA": {
+   "iat": "0x006D7310",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004701CC",
+    "0x0064180B"
+   ]
+  },
+  "USER32.dll!CallWindowProcA": {
+   "iat": "0x006D73A4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004702A8"
+   ]
+  },
+  "KERNEL32.dll!GetCurrentDirectoryA": {
+   "iat": "0x006D7268",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00471A86",
+    "0x006C5A30",
+    "0x006C5A70"
+   ]
+  },
+  "KERNEL32.dll!SetThreadExecutionState": {
+   "iat": "0x006D7264",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004731F7"
+   ]
+  },
+  "USER32.dll!DefWindowProcA": {
+   "iat": "0x006D7394",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00473280",
+    "0x00473404",
+    "0x0064DCD2"
+   ]
+  },
+  "USER32.dll!RegisterWindowMessageA": {
+   "iat": "0x006D73D4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00473320"
+   ]
+  },
+  "USER32.dll!GetWindowLongA": {
+   "iat": "0x006D730C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00473389",
+    "0x00641832",
+    "0x00641839"
+   ]
+  },
+  "KERNEL32.dll!SetPriorityClass": {
+   "iat": "0x006D7260",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0047343A",
+    "0x00473460"
+   ]
+  },
+  "USER32.dll!MonitorFromWindow": {
+   "iat": "0x006D73D0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004734B4"
+   ]
+  },
+  "USER32.dll!GetMonitorInfoA": {
+   "iat": "0x006D73CC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004734C8",
+    "0x0050635B"
+   ]
+  },
+  "USER32.dll!MoveWindow": {
+   "iat": "0x006D73C8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0047350D"
+   ]
+  },
+  "ADVAPI32.dll!InitializeSecurityDescriptor": {
+   "iat": "0x006D7000",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004738E0",
+    "0x0049F80E",
+    "0x004CD18A",
+    "0x004D874F"
+   ]
+  },
+  "ADVAPI32.dll!SetSecurityDescriptorDacl": {
+   "iat": "0x006D7010",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004738EF",
+    "0x0049F81F",
+    "0x004CD19B",
+    "0x004D8760"
+   ]
+  },
+  "KERNEL32.dll!CreateFileMappingA": {
+   "iat": "0x006D7150",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00473954",
+    "0x0049F884",
+    "0x004D87BE"
+   ]
+  },
+  "KERNEL32.dll!MapViewOfFile": {
+   "iat": "0x006D7154",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00473975",
+    "0x0049F8A5",
+    "0x004D87DD",
+    "0x00689DE4"
+   ]
+  },
+  "KERNEL32.dll!UnmapViewOfFile": {
+   "iat": "0x006D72B4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0047399D",
+    "0x0049F8F2",
+    "0x004D87FB",
+    "0x004FCC3C",
+    "0x00689E6E"
+   ]
+  },
+  "WSOCK32.dll!#18": {
+   "iat": "0x006D7474",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00473AE7",
+    "0x006AA1C2"
+   ]
+  },
+  "WSOCK32.dll!#111": {
+   "iat": "0x006D7454",
+   "thunk": "0x00688AFE",
+   "engine_call_sites": [
+    "0x00473AF1",
+    "0x00473B42",
+    "0x0047BEF4",
+    "0x0047BFAB",
+    "0x0047C00D",
+    "0x0047C03B",
+    "0x006836F5",
+    "0x00683903",
+    "0x0069AD87",
+    "0x0069B330",
+    "0x0069B93C",
+    "0x0069BD4A",
+    "0x0069D214",
+    "0x0069D257",
+    "0x0069D2E0",
+    "0x0069D335",
+    "0x0069D4FD",
+    "0x0069D8F7",
+    "0x006A3033",
+    "0x006A30C4",
+    "0x006A3269",
+    "0x006A3318",
+    "0x006A34B0",
+    "0x006A383D",
+    "0x006A3A85",
+    "0x006A4BEF",
+    "0x006A55E3",
+    "0x006A567D",
+    "0x006A570D",
+    "0x006A5DD9",
+    "0x006A5F2B",
+    "0x006A6795",
+    "0x006A7594",
+    "0x006AA1CD",
+    "0x0045C571",
+    "0x0046530A",
+    "0x0048F5F5",
+    "0x004E7720",
+    "0x0064D3CE",
+    "0x0064D526",
+    "0x0064D557",
+    "0x0064D5CD",
+    "0x0064D656",
+    "0x0064D68F",
+    "0x0064D82A",
+    "0x0064D91A",
+    "0x0064D937",
+    "0x0068418B"
+   ]
+  },
+  "WSOCK32.dll!#16": {
+   "iat": "0x006D7428",
+   "thunk": "0x00688B40",
+   "engine_call_sites": [
+    "0x00473B36",
+    "0x0069B931",
+    "0x0064D685",
+    "0x0064D7A3",
+    "0x0064D853"
+   ]
+  },
+  "USER32.dll!PostMessageA": {
+   "iat": "0x006D734C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00475E30"
+   ]
+  },
+  "USER32.dll!GetForegroundWindow": {
+   "iat": "0x006D7338",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00475E73",
+    "0x004EEF11",
+    "0x0064C493",
+    "0x0064C583"
+   ]
+  },
+  "USER32.dll!SetWindowPos": {
+   "iat": "0x006D7378",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004760C9",
+    "0x0064DC8F",
+    "0x0064DCA9"
+   ]
+  },
+  "KERNEL32.dll!GetThreadPriority": {
+   "iat": "0x006D71D8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00478691",
+    "0x0064AE70",
+    "0x0064C222"
+   ]
+  },
+  "WSOCK32.dll!#23": {
+   "iat": "0x006D7424",
+   "thunk": "0x00688B3A",
+   "engine_call_sites": [
+    "0x0047BEE5",
+    "0x00683D3F",
+    "0x0069B021",
+    "0x0069D40C",
+    "0x006A7689",
+    "0x0045C565",
+    "0x0064D3C2",
+    "0x0064D517",
+    "0x0068417D"
+   ]
+  },
+  "WSOCK32.dll!#21": {
+   "iat": "0x006D741C",
+   "thunk": "0x00688B2E",
+   "engine_call_sites": [
+    "0x0047BFA5",
+    "0x0069D32B",
+    "0x0045C5D9",
+    "0x0064D438"
+   ]
+  },
+  "WSOCK32.dll!#2": {
+   "iat": "0x006D7414",
+   "thunk": "0x00688B22",
+   "engine_call_sites": [
+    "0x0047C031",
+    "0x0069D183",
+    "0x0069D1D3",
+    "0x006A34A6",
+    "0x006A76EB",
+    "0x0045C631",
+    "0x0064D4BA"
+   ]
+  },
+  "USER32.dll!GetMessageA": {
+   "iat": "0x006D735C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0048596E",
+    "0x0048598F",
+    "0x0050417B",
+    "0x0050419C"
+   ]
+  },
+  "USER32.dll!ClientToScreen": {
+   "iat": "0x006D7344",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0048A27C"
+   ]
+  },
+  "KERNEL32.dll!CreateEventA": {
+   "iat": "0x006D71A8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004A1008",
+    "0x004CD1C7",
+    "0x004DCC18",
+    "0x00689E0B",
+    "0x0069AF61",
+    "0x0069AF86",
+    "0x0069AF9B"
+   ]
+  },
+  "USER32.dll!ShowCursor": {
+   "iat": "0x006D7348",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004A4D28",
+    "0x004A4D38"
+   ]
+  },
+  "KERNEL32.dll!SetThreadAffinityMask": {
+   "iat": "0x006D71D4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004A5E50",
+    "0x0061161B"
+   ]
+  },
+  "USER32.dll!UpdateWindow": {
+   "iat": "0x006D7398",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004A7B28"
+   ]
+  },
+  "KERNEL32.dll!FindResourceW": {
+   "iat": "0x006D72C4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004B0A5E",
+    "0x004B0A6A",
+    "0x004B0A76"
+   ]
+  },
+  "KERNEL32.dll!SizeofResource": {
+   "iat": "0x006D72C0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004B0A94",
+    "0x004B0A9C",
+    "0x004B0AC5"
+   ]
+  },
+  "KERNEL32.dll!LoadResource": {
+   "iat": "0x006D72BC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004B0ADD",
+    "0x004B0AE3",
+    "0x004B0AF1"
+   ]
+  },
+  "KERNEL32.dll!InterlockedExchange": {
+   "iat": "0x006D7170",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004B0F07",
+    "0x004C8727",
+    "0x005D4E8A"
+   ]
+  },
+  "KERNEL32.dll!GetProcAddress": {
+   "iat": "0x006D7210",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004B14CC",
+    "0x006A5CF8",
+    "0x006B8AA6",
+    "0x006BD06A",
+    "0x006BE713",
+    "0x006BE78A",
+    "0x006BE895",
+    "0x006BE8A5",
+    "0x006C84AF",
+    "0x006D05EB",
+    "0x006D0618",
+    "0x006D0745",
+    "0x006D084C"
+   ]
+  },
+  "KERNEL32.dll!GlobalMemoryStatus": {
+   "iat": "0x006D720C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004B15F6"
+   ]
+  },
+  "KERNEL32.dll!DeleteFileA": {
+   "iat": "0x006D724C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004C9545",
+    "0x004D69AC",
+    "0x00682905",
+    "0x006B6EB0"
+   ]
+  },
+  "USER32.dll!ChangeDisplaySettingsA": {
+   "iat": "0x006D7324",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004CFA0C"
+   ]
+  },
+  "USER32.dll!EnumThreadWindows": {
+   "iat": "0x006D7320",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004CFA20"
+   ]
+  },
+  "GDI32.dll!SetDeviceGammaRamp": {
+   "iat": "0x006D7038",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004CFA69"
+   ]
+  },
+  "WINMM.dll!timeEndPeriod": {
+   "iat": "0x006D7400",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004D6972"
+   ]
+  },
+  "KERNEL32.dll!GetStartupInfoW": {
+   "iat": "0x006D72D8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004DC3A0"
+   ]
+  },
+  "KERNEL32.dll!GetCommandLineW": {
+   "iat": "0x006D72D4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004DC3A6"
+   ]
+  },
+  "KERNEL32.dll!GetEnvironmentStringsW": {
+   "iat": "0x006D72D0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004DC3B0",
+    "0x006C9F49",
+    "0x006C9F83",
+    "0x006D40FF",
+    "0x006D4136"
+   ]
+  },
+  "KERNEL32.dll!GetCurrentDirectoryW": {
+   "iat": "0x006D72CC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004DC3C4"
+   ]
+  },
+  "KERNEL32.dll!GetConsoleWindow": {
+   "iat": "0x006D72C8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004DC401"
+   ]
+  },
+  "KERNEL32.dll!GetSystemInfo": {
+   "iat": "0x006D7218",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004F01C9"
+   ]
+  },
+  "KERNEL32.dll!QueryPerformanceCounter": {
+   "iat": "0x006D71F0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004F6E24",
+    "0x0064AEB2",
+    "0x0064AEC3",
+    "0x0064AECA",
+    "0x0064AF06",
+    "0x006CA0BF"
+   ]
+  },
+  "KERNEL32.dll!EnterCriticalSection": {
+   "iat": "0x006D7204",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x004FC20F",
+    "0x006B8FE3",
+    "0x006B9012",
+    "0x006C0B9B",
+    "0x006C5435",
+    "0x006C997B",
+    "0x006C9A6F"
+   ]
+  },
+  "USER32.dll!GetSystemMetrics": {
+   "iat": "0x006D738C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00506389",
+    "0x0050638F"
+   ]
+  },
+  "USER32.dll!EnumDisplayMonitors": {
+   "iat": "0x006D72F8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00507367"
+   ]
+  },
+  "USER32.dll!MonitorFromPoint": {
+   "iat": "0x006D7300",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00507392"
+   ]
+  },
+  "USER32.dll!AdjustWindowRectEx": {
+   "iat": "0x006D72FC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0050766F"
+   ]
+  },
+  "USER32.dll!CreateWindowExA": {
+   "iat": "0x006D7384",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x005076AA",
+    "0x0054C440"
+   ]
+  },
+  "KERNEL32.dll!GlobalMemoryStatusEx": {
+   "iat": "0x006D7108",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0051F9FC"
+   ]
+  },
+  "KERNEL32.dll!ReadFileEx": {
+   "iat": "0x006D7180",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x005B9B5E",
+    "0x005BA853"
+   ]
+  },
+  "KERNEL32.dll!GetProcessAffinityMask": {
+   "iat": "0x006D71B0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00611368",
+    "0x0064C142"
+   ]
+  },
+  "KERNEL32.dll!RaiseException": {
+   "iat": "0x006D71C4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006114BA",
+    "0x006B9B21",
+    "0x006CA984"
+   ]
+  },
+  "KERNEL32.dll!QueryPerformanceFrequency": {
+   "iat": "0x006D71F4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0064AEA1"
+   ]
+  },
+  "KERNEL32.dll!SetProcessAffinityMask": {
+   "iat": "0x006D7214",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0064C15A",
+    "0x0064C1BC"
+   ]
+  },
+  "USER32.dll!GetCursorPos": {
+   "iat": "0x006D7340",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0064C4AB"
+   ]
+  },
+  "USER32.dll!ScreenToClient": {
+   "iat": "0x006D733C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0064C4F5"
+   ]
+  },
+  "KERNEL32.dll!FormatMessageA": {
+   "iat": "0x006D721C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0064CFEA",
+    "0x006932E4"
+   ]
+  },
+  "KERNEL32.dll!OpenProcess": {
+   "iat": "0x006D723C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0064D113"
+   ]
+  },
+  "GDI32.dll!CreateSolidBrush": {
+   "iat": "0x006D7044",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0064D2BD"
+   ]
+  },
+  "USER32.dll!RegisterClassExA": {
+   "iat": "0x006D736C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0064D2D3"
+   ]
+  },
+  "USER32.dll!PostQuitMessage": {
+   "iat": "0x006D73A0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0064DCF4"
+   ]
+  },
+  "USER32.dll!GetAsyncKeyState": {
+   "iat": "0x006D73B4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0064DDD0"
+   ]
+  },
+  "USER32.dll!CallNextHookEx": {
+   "iat": "0x006D73B0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0064DE1B"
+   ]
+  },
+  "USER32.dll!MapVirtualKeyA": {
+   "iat": "0x006D73C4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0064DF0E"
+   ]
+  },
+  "iw4x.dll!SteamRemoteStorage": {
+   "iat": "0x006D75BC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00682F3B",
+    "0x00682FC6",
+    "0x006830CA"
+   ]
+  },
+  "WSOCK32.dll!#19": {
+   "iat": "0x006D742C",
+   "thunk": "0x00688B46",
+   "engine_call_sites": [
+    "0x006836E9",
+    "0x00683E64",
+    "0x0069BD3D",
+    "0x006A4BE5",
+    "0x006A55D9",
+    "0x006A5673",
+    "0x006A5703",
+    "0x0064D64C",
+    "0x0064D783",
+    "0x0064D820"
+   ]
+  },
+  "WSOCK32.dll!#20": {
+   "iat": "0x006D740C",
+   "thunk": "0x00688B16",
+   "engine_call_sites": [
+    "0x006838D6",
+    "0x006A2FB9",
+    "0x006A3029",
+    "0x006A30BA",
+    "0x006A31B7",
+    "0x006A325F",
+    "0x006A330E",
+    "0x006A3833",
+    "0x0048F5CB",
+    "0x0048F5E7",
+    "0x004B4211"
+   ]
+  },
+  "WSOCK32.dll!#52": {
+   "iat": "0x006D7458",
+   "thunk": "0x00688B04",
+   "engine_call_sites": [
+    "0x00683D1B",
+    "0x0069AD5D",
+    "0x0069B326",
+    "0x004C5DB2",
+    "0x0064D54E",
+    "0x0064D92C"
+   ]
+  },
+  "WSOCK32.dll!#9": {
+   "iat": "0x006D7418",
+   "thunk": "0x00688B28",
+   "engine_call_sites": [
+    "0x00683D6F",
+    "0x0069D12F",
+    "0x0069D15E",
+    "0x006AA730",
+    "0x006AAE6A",
+    "0x006AAF70",
+    "0x006AC595",
+    "0x00416B7A",
+    "0x0042C2E5",
+    "0x004359FF",
+    "0x00443B8D",
+    "0x0044E5A6",
+    "0x0045C61F",
+    "0x0049C29A",
+    "0x004E58F5",
+    "0x0064D4A1",
+    "0x0064D5AB",
+    "0x0064D806",
+    "0x00682317",
+    "0x006823BF",
+    "0x00682541",
+    "0x006835AA",
+    "0x00684206"
+   ]
+  },
+  "WSOCK32.dll!#4": {
+   "iat": "0x006D7430",
+   "thunk": "0x00688B4C",
+   "engine_call_sites": [
+    "0x00683D88",
+    "0x0069D4EE",
+    "0x0064D5C3",
+    "0x0068422C"
+   ]
+  },
+  "WSOCK32.dll!#6": {
+   "iat": "0x006D746C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00683DD3",
+    "0x0069D20A",
+    "0x006A6181",
+    "0x006A7586",
+    "0x006A7708"
+   ]
+  },
+  "WSOCK32.dll!#11": {
+   "iat": "0x006D7470",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00683E10"
+   ]
+  },
+  "KERNEL32.dll!GetSystemDirectoryW": {
+   "iat": "0x006D72A8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00689AE1",
+    "0x00689B02",
+    "0x00689BEC",
+    "0x00689C15"
+   ]
+  },
+  "KERNEL32.dll!GetWindowsDirectoryW": {
+   "iat": "0x006D72AC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00689B6C",
+    "0x00689B95"
+   ]
+  },
+  "KERNEL32.dll!OpenEventA": {
+   "iat": "0x006D7144",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00689D99"
+   ]
+  },
+  "KERNEL32.dll!OpenFileMappingA": {
+   "iat": "0x006D7148",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x00689DCA"
+   ]
+  },
+  "WSOCK32.dll!#115": {
+   "iat": "0x006D7468",
+   "thunk": "0x00688B5E",
+   "engine_call_sites": [
+    "0x0069279D",
+    "0x006A49DA",
+    "0x0049186A"
+   ]
+  },
+  "WSOCK32.dll!#116": {
+   "iat": "0x006D743C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006927CA",
+    "0x006A49F5"
+   ]
+  },
+  "KERNEL32.dll!ReleaseMutex": {
+   "iat": "0x006D70F8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0069ACE4",
+    "0x0069AE0D",
+    "0x0069B07E"
+   ]
+  },
+  "WSOCK32.dll!#112": {
+   "iat": "0x006D7440",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0069AD48",
+    "0x0069B126",
+    "0x006AA06B"
+   ]
+  },
+  "KERNEL32.dll!CreateMutexA": {
+   "iat": "0x006D70F0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0069AF46",
+    "0x0069AF6D"
+   ]
+  },
+  "KERNEL32.dll!WaitForMultipleObjects": {
+   "iat": "0x006D70F4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0069B016",
+    "0x006A5E91"
+   ]
+  },
+  "KERNEL32.dll!TerminateThread": {
+   "iat": "0x006D70E8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0069B0C3"
+   ]
+  },
+  "KERNEL32.dll!GetExitCodeThread": {
+   "iat": "0x006D70EC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0069B133"
+   ]
+  },
+  "WSOCK32.dll!#12": {
+   "iat": "0x006D7420",
+   "thunk": "0x00688B34",
+   "engine_call_sites": [
+    "0x0069CF57",
+    "0x0045C5A4",
+    "0x0064D402"
+   ]
+  },
+  "WSOCK32.dll!#15": {
+   "iat": "0x006D7460",
+   "thunk": "0x00688AF8",
+   "engine_call_sites": [
+    "0x0069D1C1",
+    "0x006A771B",
+    "0x006AA9E9",
+    "0x006AAA2D",
+    "0x006AAA71",
+    "0x006AAAB5",
+    "0x006AAFF7",
+    "0x004B4229",
+    "0x004B425F",
+    "0x005A9E59",
+    "0x00682669",
+    "0x00683582"
+   ]
+  },
+  "WSOCK32.dll!#7": {
+   "iat": "0x006D7444",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x0069D2D6"
+   ]
+  },
+  "WSOCK32.dll!#17": {
+   "iat": "0x006D7464",
+   "thunk": "0x00688B10",
+   "engine_call_sites": [
+    "0x006A3AE6",
+    "0x004652FA",
+    "0x00481EFB"
+   ]
+  },
+  "KERNEL32.dll!LoadLibraryA": {
+   "iat": "0x006D70D4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006A5CBC",
+    "0x006CD121"
+   ]
+  },
+  "KERNEL32.dll!FreeLibrary": {
+   "iat": "0x006D70D8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006A5D1C",
+    "0x006A5D59",
+    "0x006A5DBA",
+    "0x006A5DF7",
+    "0x006A5E41",
+    "0x006A5F49"
+   ]
+  },
+  "KERNEL32.dll!GetStdHandle": {
+   "iat": "0x006D70DC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006A5E0C",
+    "0x006C350D",
+    "0x006C610F"
+   ]
+  },
+  "KERNEL32.dll!GetFileType": {
+   "iat": "0x006D70E0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006A5E52",
+    "0x006BBBD2",
+    "0x006C6085",
+    "0x006C6121",
+    "0x006CE3E9"
+   ]
+  },
+  "KERNEL32.dll!PeekNamedPipe": {
+   "iat": "0x006D70E4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006A5EBD",
+    "0x006A5F08",
+    "0x006BBC5A"
+   ]
+  },
+  "WSOCK32.dll!#1": {
+   "iat": "0x006D7448",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006A619E"
+   ]
+  },
+  "WSOCK32.dll!#13": {
+   "iat": "0x006D744C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006A7727"
+   ]
+  },
+  "KERNEL32.dll!ExpandEnvironmentStringsA": {
+   "iat": "0x006D70D0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006AB357"
+   ]
+  },
+  "KERNEL32.dll!MoveFileA": {
+   "iat": "0x006D70C8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006B770F"
+   ]
+  },
+  "KERNEL32.dll!FindFirstFileA": {
+   "iat": "0x006D7100",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006B785C",
+    "0x006B9E3E",
+    "0x006BC283"
+   ]
+  },
+  "KERNEL32.dll!GetDriveTypeA": {
+   "iat": "0x006D70C0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006B78B7",
+    "0x006BA073",
+    "0x006BC2DE"
+   ]
+  },
+  "KERNEL32.dll!FileTimeToLocalFileTime": {
+   "iat": "0x006D70C4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006B7943",
+    "0x006B79B5",
+    "0x006B7A27",
+    "0x006B9DA3",
+    "0x006BBCE0",
+    "0x006BBD52",
+    "0x006BBDC4",
+    "0x006BC36A",
+    "0x006BC3DC",
+    "0x006BC44E"
+   ]
+  },
+  "KERNEL32.dll!FindClose": {
+   "iat": "0x006D7104",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006B7A74",
+    "0x006B7ABE",
+    "0x006B9D6E",
+    "0x006BC4A3",
+    "0x006BC502"
+   ]
+  },
+  "KERNEL32.dll!HeapReAlloc": {
+   "iat": "0x006D70B8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006B91AD",
+    "0x006B922E",
+    "0x006C0F52"
+   ]
+  },
+  "KERNEL32.dll!IsDebuggerPresent": {
+   "iat": "0x006D70A8",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006B95CC",
+    "0x006CA1AF"
+   ]
+  },
+  "KERNEL32.dll!SetUnhandledExceptionFilter": {
+   "iat": "0x006D70AC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006B95D6",
+    "0x006C96F8",
+    "0x006C9B9B",
+    "0x006CA1C4"
+   ]
+  },
+  "KERNEL32.dll!UnhandledExceptionFilter": {
+   "iat": "0x006D70B0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006B95E0",
+    "0x006C9702",
+    "0x006CA1CF"
+   ]
+  },
+  "KERNEL32.dll!TerminateProcess": {
+   "iat": "0x006D7160",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006B9602",
+    "0x006CA1F2"
+   ]
+  },
+  "KERNEL32.dll!CreateDirectoryA": {
+   "iat": "0x006D70A4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006B9D44"
+   ]
+  },
+  "KERNEL32.dll!FindNextFileA": {
+   "iat": "0x006D70FC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006B9F77"
+   ]
+  },
+  "KERNEL32.dll!GetStartupInfoA": {
+   "iat": "0x006D709C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006BAA43",
+    "0x006C5F6F"
+   ]
+  },
+  "KERNEL32.dll!GetCommandLineA": {
+   "iat": "0x006D70A0",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006BAB3C"
+   ]
+  },
+  "KERNEL32.dll!ExitThread": {
+   "iat": "0x006D7098",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006BB3A8",
+    "0x006BB420"
+   ]
+  },
+  "KERNEL32.dll!SetFilePointer": {
+   "iat": "0x006D7094",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006BBE91",
+    "0x006C5E39"
+   ]
+  },
+  "KERNEL32.dll!GetCPInfo": {
+   "iat": "0x006D7090",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006BDD38",
+    "0x006BE040",
+    "0x006CCA57"
+   ]
+  },
+  "KERNEL32.dll!GetOEMCP": {
+   "iat": "0x006D7088",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006BDF69"
+   ]
+  },
+  "KERNEL32.dll!GetACP": {
+   "iat": "0x006D708C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006BDF8C"
+   ]
+  },
+  "KERNEL32.dll!IsValidCodePage": {
+   "iat": "0x006D7084",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006BE02D"
+   ]
+  },
+  "KERNEL32.dll!TlsGetValue": {
+   "iat": "0x006D7080",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006BE6CC",
+    "0x006BE743",
+    "0x006BE7B7",
+    "0x006BE7CF",
+    "0x006BEADE"
+   ]
+  },
+  "KERNEL32.dll!TlsAlloc": {
+   "iat": "0x006D707C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006BE7A4",
+    "0x006BEBC7"
+   ]
+  },
+  "KERNEL32.dll!TlsSetValue": {
+   "iat": "0x006D7078",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006BE7F0",
+    "0x006BEB21"
+   ]
+  },
+  "KERNEL32.dll!TlsFree": {
+   "iat": "0x006D7074",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006BE83E",
+    "0x006BEC4E",
+    "0x006BEC81"
+   ]
+  },
+  "KERNEL32.dll!LCMapStringW": {
+   "iat": "0x006D7064",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006BECF7",
+    "0x006BEEBA"
+   ]
+  },
+  "KERNEL32.dll!WideCharToMultiByte": {
+   "iat": "0x006D706C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006BEEDD",
+    "0x006C3258",
+    "0x006C327E",
+    "0x006C6B67",
+    "0x006C6E38",
+    "0x006C71E4",
+    "0x006C7218",
+    "0x006C9FBE",
+    "0x006C9FE0",
+    "0x006CB801",
+    "0x006CB827",
+    "0x006CB84C",
+    "0x006CBA3D",
+    "0x006CEF17",
+    "0x006D3BF7",
+    "0x006D3C22",
+    "0x006D3C36",
+    "0x006D3C5B",
+    "0x006D438C"
+   ]
+  },
+  "KERNEL32.dll!LCMapStringA": {
+   "iat": "0x006D7070",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006BF02C"
+   ]
+  },
+  "KERNEL32.dll!HeapCreate": {
+   "iat": "0x006D705C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006C09B4"
+   ]
+  },
+  "KERNEL32.dll!HeapDestroy": {
+   "iat": "0x006D7060",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006C09EA"
+   ]
+  },
+  "KERNEL32.dll!DeleteCriticalSection": {
+   "iat": "0x006D7058",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006C0A61",
+    "0x006C0A8B",
+    "0x006C857D"
+   ]
+  },
+  "KERNEL32.dll!SetHandleCount": {
+   "iat": "0x006D7054",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006C6179"
+   ]
+  },
+  "KERNEL32.dll!MultiByteToWideChar": {
+   "iat": "0x006D7068",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006C66B1",
+    "0x006CB797",
+    "0x006CB7E6",
+    "0x006CBC58",
+    "0x006CBCC6",
+    "0x006D3776",
+    "0x006D378C",
+    "0x006D37B0",
+    "0x006D37DF",
+    "0x006D3FAE",
+    "0x006D3FD2",
+    "0x006D41AC",
+    "0x006D4207"
+   ]
+  },
+  "KERNEL32.dll!GetConsoleMode": {
+   "iat": "0x006D704C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006C6A95"
+   ]
+  },
+  "KERNEL32.dll!GetConsoleCP": {
+   "iat": "0x006D7050",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006C6AB1"
+   ]
+  },
+  "KERNEL32.dll!VirtualQuery": {
+   "iat": "0x006D70CC",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006C7D14"
+   ]
+  },
+  "KERNEL32.dll!FlushFileBuffers": {
+   "iat": "0x006D7138",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006C95C8"
+   ]
+  },
+  "KERNEL32.dll!SetStdHandle": {
+   "iat": "0x006D713C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006C97DD",
+    "0x006C985E"
+   ]
+  },
+  "KERNEL32.dll!FreeEnvironmentStringsW": {
+   "iat": "0x006D710C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006C9FF9",
+    "0x006D416E"
+   ]
+  },
+  "KERNEL32.dll!GetEnvironmentStrings": {
+   "iat": "0x006D70B4",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006CA00B",
+    "0x006D418F"
+   ]
+  },
+  "KERNEL32.dll!FreeEnvironmentStringsA": {
+   "iat": "0x006D7140",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006CA03C",
+    "0x006CA053",
+    "0x006D41DD",
+    "0x006D4231"
+   ]
+  },
+  "KERNEL32.dll!GetStringTypeW": {
+   "iat": "0x006D7114",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006CB1B2",
+    "0x006CB2A1"
+   ]
+  },
+  "KERNEL32.dll!GetStringTypeA": {
+   "iat": "0x006D7110",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006CB316"
+   ]
+  },
+  "KERNEL32.dll!GetLocaleInfoA": {
+   "iat": "0x006D7118",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006CB6B2"
+   ]
+  },
+  "KERNEL32.dll!CompareStringW": {
+   "iat": "0x006D7120",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006CC974",
+    "0x006CCBDE",
+    "0x006D42B8",
+    "0x006D4335"
+   ]
+  },
+  "KERNEL32.dll!CompareStringA": {
+   "iat": "0x006D711C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006CCC98",
+    "0x006D448C"
+   ]
+  },
+  "KERNEL32.dll!SetEnvironmentVariableA": {
+   "iat": "0x006D7124",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006CD0A4",
+    "0x006D3C7B"
+   ]
+  },
+  "KERNEL32.dll!WriteConsoleW": {
+   "iat": "0x006D7130",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006CEEDD"
+   ]
+  },
+  "KERNEL32.dll!GetConsoleOutputCP": {
+   "iat": "0x006D712C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006CEF10"
+   ]
+  },
+  "KERNEL32.dll!WriteConsoleA": {
+   "iat": "0x006D7128",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006CEF33"
+   ]
+  },
+  "KERNEL32.dll!SetEndOfFile": {
+   "iat": "0x006D7134",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006D024C"
+   ]
+  },
+  "KERNEL32.dll!SetEnvironmentVariableW": {
+   "iat": "0x006D715C",
+   "thunk": "0x00000000",
+   "engine_call_sites": [
+    "0x006D3BB5"
+   ]
+  },
+  "mss32.dll!_AIL_shutdown@0": {
+   "iat": "0x006D74F0",
+   "thunk": "0x00689ECE",
+   "engine_call_sites": [
+    "0x004014A4",
+    "0x004F5128",
+    "0x0064BD7D"
+   ]
+  },
+  "mss32.dll!_AIL_set_sample_reverb_levels@12": {
+   "iat": "0x006D755C",
+   "thunk": "0x00689F28",
+   "engine_call_sites": [
+    "0x0040A78F",
+    "0x0047F181",
+    "0x004B04E2",
+    "0x004B8AB7",
+    "0x0064B811"
+   ]
+  },
+  "mss32.dll!_AIL_resume_sample@4": {
+   "iat": "0x006D7518",
+   "thunk": "0x00689EF8",
+   "engine_call_sites": [
+    "0x00412EDE",
+    "0x0047F255",
+    "0x004B8BC7",
+    "0x004BFB2E"
+   ]
+  },
+  "WSOCK32.dll!#8": {
+   "iat": "0x006D7478",
+   "thunk": "0x00688B64",
+   "engine_call_sites": [
+    "0x00416B66"
+   ]
+  },
+  "mss32.dll!_AIL_end_sample@4": {
+   "iat": "0x006D74DC",
+   "thunk": "0x00689EEC",
+   "engine_call_sites": [
+    "0x004179CD"
+   ]
+  },
+  "mss32.dll!_AIL_pause_stream@8": {
+   "iat": "0x006D7558",
+   "thunk": "0x00689F04",
+   "engine_call_sites": [
+    "0x004185F4",
+    "0x004C8E18",
+    "0x004CD32F",
+    "0x0064B9AB"
+   ]
+  },
+  "mss32.dll!_AIL_set_sample_3D_position@16": {
+   "iat": "0x006D74E8",
+   "thunk": "0x00689EDA",
+   "engine_call_sites": [
+    "0x0041DAFE",
+    "0x0048B653"
+   ]
+  },
+  "mss32.dll!_AIL_close_stream@4": {
+   "iat": "0x006D7554",
+   "thunk": "0x00689EFE",
+   "engine_call_sites": [
+    "0x00430C36",
+    "0x00430C50",
+    "0x0064B72A",
+    "0x0064B745",
+    "0x0064BAF9"
+   ]
+  },
+  "mss32.dll!_AIL_set_sample_volume_levels@12": {
+   "iat": "0x006D7588",
+   "thunk": "0x00689F5E",
+   "engine_call_sites": [
+    "0x004311CB",
+    "0x0047F12F",
+    "0x004F04E9",
+    "0x0064BC48",
+    "0x0064BC70",
+    "0x0064BCEF",
+    "0x0064BD06"
+   ]
+  },
+  "mss32.dll!_AIL_stop_sample@4": {
+   "iat": "0x006D74D8",
+   "thunk": "0x00689EF2",
+   "engine_call_sites": [
+    "0x00436B1D"
+   ]
+  },
+  "mss32.dll!_AIL_sample_channel_levels@8": {
+   "iat": "0x006D7560",
+   "thunk": "0x00689F10",
+   "engine_call_sites": [
+    "0x00446C1B"
+   ]
+  },
+  "mss32.dll!_AIL_set_sample_channel_levels@12": {
+   "iat": "0x006D759C",
+   "thunk": "0x00689F0A",
+   "engine_call_sites": [
+    "0x00446C8D",
+    "0x0064B698"
+   ]
+  },
+  "mss32.dll!_AIL_stream_sample_handle@4": {
+   "iat": "0x006D74E4",
+   "thunk": "0x00689EE0",
+   "engine_call_sites": [
+    "0x00449C5A",
+    "0x00464ED9",
+    "0x0048B631",
+    "0x004B049B",
+    "0x0064B709",
+    "0x0064BCA6"
+   ]
+  },
+  "DSOUND.dll!#11": {
+   "iat": "0x006D702C",
+   "thunk": "0x00689FD6",
+   "engine_call_sites": [
+    "0x00455EC8"
+   ]
+  },
+  "WSOCK32.dll!#14": {
+   "iat": "0x006D7434",
+   "thunk": "0x00688B52",
+   "engine_call_sites": [
+    "0x004562F3",
+    "0x0064D9AC",
+    "0x00683571"
+   ]
+  },
+  "mss32.dll!_AIL_stream_ms_position@12": {
+   "iat": "0x006D7548",
+   "thunk": "0x00689F40",
+   "engine_call_sites": [
+    "0x0045CA46",
+    "0x0064B718"
+   ]
+  },
+  "mss32.dll!_AIL_sample_ms_position@12": {
+   "iat": "0x006D758C",
+   "thunk": "0x00689F64",
+   "engine_call_sites": [
+    "0x0045CA6E",
+    "0x0047F057",
+    "0x00496AF3",
+    "0x004B8913"
+   ]
+  },
+  "mss32.dll!_AIL_set_sample_playback_rate@8": {
+   "iat": "0x006D7570",
+   "thunk": "0x00689F34",
+   "engine_call_sites": [
+    "0x00464EE0",
+    "0x00468568",
+    "0x0047F0B7",
+    "0x004B8A58",
+    "0x0064B7DD"
+   ]
+  },
+  "mss32.dll!_AIL_set_sample_info@8": {
+   "iat": "0x006D7524",
+   "thunk": "0x00689FBE",
+   "engine_call_sites": [
+    "0x0047F04A",
+    "0x004B8906"
+   ]
+  },
+  "mss32.dll!_AIL_sample_playback_rate@4": {
+   "iat": "0x006D7544",
+   "thunk": "0x00689F3A",
+   "engine_call_sites": [
+    "0x0047F07C",
+    "0x004B8A1D",
+    "0x0064B77E"
+   ]
+  },
+  "mss32.dll!_AIL_set_sample_loop_count@8": {
+   "iat": "0x006D7528",
+   "thunk": "0x00689FB8",
+   "engine_call_sites": [
+    "0x0047F140",
+    "0x004B8A76"
+   ]
+  },
+  "mss32.dll!_AIL_set_sample_ms_position@8": {
+   "iat": "0x006D752C",
+   "thunk": "0x00689FB2",
+   "engine_call_sites": [
+    "0x0047F1E2",
+    "0x004B8B54"
+   ]
+  },
+  "mss32.dll!_AIL_set_sample_processor@12": {
+   "iat": "0x006D74F8",
+   "thunk": "0x00689EC2",
+   "engine_call_sites": [
+    "0x0047F224",
+    "0x004B8B96",
+    "0x0064B401",
+    "0x0064B441",
+    "0x0064B53F",
+    "0x0064B97F"
+   ]
+  },
+  "mss32.dll!_AIL_sample_status@4": {
+   "iat": "0x006D7598",
+   "thunk": "0x00689F76",
+   "engine_call_sites": [
+    "0x0049BE62",
+    "0x004F0451"
+   ]
+  },
+  "DSOUND.dll!#6": {
+   "iat": "0x006D7030",
+   "thunk": "0x00689FDC",
+   "engine_call_sites": [
+    "0x0049BFEA"
+   ]
+  },
+  "mss32.dll!_AIL_set_sample_3D_distances@16": {
+   "iat": "0x006D7568",
+   "thunk": "0x00689F16",
+   "engine_call_sites": [
+    "0x004B89F8",
+    "0x0064B94F"
+   ]
+  },
+  "WSOCK32.dll!#10": {
+   "iat": "0x006D745C",
+   "thunk": "0x00688B0A",
+   "engine_call_sites": [
+    "0x004C5D9C",
+    "0x00684215"
+   ]
+  },
+  "mss32.dll!_AIL_stream_status@4": {
+   "iat": "0x006D75A0",
+   "thunk": "0x00689F7C",
+   "engine_call_sites": [
+    "0x004C8CE5"
+   ]
+  },
+  "mss32.dll!_AIL_sample_volume_pan@12": {
+   "iat": "0x006D7590",
+   "thunk": "0x00689F6A",
+   "engine_call_sites": [
+    "0x004EC4C5",
+    "0x00502516"
+   ]
+  },
+  "mss32.dll!_AIL_digital_CPU_percent@4": {
+   "iat": "0x006D74EC",
+   "thunk": "0x00689ED4",
+   "engine_call_sites": [
+    "0x004F0226"
+   ]
+  },
+  "mss32.dll!_AIL_set_file_callbacks@16": {
+   "iat": "0x006D7530",
+   "thunk": "0x00689FAC",
+   "engine_call_sites": [
+    "0x004F50C3"
+   ]
+  },
+  "mss32.dll!_AIL_set_redist_directory@4": {
+   "iat": "0x006D7534",
+   "thunk": "0x00689FA6",
+   "engine_call_sites": [
+    "0x004F50CD"
+   ]
+  },
+  "mss32.dll!_AIL_startup@0": {
+   "iat": "0x006D74F4",
+   "thunk": "0x00689EC8",
+   "engine_call_sites": [
+    "0x004F50F2",
+    "0x0064BD82"
+   ]
+  },
+  "mss32.dll!_AIL_sample_volume_levels@12": {
+   "iat": "0x006D7584",
+   "thunk": "0x00689F58",
+   "engine_call_sites": [
+    "0x004FC338"
+   ]
+  },
+  "mss32.dll!_AIL_sample_3D_position@16": {
+   "iat": "0x006D7594",
+   "thunk": "0x00689F70",
+   "engine_call_sites": [
+    "0x00502549"
+   ]
+  },
+  "mss32.dll!_AIL_set_room_type@8": {
+   "iat": "0x006D7580",
+   "thunk": "0x00689F52",
+   "engine_call_sites": [
+    "0x00502BD4"
+   ]
+  },
+  "binkw32.dll!_BinkPause@8": {
+   "iat": "0x006D748C",
+   "thunk": "0x006D0902",
+   "engine_call_sites": [
+    "0x0051BB14",
+    "0x0051BD2B"
+   ]
+  },
+  "binkw32.dll!_BinkWait@4": {
+   "iat": "0x006D74C0",
+   "thunk": "0x006D08C0",
+   "engine_call_sites": [
+    "0x0051BB2B"
+   ]
+  },
+  "binkw32.dll!_BinkDoFrame@4": {
+   "iat": "0x006D74BC",
+   "thunk": "0x006D08AE",
+   "engine_call_sites": [
+    "0x0051BB48"
+   ]
+  },
+  "binkw32.dll!_BinkNextFrame@4": {
+   "iat": "0x006D74AC",
+   "thunk": "0x006D08CC",
+   "engine_call_sites": [
+    "0x0051BB8E"
+   ]
+  },
+  "binkw32.dll!_BinkControlBackgroundIO@8": {
+   "iat": "0x006D74A8",
+   "thunk": "0x006D08D8",
+   "engine_call_sites": [
+    "0x0051BBB4",
+    "0x0051BC65",
+    "0x0051BCA3",
+    "0x0051BCDD",
+    "0x0051BFDD"
+   ]
+  },
+  "binkw32.dll!_BinkGetRealtime@12": {
+   "iat": "0x006D74B0",
+   "thunk": "0x006D08C6",
+   "engine_call_sites": [
+    "0x0051BBDD"
+   ]
+  },
+  "binkw32.dll!_BinkClose@4": {
+   "iat": "0x006D74C8",
+   "thunk": "0x006D08D2",
+   "engine_call_sites": [
+    "0x0051C004"
+   ]
+  },
+  "binkw32.dll!_BinkOpen@8": {
+   "iat": "0x006D74A0",
+   "thunk": "0x006D08E4",
+   "engine_call_sites": [
+    "0x0051C1C5",
+    "0x0051C220"
+   ]
+  },
+  "binkw32.dll!_BinkGetError@0": {
+   "iat": "0x006D74A4",
+   "thunk": "0x006D08DE",
+   "engine_call_sites": [
+    "0x0051C1DF",
+    "0x0051C232"
+   ]
+  },
+  "binkw32.dll!_BinkSetIOSize@4": {
+   "iat": "0x006D7488",
+   "thunk": "0x006D08FC",
+   "engine_call_sites": [
+    "0x0051C215"
+   ]
+  },
+  "binkw32.dll!_BinkSetError@4": {
+   "iat": "0x006D7498",
+   "thunk": "0x006D0914",
+   "engine_call_sites": [
+    "0x0051C26B"
+   ]
+  },
+  "binkw32.dll!_BinkSetMixBinVolumes@20": {
+   "iat": "0x006D7490",
+   "thunk": "0x006D0908",
+   "engine_call_sites": [
+    "0x0051C3D6",
+    "0x0051C417",
+    "0x0051C44E",
+    "0x0051C48E",
+    "0x0051C4A8",
+    "0x0051C4E3",
+    "0x0051C51F",
+    "0x0051C560",
+    "0x0051C59F"
+   ]
+  },
+  "binkw32.dll!_BinkSetMemory@8": {
+   "iat": "0x006D74B8",
+   "thunk": "0x006D08B4",
+   "engine_call_sites": [
+    "0x0051C601"
+   ]
+  },
+  "binkw32.dll!_BinkSetSoundSystem@8": {
+   "iat": "0x006D74B4",
+   "thunk": "0x006D08BA",
+   "engine_call_sites": [
+    "0x0051C611"
+   ]
+  },
+  "binkw32.dll!_BinkSetSoundTrack@8": {
+   "iat": "0x006D749C",
+   "thunk": "0x006D08EA",
+   "engine_call_sites": [
+    "0x0051C61D"
+   ]
+  },
+  "binkw32.dll!_BinkGetFrameBuffersInfo@8": {
+   "iat": "0x006D7484",
+   "thunk": "0x006D08F6",
+   "engine_call_sites": [
+    "0x0051C6C4"
+   ]
+  },
+  "binkw32.dll!_BinkRegisterFrameBuffers@8": {
+   "iat": "0x006D7494",
+   "thunk": "0x006D090E",
+   "engine_call_sites": [
+    "0x0051C6D9"
+   ]
+  },
+  "DDRAW.dll!DirectDrawCreateEx": {
+   "iat": "0x006D7020",
+   "thunk": "0x006D0920",
+   "engine_call_sites": [
+    "0x0054C361",
+    "0x0054C412"
+   ]
+  },
+  "DDRAW.dll!DirectDrawEnumerateExA": {
+   "iat": "0x006D7024",
+   "thunk": "0x006D091A",
+   "engine_call_sites": [
+    "0x0054C52E",
+    "0x0054C555"
+   ]
+  },
+  "mss32.dll!_AIL_allocate_sample_handle@4": {
+   "iat": "0x006D750C",
+   "thunk": "0x00689EA4",
+   "engine_call_sites": [
+    "0x0064B26B"
+   ]
+  },
+  "mss32.dll!_AIL_init_sample@12": {
+   "iat": "0x006D7510",
+   "thunk": "0x00689E9E",
+   "engine_call_sites": [
+    "0x0064B29A"
+   ]
+  },
+  "mss32.dll!_AIL_find_filter@8": {
+   "iat": "0x006D7504",
+   "thunk": "0x00689EB0",
+   "engine_call_sites": [
+    "0x0064B32D"
+   ]
+  },
+  "mss32.dll!_AIL_open_filter@8": {
+   "iat": "0x006D7508",
+   "thunk": "0x00689EAA",
+   "engine_call_sites": [
+    "0x0064B343"
+   ]
+  },
+  "mss32.dll!_AIL_sample_processor@8": {
+   "iat": "0x006D74FC",
+   "thunk": "0x00689EBC",
+   "engine_call_sites": [
+    "0x0064B42E"
+   ]
+  },
+  "mss32.dll!_AIL_sample_stage_property@24": {
+   "iat": "0x006D7500",
+   "thunk": "0x00689EB6",
+   "engine_call_sites": [
+    "0x0064B462",
+    "0x0064B49F",
+    "0x0064B4BD",
+    "0x0064B4D1",
+    "0x0064B4E8",
+    "0x0064B4FF"
+   ]
+  },
+  "mss32.dll!_AIL_set_DirectSound_HWND@8": {
+   "iat": "0x006D74E0",
+   "thunk": "0x00689EE6",
+   "engine_call_sites": [
+    "0x0064B61A"
+   ]
+  },
+  "mss32.dll!_AIL_set_stream_loop_count@8": {
+   "iat": "0x006D7514",
+   "thunk": "0x00689F2E",
+   "engine_call_sites": [
+    "0x0064B7F3"
+   ]
+  },
+  "mss32.dll!_AIL_set_stream_ms_position@8": {
+   "iat": "0x006D7574",
+   "thunk": "0x00689F22",
+   "engine_call_sites": [
+    "0x0064B8A2"
+   ]
+  },
+  "mss32.dll!_AIL_stream_info@20": {
+   "iat": "0x006D7564",
+   "thunk": "0x00689F1C",
+   "engine_call_sites": [
+    "0x0064B8D2"
+   ]
+  },
+  "mss32.dll!_AIL_open_stream@12": {
+   "iat": "0x006D7550",
+   "thunk": "0x00689F4C",
+   "engine_call_sites": [
+    "0x0064BA39"
+   ]
+  },
+  "mss32.dll!_AIL_last_error@0": {
+   "iat": "0x006D754C",
+   "thunk": "0x00689F46",
+   "engine_call_sites": [
+    "0x0064BA55",
+    "0x0064BE57"
+   ]
+  },
+  "mss32.dll!_AIL_set_preference@8": {
+   "iat": "0x006D756C",
+   "thunk": "0x00689F8E",
+   "engine_call_sites": [
+    "0x0064BD2D",
+    "0x0064BD9C"
+   ]
+  },
+  "mss32.dll!_AIL_open_digital_driver@16": {
+   "iat": "0x006D7578",
+   "thunk": "0x00689F88",
+   "engine_call_sites": [
+    "0x0064BD37",
+    "0x0064BDA7"
+   ]
+  },
+  "mss32.dll!_AIL_speaker_configuration@20": {
+   "iat": "0x006D757C",
+   "thunk": "0x00689F82",
+   "engine_call_sites": [
+    "0x0064BD51",
+    "0x0064BF41"
+   ]
+  },
+  "mss32.dll!_AIL_set_3D_distance_factor@8": {
+   "iat": "0x006D7538",
+   "thunk": "0x00689FA0",
+   "engine_call_sites": [
+    "0x0064BE7D"
+   ]
+  },
+  "mss32.dll!_AIL_set_3D_rolloff_factor@8": {
+   "iat": "0x006D753C",
+   "thunk": "0x00689F9A",
+   "engine_call_sites": [
+    "0x0064BE8F"
+   ]
+  },
+  "mss32.dll!_AIL_set_speaker_configuration@16": {
+   "iat": "0x006D7540",
+   "thunk": "0x00689F94",
+   "engine_call_sites": [
+    "0x0064BEA8"
+   ]
+  },
+  "POWRPROF.dll!CallNtPowerInformation": {
+   "iat": "0x006D72E0",
+   "thunk": "0x00689FE2",
+   "engine_call_sites": [
+    "0x0064C242",
+    "0x0064C37B"
+   ]
+  },
+  "KERNEL32.dll!CreateToolhelp32Snapshot": {
+   "iat": "0x006D7238",
+   "thunk": "0x00689FF4",
+   "engine_call_sites": [
+    "0x0064D136"
+   ]
+  },
+  "KERNEL32.dll!Module32First": {
+   "iat": "0x006D7234",
+   "thunk": "0x00689FEE",
+   "engine_call_sites": [
+    "0x0064D163"
+   ]
+  },
+  "KERNEL32.dll!Module32Next": {
+   "iat": "0x006D7230",
+   "thunk": "0x00689FE8",
+   "engine_call_sites": [
+    "0x0064D1C5"
+   ]
+  },
+  "WSOCK32.dll!#57": {
+   "iat": "0x006D7438",
+   "thunk": "0x00688B58",
+   "engine_call_sites": [
+    "0x0064D910"
+   ]
+  },
+  "mss32.dll!_AIL_size_processed_digital_audio@16": {
+   "iat": "0x006D751C",
+   "thunk": "0x00689FCA",
+   "engine_call_sites": [
+    "0x00688A8B"
+   ]
+  },
+  "mss32.dll!_AIL_process_digital_audio@24": {
+   "iat": "0x006D7520",
+   "thunk": "0x00689FC4",
+   "engine_call_sites": [
+    "0x00688AB7"
+   ]
+  },
+  "WSOCK32.dll!#151": {
+   "iat": "0x006D7450",
+   "thunk": "0x006D05C6",
+   "engine_call_sites": [
+    "0x006AA24D",
+    "0x006AA261",
+    "0x006AA282",
+    "0x006AA294",
+    "0x006AA566",
+    "0x006AA57C",
+    "0x006AA595"
+   ]
+  },
+  "KERNEL32.dll!RtlUnwind": {
+   "iat": "0x006D70BC",
+   "thunk": "0x006D3610",
+   "engine_call_sites": [
+    "0x006B88E1",
+    "0x006B9775",
+    "0x006C35BF",
+    "0x006C55B2"
+   ]
+  }
+ },
+ "slots_seen_by_scan": {
+  "IDirect3D9!slot2": 1,
+  "IDirect3D9!slot4": 1,
+  "IDirect3D9!slot6": 1,
+  "IDirect3D9!slot7": 1,
+  "IDirect3D9!slot8": 1,
+  "IDirect3D9!slot10": 3,
+  "IDirect3D9!slot11": 1,
+  "IDirect3D9!slot12": 2,
+  "IDirect3D9!slot14": 1,
+  "IDirect3D9!slot15": 2,
+  "IDirect3D9!slot16": 1,
+  "IDirect3DDevice9!slot2": 1,
+  "IDirect3DDevice9!slot3": 4,
+  "IDirect3DDevice9!slot4": 1,
+  "IDirect3DDevice9!slot14": 1,
+  "IDirect3DDevice9!slot16": 1,
+  "IDirect3DDevice9!slot18": 1,
+  "IDirect3DDevice9!slot21": 1,
+  "IDirect3DDevice9!slot23": 2,
+  "IDirect3DDevice9!slot24": 1,
+  "IDirect3DDevice9!slot25": 1,
+  "IDirect3DDevice9!slot26": 5,
+  "IDirect3DDevice9!slot27": 2,
+  "IDirect3DDevice9!slot28": 1,
+  "IDirect3DDevice9!slot29": 2,
+  "IDirect3DDevice9!slot31": 1,
+  "IDirect3DDevice9!slot34": 1,
+  "IDirect3DDevice9!slot36": 1,
+  "IDirect3DDevice9!slot41": 2,
+  "IDirect3DDevice9!slot42": 3,
+  "IDirect3DDevice9!slot43": 1,
+  "IDirect3DDevice9!slot57": 3,
+  "IDirect3DDevice9!slot65": 1,
+  "IDirect3DDevice9!slot83": 5,
+  "IDirect3DDevice9!slot86": 1,
+  "IDirect3DDevice9!slot87": 6,
+  "IDirect3DDevice9!slot91": 1,
+  "IDirect3DDevice9!slot92": 2,
+  "IDirect3DDevice9!slot104": 1,
+  "IDirect3DDevice9!slot106": 1,
+  "IDirect3DDevice9!slot107": 2,
+  "IDirect3DDevice9!slot118": 4
+ },
+ "unresolved_vtable_calls": {
+  "slot1": 1,
+  "slot2": 17,
+  "slot3": 2,
+  "slot5": 1,
+  "slot6": 2,
+  "slot7": 2,
+  "slot11": 1,
+  "slot12": 5,
+  "slot14": 1,
+  "slot28": 1,
+  "slot30": 2,
+  "slot33": 1
+ },
+ "not_proven": [
+  {
+   "interface": "IDirect3D9",
+   "method": "GetAdapterIdentifier",
+   "slot": 5,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3D9",
+   "method": "CheckDeviceType",
+   "slot": 9,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3D9",
+   "method": "CheckDeviceFormatConversion",
+   "slot": 13,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "GetCreationParameters",
+   "slot": 9,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "CreateAdditionalSwapChain",
+   "slot": 13,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "GetRasterStatus",
+   "slot": 19,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "GetGammaRamp",
+   "slot": 22,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "GetRenderTargetData",
+   "slot": 32,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "SetRenderTarget",
+   "slot": 37,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "GetRenderTarget",
+   "slot": 38,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "SetDepthStencilSurface",
+   "slot": 39,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "SetViewport",
+   "slot": 47,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "SetTransform",
+   "slot": 44,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "SetSamplerState",
+   "slot": 69,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "SetCurrentTexturePalette",
+   "slot": 73,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "SetScissorRect",
+   "slot": 75,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "SetVertexShaderConstantF",
+   "slot": 94,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "SetStreamSource",
+   "slot": 100,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "DrawPrimitive",
+   "slot": 81,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "DrawIndexedPrimitive",
+   "slot": 82,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "DrawIndexedPrimitiveUP",
+   "slot": 84,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DDevice9",
+   "method": "Present",
+   "slot": 17,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DSwapChain9",
+   "method": "Present",
+   "slot": 3,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DSwapChain9",
+   "method": "GetBackBuffer",
+   "slot": 5,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DSwapChain9",
+   "method": "GetRasterStatus",
+   "slot": 6,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DSwapChain9",
+   "method": "GetDisplayMode",
+   "slot": 7,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DSwapChain9",
+   "method": "GetDevice",
+   "slot": 8,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DSwapChain9",
+   "method": "GetPresentParameters",
+   "slot": 9,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DSwapChain9",
+   "method": "Release",
+   "slot": 2,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DQuery9",
+   "method": "Release",
+   "slot": 2,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DQuery9",
+   "method": "GetDevice",
+   "slot": 3,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DQuery9",
+   "method": "GetType",
+   "slot": 4,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DQuery9",
+   "method": "GetDataSize",
+   "slot": 5,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DQuery9",
+   "method": "Issue",
+   "slot": 6,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  },
+  {
+   "interface": "IDirect3DQuery9",
+   "method": "GetData",
+   "slot": 7,
+   "why": "the scan found no call site for this slot on any object of this interface in this exe - the engine does not call it"
+  }
+ ],
+ "entries": [
+  {
+   "d3d9_addr": "0x00689FD0",
+   "d3d9_api": "IDirect3D9 *Direct3DCreate9(UINT SDKVersion)",
+   "d3d9_interface": "import",
+   "d3d9_slot": null,
+   "d3d9_vtable_offset": null,
+   "d3d9_method": "Direct3DCreate9",
+   "boundary_group": "device-creation",
+   "intercept": "precompute",
+   "vk_equiv": "vkCreateInstance + vkEnumeratePhysicalDevices + vkGetPhysicalDeviceProperties",
+   "evidence": {
+    "how": "the PE import table: an import with a thunk is called as `call thunk` (thunk = jmp [IAT slot]), one without a thunk as `call [IAT]`",
+    "import": "Direct3DCreate9",
+    "iat_slot": "0x006D74D0",
+    "addr_kind": "import_thunk",
+    "engine_call_sites": [
+     "0x004EEF86",
+     "0x0050740B"
+    ]
+   },
+   "notes": "the engine asks for the IDirect3D9 (sdk version 0x20) twice - once for the renderer, once to name the video card"
+  },
+  {
+   "d3d9_addr": "0x006D0920",
+   "d3d9_api": "HRESULT DirectDrawCreateEx(GUID *pDDGuid, void **ppDD4, REFIID riid, IUnknown *pUnkOuter)",
+   "d3d9_interface": "import",
+   "d3d9_slot": null,
+   "d3d9_vtable_offset": null,
+   "d3d9_method": "DirectDrawCreateEx",
+   "boundary_group": "not-renderer",
+   "intercept": "unused",
+   "vk_equiv": "no Vulkan equivalent needed: this is not a renderer call",
+   "evidence": {
+    "how": "the PE import table: an import with a thunk is called as `call thunk` (thunk = jmp [IAT slot]), one without a thunk as `call [IAT]`",
+    "import": "DDRAW.dll!DirectDrawCreateEx",
+    "iat_slot": "0x006D7020",
+    "addr_kind": "import_thunk",
+    "engine_call_sites": [
+     "0x0054C361",
+     "0x0054C412"
+    ]
+   },
+   "notes": "the intro-movie path imports it (together with binkw32.dll); the native loader answers it in iw4x32/native/src/ddraw.c. Listed so a later generator does not mistake it for part of the renderer boundary."
+  },
+  {
+   "d3d9_addr": "0x006D091A",
+   "d3d9_api": "BOOL DirectDrawEnumerateExA(DDENUMCALLBACKEXA lpCallback, void *pNext, DWORD dwFlags)",
+   "d3d9_interface": "import",
+   "d3d9_slot": null,
+   "d3d9_vtable_offset": null,
+   "d3d9_method": "DirectDrawEnumerateExA",
+   "boundary_group": "not-renderer",
+   "intercept": "unused",
+   "vk_equiv": "no Vulkan equivalent needed: this is not a renderer call",
+   "evidence": {
+    "how": "the PE import table: an import with a thunk is called as `call thunk` (thunk = jmp [IAT slot]), one without a thunk as `call [IAT]`",
+    "import": "DDRAW.dll!DirectDrawEnumerateExA",
+    "iat_slot": "0x006D7024",
+    "addr_kind": "import_thunk",
+    "engine_call_sites": [
+     "0x0054C52E",
+     "0x0054C555"
+    ]
+   },
+   "notes": "as above: an import of the exe, not a renderer call"
+  },
+  {
+   "d3d9_addr": "0x005073B9",
+   "d3d9_api": "UINT GetAdapterCount()",
+   "d3d9_interface": "IDirect3D9",
+   "d3d9_slot": 4,
+   "d3d9_vtable_offset": "0x10",
+   "d3d9_method": "GetAdapterCount",
+   "boundary_group": "adapter-probe",
+   "intercept": "precompute",
+   "vk_equiv": "the physical-device count of vkEnumeratePhysicalDevices",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x005073B9"
+    ],
+    "functions": [
+     "0x005073A0"
+    ],
+    "object_globals": [
+     "0x066DEF84"
+    ],
+    "observed_args_at_first_site": 1,
+    "immediates_at_first_site": []
+   },
+   "notes": "the renderer loops the adapters before creating the device"
+  },
+  {
+   "d3d9_addr": "0x00506F2F",
+   "d3d9_api": "UINT GetAdapterModeCount(UINT Adapter, D3DFORMAT Format)",
+   "d3d9_interface": "IDirect3D9",
+   "d3d9_slot": 6,
+   "d3d9_vtable_offset": "0x18",
+   "d3d9_method": "GetAdapterModeCount",
+   "boundary_group": "adapter-probe",
+   "intercept": "precompute",
+   "vk_equiv": "the count of vkGetPhysicalDeviceSurfaceFormatsKHR / display modes for that format",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00506F2F"
+    ],
+    "functions": [
+     "0x00506F10"
+    ],
+    "object_globals": [
+     "0x066DEF84"
+    ],
+    "observed_args_at_first_site": 7,
+    "immediates_at_first_site": [
+     "0x16"
+    ]
+   },
+   "notes": "mode-list size for the format the engine asks about (D3DFMT_X8R8G8B8 = 0x16)"
+  },
+  {
+   "d3d9_addr": "0x00506F62",
+   "d3d9_api": "HRESULT EnumAdapterModes(UINT Adapter, D3DFORMAT Format, UINT Mode, D3DDISPLAYMODE* pMode)",
+   "d3d9_interface": "IDirect3D9",
+   "d3d9_slot": 7,
+   "d3d9_vtable_offset": "0x1C",
+   "d3d9_method": "EnumAdapterModes",
+   "boundary_group": "adapter-probe",
+   "intercept": "precompute",
+   "vk_equiv": "one display-mode entry of vkGetPhysicalDeviceSurfaceFormatsKHR / the VK_KHR_display mode list",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00506F62"
+    ],
+    "functions": [
+     "0x00506F10"
+    ],
+    "object_globals": [
+     "0x066DEF84"
+    ],
+    "observed_args_at_first_site": 5,
+    "immediates_at_first_site": [
+     "0x16"
+    ]
+   },
+   "notes": "builds the mode list the video menu walks (sorted, 60 Hz default)"
+  },
+  {
+   "d3d9_addr": "0x005072C2",
+   "d3d9_api": "HRESULT GetAdapterDisplayMode(UINT Adapter, D3DDISPLAYMODE* pMode)",
+   "d3d9_interface": "IDirect3D9",
+   "d3d9_slot": 8,
+   "d3d9_vtable_offset": "0x20",
+   "d3d9_method": "GetAdapterDisplayMode",
+   "boundary_group": "adapter-probe",
+   "intercept": "precompute",
+   "vk_equiv": "the current extent + surface format of the VkSurfaceKHR (VK_KHR_display when there is no window server)",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x005072C2"
+    ],
+    "functions": [
+     "0x00507210"
+    ],
+    "object_globals": [
+     "0x066DEF84"
+    ],
+    "observed_args_at_first_site": 3,
+    "immediates_at_first_site": []
+   },
+   "notes": "the desktop mode: the default r_mode / r_fullscreen and the refresh the engine assumes"
+  },
+  {
+   "d3d9_addr": "0x00506757",
+   "d3d9_api": "HRESULT CheckDeviceFormat(UINT Adapter, D3DDEVTYPE DeviceType, D3DFORMAT AdapterFormat, DWORD Usage, D3DRESOURCETYPE RType, D3DFORMAT CheckFormat)",
+   "d3d9_interface": "IDirect3D9",
+   "d3d9_slot": 10,
+   "d3d9_vtable_offset": "0x28",
+   "d3d9_method": "CheckDeviceFormat",
+   "boundary_group": "adapter-probe",
+   "intercept": "precompute",
+   "vk_equiv": "vkGetPhysicalDeviceFormatProperties for the requested format and usage",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00506757",
+     "0x005068C5",
+     "0x005398BC"
+    ],
+    "functions": [
+     "0x005065D0",
+     "0x005067D0",
+     "0x005398A0"
+    ],
+    "object_globals": [
+     "0x066DEF84"
+    ],
+    "observed_args_at_first_site": 7,
+    "immediates_at_first_site": [
+     "0x1",
+     "0x16",
+     "0x2",
+     "0x3"
+    ]
+   },
+   "notes": "the engine probes every texture / depth format here; VK_FORMAT_FEATURE_* answers it"
+  },
+  {
+   "d3d9_addr": "0x0050623B",
+   "d3d9_api": "HRESULT CheckDeviceMultiSampleType(UINT Adapter, D3DDEVTYPE DeviceType, D3DFORMAT SurfaceFormat, BOOL Windowed, D3DMULTISAMPLE_TYPE MultiSampleType, DWORD* pQualityLevels)",
+   "d3d9_interface": "IDirect3D9",
+   "d3d9_slot": 11,
+   "d3d9_vtable_offset": "0x2C",
+   "d3d9_method": "CheckDeviceMultiSampleType",
+   "boundary_group": "adapter-probe",
+   "intercept": "precompute",
+   "vk_equiv": "VkPhysicalDeviceLimits::framebufferSampleCount / vkGetPhysicalDeviceImageFormatProperties",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x0050623B"
+    ],
+    "functions": [
+     "0x00506200"
+    ],
+    "object_globals": [
+     "0x066DEF84"
+    ],
+    "observed_args_at_first_site": 9,
+    "immediates_at_first_site": [
+     "0x0",
+     "0x1",
+     "0x15"
+    ]
+   },
+   "notes": "the MSAA modes and quality levels the video menu offers"
+  },
+  {
+   "d3d9_addr": "0x0050673C",
+   "d3d9_api": "HRESULT CheckDepthStencilMatch(UINT Adapter, D3DDEVTYPE DeviceType, D3DFORMAT AdapterFormat, D3DFORMAT RenderTargetFormat, D3DFORMAT DepthStencilFormat)",
+   "d3d9_interface": "IDirect3D9",
+   "d3d9_slot": 12,
+   "d3d9_vtable_offset": "0x30",
+   "d3d9_method": "CheckDepthStencilMatch",
+   "boundary_group": "adapter-probe",
+   "intercept": "precompute",
+   "vk_equiv": "the depth-stencil format support of the colour format (vkGetPhysicalDeviceFormatProperties)",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x0050673C",
+     "0x005398DC"
+    ],
+    "functions": [
+     "0x005065D0",
+     "0x005398A0"
+    ],
+    "object_globals": [
+     "0x066DEF84"
+    ],
+    "observed_args_at_first_site": 10,
+    "immediates_at_first_site": [
+     "0x1",
+     "0x16"
+    ]
+   },
+   "notes": "D24_UNORM_S8_UINT against the back-buffer format"
+  },
+  {
+   "d3d9_addr": "0x0050655F",
+   "d3d9_api": "HRESULT GetDeviceCaps(UINT Adapter, D3DDEVTYPE DeviceType, D3DCAPS9* pCaps)",
+   "d3d9_interface": "IDirect3D9",
+   "d3d9_slot": 14,
+   "d3d9_vtable_offset": "0x38",
+   "d3d9_method": "GetDeviceCaps",
+   "boundary_group": "adapter-probe",
+   "intercept": "precompute",
+   "vk_equiv": "VkPhysicalDeviceLimits + VkPhysicalDeviceFeatures + vkGetPhysicalDeviceProperties",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x0050655F"
+    ],
+    "functions": [
+     "0x005063B0"
+    ],
+    "object_globals": [
+     "0x066DEF84"
+    ],
+    "observed_args_at_first_site": 8,
+    "immediates_at_first_site": [
+     "0x1"
+    ]
+   },
+   "notes": "D3DCAPS9 feeds the texture size limits, vsync and shader choices"
+  },
+  {
+   "d3d9_addr": "0x0050634B",
+   "d3d9_api": "HMONITOR GetAdapterMonitor(UINT Adapter)",
+   "d3d9_interface": "IDirect3D9",
+   "d3d9_slot": 15,
+   "d3d9_vtable_offset": "0x3C",
+   "d3d9_method": "GetAdapterMonitor",
+   "boundary_group": "adapter-probe",
+   "intercept": "precompute",
+   "vk_equiv": "the HMONITOR -> VkPhysicalDevice / display mapping (VK_KHR_display, or the monitor the window sits on)",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x0050634B",
+     "0x005073D3"
+    ],
+    "functions": [
+     "0x005062A0",
+     "0x005073A0"
+    ],
+    "object_globals": [
+     "0x066DEF84"
+    ],
+    "observed_args_at_first_site": 4,
+    "immediates_at_first_site": []
+   },
+   "notes": "the renderer picks the adapter whose monitor is the primary one"
+  },
+  {
+   "d3d9_addr": "0x0050727B",
+   "d3d9_api": "HRESULT CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, HWND hFocusWindow, DWORD BehaviorFlags, D3DPRESENT_PARAMETERS* pPresentationParameters, IDirect3DDevice9** ppReturnedDeviceInterface)",
+   "d3d9_interface": "IDirect3D9",
+   "d3d9_slot": 16,
+   "d3d9_vtable_offset": "0x40",
+   "d3d9_method": "CreateDevice",
+   "boundary_group": "device-creation",
+   "intercept": "per-call",
+   "vk_equiv": "vkCreateDevice + vkCreateSwapchainKHR (+ render pass, command pool, back-buffer views, sampler / query state)",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x0050727B"
+    ],
+    "functions": [
+     "0x00507210"
+    ],
+    "object_globals": [
+     "0x066DEF84"
+    ],
+    "observed_args_at_first_site": 7,
+    "immediates_at_first_site": [
+     "0x1",
+     "0x66DEF88"
+    ]
+   },
+   "notes": "THE boundary: this call hands the engine the device pointer every later call runs on, and the one D3DPRESENT_PARAMETERS decides surface, swap chain, present mode, MSAA and depth format"
+  },
+  {
+   "d3d9_addr": "0x00507A86",
+   "d3d9_api": "ULONG Release()",
+   "d3d9_interface": "IDirect3D9",
+   "d3d9_slot": 2,
+   "d3d9_vtable_offset": "0x08",
+   "d3d9_method": "Release",
+   "boundary_group": "cleanup",
+   "intercept": "per-call",
+   "vk_equiv": "vkDestroyInstance of the backend instance",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00507A86"
+    ],
+    "functions": [
+     "0x005078C0"
+    ],
+    "object_globals": [
+     "0x066DEF84"
+    ],
+    "observed_args_at_first_site": 1,
+    "immediates_at_first_site": []
+   },
+   "notes": "the engine releases the IDirect3D9 at teardown"
+  },
+  {
+   "d3d9_addr": "0x00507A66",
+   "d3d9_api": "ULONG Release()",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 2,
+   "d3d9_vtable_offset": "0x08",
+   "d3d9_method": "Release",
+   "boundary_group": "cleanup",
+   "intercept": "per-call",
+   "vk_equiv": "vkDestroyDevice and everything the backend built for it",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00507A66"
+    ],
+    "functions": [
+     "0x005078C0"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 1,
+    "immediates_at_first_site": []
+   },
+   "notes": "shutdown: the cleanup half of the contract"
+  },
+  {
+   "d3d9_addr": "0x00507C07",
+   "d3d9_api": "HRESULT TestCooperativeLevel()",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 3,
+   "d3d9_vtable_offset": "0x0C",
+   "d3d9_method": "TestCooperativeLevel",
+   "boundary_group": "device-loss",
+   "intercept": "per-call",
+   "vk_equiv": "the swap-chain verdict: vkAcquireNextImageKHR result (VK_ERROR_OUT_OF_DATE_KHR / VK_ERROR_DEVICE_LOST)",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00507C07",
+     "0x0050822C",
+     "0x005083D2",
+     "0x0051F4A9"
+    ],
+    "functions": [
+     "0x00507BB0",
+     "0x00508220",
+     "0x005083B0",
+     "0x0051F450"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 1,
+    "immediates_at_first_site": []
+   },
+   "notes": "the engine polls it before drawing and in the lost-device path; D3DERR_DEVICELOST / D3DERR_DEVICENOTRESET become the recreate verdict"
+  },
+  {
+   "d3d9_addr": "0x0054C605",
+   "d3d9_api": "UINT GetAvailableTextureMem()",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 4,
+   "d3d9_vtable_offset": "0x10",
+   "d3d9_method": "GetAvailableTextureMem",
+   "boundary_group": "device-loss",
+   "intercept": "precompute",
+   "vk_equiv": "VkPhysicalDeviceMemoryProperties + the backend's own accounting",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x0054C605"
+    ],
+    "functions": [
+     "0x0054C510"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 1,
+    "immediates_at_first_site": []
+   },
+   "notes": "the streaming budget"
+  },
+  {
+   "d3d9_addr": "0x005080F7",
+   "d3d9_api": "HRESULT Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 16,
+   "d3d9_vtable_offset": "0x40",
+   "d3d9_method": "Reset",
+   "boundary_group": "device-loss",
+   "intercept": "per-call",
+   "vk_equiv": "vkDestroySwapchainKHR + vkCreateSwapchainKHR, and reallocate the depth / colour attachments of the new extent",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x005080F7"
+    ],
+    "functions": [
+     "0x00508070"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 2,
+    "immediates_at_first_site": []
+   },
+   "notes": "vid_restart, the video-menu Apply and the lost-device path end here"
+  },
+  {
+   "d3d9_addr": "0x00539B76",
+   "d3d9_api": "HRESULT GetSwapChain(UINT iSwapChain, IDirect3DSwapChain9** pSwapChain)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 14,
+   "d3d9_vtable_offset": "0x38",
+   "d3d9_method": "GetSwapChain",
+   "boundary_group": "surface-setup",
+   "intercept": "per-call",
+   "vk_equiv": "the backend's own swap-chain handle for that index",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00539B76"
+    ],
+    "functions": [
+     "0x00539A80"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 4,
+    "immediates_at_first_site": [
+     "0x0",
+     "0x66E1BFC"
+    ]
+   },
+   "notes": "the engine keeps the chain pointer and presents on it"
+  },
+  {
+   "d3d9_addr": "0x00539BA7",
+   "d3d9_api": "HRESULT GetBackBuffer(UINT iSwapChain, UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 18,
+   "d3d9_vtable_offset": "0x48",
+   "d3d9_method": "GetBackBuffer",
+   "boundary_group": "surface-setup",
+   "intercept": "per-call",
+   "vk_equiv": "one VkImage / VkImageView of the vkGetSwapchainImagesKHR list",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00539BA7"
+    ],
+    "functions": [
+     "0x00539A80"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 5,
+    "immediates_at_first_site": [
+     "0x0",
+     "0x0",
+     "0x0"
+    ]
+   },
+   "notes": "re-read after every Reset; the Vulkan backend hands out its own swap-chain images"
+  },
+  {
+   "d3d9_addr": "0x00533873",
+   "d3d9_api": "void SetGammaRamp(UINT iSwapChain, DWORD Flags, CONST D3DGAMMARAMP* pRamp)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 21,
+   "d3d9_vtable_offset": "0x54",
+   "d3d9_method": "SetGammaRamp",
+   "boundary_group": "surface-setup",
+   "intercept": "absorb",
+   "vk_equiv": "no Vulkan object: window-server gamma (VK_EXT_display_gamma_control or the compositor)",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00533873"
+    ],
+    "functions": [
+     "0x00533820"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 6,
+    "immediates_at_first_site": []
+   },
+   "notes": "the engine drives the ramp; a Vulkan backend keeps it itself"
+  },
+  {
+   "d3d9_addr": "0x00532189",
+   "d3d9_api": "HRESULT CreateOffscreenPlainSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DPOOL Pool, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 36,
+   "d3d9_vtable_offset": "0x90",
+   "d3d9_method": "CreateOffscreenPlainSurface",
+   "boundary_group": "surface-setup",
+   "intercept": "per-call",
+   "vk_equiv": "a VkImage + host-visible VkBuffer staging pair",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00532189"
+    ],
+    "functions": [
+     "0x00532160"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 10,
+    "immediates_at_first_site": [
+     "0x16",
+     "0x0",
+     "0x0"
+    ]
+   },
+   "notes": "the D3DPOOL_SYSTEMMEM surface the engine writes pixels into before uploading it"
+  },
+  {
+   "d3d9_addr": "0x00532254",
+   "d3d9_api": "HRESULT StretchRect(IDirect3DSurface9* pSourceSurface, CONST RECT* pSourceRect, IDirect3DSurface9* pDestSurface, CONST RECT* pDestRect, D3DTEXTUREFILTERTYPE Filter)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 34,
+   "d3d9_vtable_offset": "0x88",
+   "d3d9_method": "StretchRect",
+   "boundary_group": "surface-setup",
+   "intercept": "per-call",
+   "vk_equiv": "vkCmdBlitImage / vkCmdCopyImage on the upload command buffer",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00532254"
+    ],
+    "functions": [
+     "0x00532160"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 6,
+    "immediates_at_first_site": [
+     "0x0",
+     "0x2"
+    ]
+   },
+   "notes": "the upload of that surface into video memory (filter argument D3DTEXF_LINEAR = 2)"
+  },
+  {
+   "d3d9_addr": "0x0051F0E9",
+   "d3d9_api": "HRESULT CreateTexture(UINT Width, UINT Height, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DTexture9** ppTexture, HANDLE* pSharedHandle)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 23,
+   "d3d9_vtable_offset": "0x5C",
+   "d3d9_method": "CreateTexture",
+   "boundary_group": "resource-allocation",
+   "intercept": "per-call",
+   "vk_equiv": "vkCreateImage + vkAllocateMemory + vkCreateImageView (+ VkSampler)",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x0051F0E9",
+     "0x0051F1C9"
+    ],
+    "functions": [
+     "0x0051F060",
+     "0x0051F130"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 9,
+    "immediates_at_first_site": [
+     "0x1",
+     "0x0"
+    ]
+   },
+   "notes": "every .iwi image and several render targets"
+  },
+  {
+   "d3d9_addr": "0x0051F2B6",
+   "d3d9_api": "HRESULT CreateVolumeTexture(UINT Width, UINT Height, UINT Depth, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DVolumeTexture9** ppVolumeTexture, HANDLE* pSharedHandle)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 24,
+   "d3d9_vtable_offset": "0x60",
+   "d3d9_method": "CreateVolumeTexture",
+   "boundary_group": "resource-allocation",
+   "intercept": "per-call",
+   "vk_equiv": "vkCreateImage seen as VK_IMAGE_VIEW_TYPE_3D",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x0051F2B6"
+    ],
+    "functions": [
+     "0x0051F210"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 10,
+    "immediates_at_first_site": [
+     "0x0",
+     "0x0"
+    ]
+   },
+   "notes": "volume / lookup textures the shaders sample"
+  },
+  {
+   "d3d9_addr": "0x0051F356",
+   "d3d9_api": "HRESULT CreateCubeTexture(UINT EdgeLength, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DCubeTexture9** ppCubeTexture, HANDLE* pSharedHandle)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 25,
+   "d3d9_vtable_offset": "0x64",
+   "d3d9_method": "CreateCubeTexture",
+   "boundary_group": "resource-allocation",
+   "intercept": "per-call",
+   "vk_equiv": "vkCreateImage with VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x0051F356"
+    ],
+    "functions": [
+     "0x0051F210"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 8,
+    "immediates_at_first_site": [
+     "0x0",
+     "0x1",
+     "0x0"
+    ]
+   },
+   "notes": "reflection cubemaps"
+  },
+  {
+   "d3d9_addr": "0x00508C0F",
+   "d3d9_api": "HRESULT CreateVertexBuffer(UINT Length, DWORD Usage, DWORD FVF, D3DPOOL Pool, IDirect3DVertexBuffer9** ppVertexBuffer, HANDLE* pSharedHandle)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 26,
+   "d3d9_vtable_offset": "0x68",
+   "d3d9_method": "CreateVertexBuffer",
+   "boundary_group": "resource-allocation",
+   "intercept": "per-call",
+   "vk_equiv": "vkCreateBuffer (VK_BUFFER_USAGE_VERTEX_INPUT_BIT) + vkAllocateMemory",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00508C0F",
+     "0x00508F2A",
+     "0x0051E60B",
+     "0x0051E69F",
+     "0x0051E8DE"
+    ],
+    "functions": [
+     "0x00508AB0",
+     "0x00508D60",
+     "0x0051E5F0",
+     "0x0051E670",
+     "0x0051E810"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 7,
+    "immediates_at_first_site": [
+     "0x80",
+     "0x208"
+    ]
+   },
+   "notes": "static and dynamic vertex data, including the skinned-vertex cache"
+  },
+  {
+   "d3d9_addr": "0x0051E73C",
+   "d3d9_api": "HRESULT CreateIndexBuffer(UINT Length, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DIndexBuffer9** ppIndexBuffer, HANDLE* pSharedHandle)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 27,
+   "d3d9_vtable_offset": "0x6C",
+   "d3d9_method": "CreateIndexBuffer",
+   "boundary_group": "resource-allocation",
+   "intercept": "per-call",
+   "vk_equiv": "vkCreateBuffer (VK_BUFFER_USAGE_INDEX_INPUT_BIT) + vkAllocateMemory",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x0051E73C",
+     "0x0051E7CE"
+    ],
+    "functions": [
+     "0x0051E720",
+     "0x0051E7A0"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 7,
+    "immediates_at_first_site": [
+     "0x200000",
+     "0x208",
+     "0x65",
+     "0x0"
+    ]
+   },
+   "notes": "geometry indices; the engine Lock()s the result to fill it"
+  },
+  {
+   "d3d9_addr": "0x00539AF8",
+   "d3d9_api": "HRESULT CreateRenderTarget(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, BOOL Lockable, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 28,
+   "d3d9_vtable_offset": "0x70",
+   "d3d9_method": "CreateRenderTarget",
+   "boundary_group": "resource-allocation",
+   "intercept": "per-call",
+   "vk_equiv": "vkCreateImage with VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT + view",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00539AF8"
+    ],
+    "functions": [
+     "0x00539A80"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 9,
+    "immediates_at_first_site": [
+     "0x0"
+    ]
+   },
+   "notes": "scene / shadow / post-process colour targets"
+  },
+  {
+   "d3d9_addr": "0x005399BC",
+   "d3d9_api": "HRESULT CreateDepthStencilSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, BOOL Discard, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 29,
+   "d3d9_vtable_offset": "0x74",
+   "d3d9_method": "CreateDepthStencilSurface",
+   "boundary_group": "resource-allocation",
+   "intercept": "per-call",
+   "vk_equiv": "vkCreateImage with VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT (D24_UNORM_S8_UINT or D32S8)",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x005399BC",
+     "0x00539BF3"
+    ],
+    "functions": [
+     "0x00539960",
+     "0x00539A80"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 11,
+    "immediates_at_first_site": [
+     "0x0",
+     "0x0",
+     "0x0",
+     "0x66E1BE8"
+    ]
+   },
+   "notes": "the depth of the current extent, recreated with Reset"
+  },
+  {
+   "d3d9_addr": "0x00525063",
+   "d3d9_api": "HRESULT UpdateTexture(IDirect3DBaseTexture9* pSourceTexture, IDirect3DBaseTexture9* pDestinationTexture)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 31,
+   "d3d9_vtable_offset": "0x7C",
+   "d3d9_method": "UpdateTexture",
+   "boundary_group": "resource-allocation",
+   "intercept": "per-call",
+   "vk_equiv": "vkCmdCopyImage / vkCmdCopyBufferToImage",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00525063"
+    ],
+    "functions": [
+     "0x00524EB0"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 3,
+    "immediates_at_first_site": []
+   },
+   "notes": "the sysmem -> video upload used after a lost device"
+  },
+  {
+   "d3d9_addr": "0x00506D33",
+   "d3d9_api": "HRESULT CreateQuery(D3DQUERYTYPE Type, IDirect3DQuery9** ppQuery)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 118,
+   "d3d9_vtable_offset": "0x1D8",
+   "d3d9_method": "CreateQuery",
+   "boundary_group": "resource-allocation",
+   "intercept": "per-call",
+   "vk_equiv": "a VkQueryPool (VK_QUERY_TYPE_TIMESTAMP / OCCLUSION) - the event query becomes a fence",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00506D33",
+     "0x00506D71",
+     "0x00506DA5",
+     "0x00530A25"
+    ],
+    "functions": [
+     "0x00506BE0",
+     "0x005309F0"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 3,
+    "immediates_at_first_site": [
+     "0x8",
+     "0x66E1C08"
+    ]
+   },
+   "notes": "D3DQUERYTYPE_EVENT (8): the engine waits on it to pace frames and time the GPU"
+  },
+  {
+   "d3d9_addr": "0x00505A95",
+   "d3d9_api": "HRESULT CreatePixelShader(CONST DWORD* pFunction, IDirect3DPixelShader9** ppShader)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 106,
+   "d3d9_vtable_offset": "0x1A8",
+   "d3d9_method": "CreatePixelShader",
+   "boundary_group": "shaders",
+   "intercept": "per-call",
+   "vk_equiv": "vkCreateShaderModule of SPIR-V + the pipeline that uses it",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00505A95"
+    ],
+    "functions": [
+     "0x00505A30"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 3,
+    "immediates_at_first_site": []
+   },
+   "notes": "the engine hands DXBC bytecode in; the shader pipeline of the backend compiles it to SPIR-V"
+  },
+  {
+   "d3d9_addr": "0x00534C41",
+   "d3d9_api": "HRESULT SetRenderState(D3DRENDERSTATETYPE State, DWORD Value)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 57,
+   "d3d9_vtable_offset": "0xE4",
+   "d3d9_method": "SetRenderState",
+   "boundary_group": "state",
+   "intercept": "absorb",
+   "vk_equiv": "pipeline state: a Vulkan pipeline is immutable, so bake the state in (VK_EXT_extended_dynamic_state3 narrows the gap)",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00534C41",
+     "0x00534C93",
+     "0x005392C5"
+    ],
+    "functions": [
+     "0x00534B90",
+     "0x00534C70",
+     "0x005391A0"
+    ],
+    "object_globals": [
+     "0x06CB07C0"
+    ],
+    "observed_args_at_first_site": 3,
+    "immediates_at_first_site": [
+     "0xAE",
+     "0x1"
+    ]
+   },
+   "notes": "the single biggest API difference: every blend / depth / cull / alpha-test change lands here"
+  },
+  {
+   "d3d9_addr": "0x00522931",
+   "d3d9_api": "HRESULT SetTexture(DWORD Stage, IDirect3DBaseTexture9* pTexture)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 65,
+   "d3d9_vtable_offset": "0x104",
+   "d3d9_method": "SetTexture",
+   "boundary_group": "state",
+   "intercept": "absorb",
+   "vk_equiv": "a VkImageView binding in the pass descriptor set (vkCmdBindDescriptorSets)",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00522931"
+    ],
+    "functions": [
+     "0x005228F0"
+    ],
+    "object_globals": [
+     "0x06CB07C0"
+    ],
+    "observed_args_at_first_site": 3,
+    "immediates_at_first_site": [
+     "0x0"
+    ]
+   },
+   "notes": "stage-indexed slots become descriptor bindings"
+  },
+  {
+   "d3d9_addr": "0x0051E552",
+   "d3d9_api": "HRESULT CreateVertexDeclaration(CONST D3DVERTEXELEMENT9* pVertexElements, IDirect3DVertexDeclaration9** ppDecl)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 86,
+   "d3d9_vtable_offset": "0x158",
+   "d3d9_method": "CreateVertexDeclaration",
+   "boundary_group": "state",
+   "intercept": "precompute",
+   "vk_equiv": "VkPipelineVertexInputState (built once per vertex format)",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x0051E552"
+    ],
+    "functions": [
+     "0x0051E440"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 3,
+    "immediates_at_first_site": []
+   },
+   "notes": "the FVF / element layouts are few and known at load time"
+  },
+  {
+   "d3d9_addr": "0x005225C9",
+   "d3d9_api": "HRESULT SetVertexDeclaration(IDirect3DVertexDeclaration9* pDecl)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 87,
+   "d3d9_vtable_offset": "0x15C",
+   "d3d9_method": "SetVertexDeclaration",
+   "boundary_group": "state",
+   "intercept": "absorb",
+   "vk_equiv": "the pipeline's vertex input state, or VK_EXT_vertex_input_dynamic_state",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x005225C9",
+     "0x00522FCD",
+     "0x0052302D",
+     "0x00523086",
+     "0x005230E0",
+     "0x0052313A"
+    ],
+    "functions": [
+     "0x005225B0",
+     "0x00522EE0"
+    ],
+    "object_globals": [
+     "0x06CB07C0"
+    ],
+    "observed_args_at_first_site": 2,
+    "immediates_at_first_site": [
+     "0x0"
+    ]
+   },
+   "notes": "switched per draw batch"
+  },
+  {
+   "d3d9_addr": "0x00522599",
+   "d3d9_api": "HRESULT SetVertexShader(IDirect3DVertexShader9* pShader)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 92,
+   "d3d9_vtable_offset": "0x170",
+   "d3d9_method": "SetVertexShader",
+   "boundary_group": "state",
+   "intercept": "absorb",
+   "vk_equiv": "vkCmdBindPipeline of the SPIR-V program the engine selected",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00522599",
+     "0x00522F0F"
+    ],
+    "functions": [
+     "0x00522580",
+     "0x00522EE0"
+    ],
+    "object_globals": [
+     "0x06CB07C0"
+    ],
+    "observed_args_at_first_site": 2,
+    "immediates_at_first_site": [
+     "0x0"
+    ]
+   },
+   "notes": "the engine picks programs by name from the fastfiles; the backend owns the SPIR-V"
+  },
+  {
+   "d3d9_addr": "0x00522569",
+   "d3d9_api": "HRESULT SetPixelShader(IDirect3DPixelShader9* pShader)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 107,
+   "d3d9_vtable_offset": "0x1AC",
+   "d3d9_method": "SetPixelShader",
+   "boundary_group": "state",
+   "intercept": "absorb",
+   "vk_equiv": "vkCmdBindPipeline (same pipeline selection, pixel stage)",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00522569",
+     "0x00522F3D"
+    ],
+    "functions": [
+     "0x005224E0",
+     "0x00522EE0"
+    ],
+    "object_globals": [
+     "0x06CB07C0"
+    ],
+    "observed_args_at_first_site": 2,
+    "immediates_at_first_site": [
+     "0x0"
+    ]
+   },
+   "notes": "one argument at the site: the program pointer"
+  },
+  {
+   "d3d9_addr": "0x00536DCE",
+   "d3d9_api": "HRESULT SetIndices(IDirect3DIndexBuffer9* pIndexData)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 104,
+   "d3d9_vtable_offset": "0x1A0",
+   "d3d9_method": "SetIndices",
+   "boundary_group": "state",
+   "intercept": "absorb",
+   "vk_equiv": "vkCmdBindIndexBuffer (index type from the D3DFORMAT)",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00536DCE"
+    ],
+    "functions": [
+     "0x00536CA0"
+    ],
+    "object_globals": [
+     "0x06CB07C0"
+    ],
+    "observed_args_at_first_site": 2,
+    "immediates_at_first_site": []
+   },
+   "notes": "paired with SetStreamSource"
+  },
+  {
+   "d3d9_addr": "0x0052FB75",
+   "d3d9_api": "HRESULT BeginScene()",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 41,
+   "d3d9_vtable_offset": "0xA4",
+   "d3d9_method": "BeginScene",
+   "boundary_group": "draw",
+   "intercept": "per-call",
+   "vk_equiv": "vkBeginCommandBuffer + vkCmdBeginRendering of the frame",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x0052FB75",
+     "0x00536A04"
+    ],
+    "functions": [
+     "0x0052FB40",
+     "0x005369B0"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 1,
+    "immediates_at_first_site": []
+   },
+   "notes": "frame start"
+  },
+  {
+   "d3d9_addr": "0x005084B9",
+   "d3d9_api": "HRESULT EndScene()",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 42,
+   "d3d9_vtable_offset": "0xA8",
+   "d3d9_method": "EndScene",
+   "boundary_group": "draw",
+   "intercept": "per-call",
+   "vk_equiv": "vkCmdEndRendering + vkEndCommandBuffer + the frame submit",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x005084B9",
+     "0x0052FC4E",
+     "0x00536DF4"
+    ],
+    "functions": [
+     "0x00508470",
+     "0x0052FB40",
+     "0x00536CA0"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 1,
+    "immediates_at_first_site": []
+   },
+   "notes": "frame end, right before the present"
+  },
+  {
+   "d3d9_addr": "0x0051D7E3",
+   "d3d9_api": "HRESULT Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3DCOLOR Color, float Z, DWORD Stencil)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 43,
+   "d3d9_vtable_offset": "0xAC",
+   "d3d9_method": "Clear",
+   "boundary_group": "draw",
+   "intercept": "absorb",
+   "vk_equiv": "attachment load-ops (VK_ATTACHMENT_LOAD_OP_CLEAR) or vkCmdClearDepthStencilImage",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x0051D7E3"
+    ],
+    "functions": [
+     "0x0051D780"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 7,
+    "immediates_at_first_site": [
+     "0x0",
+     "0x0",
+     "0x7",
+     "0xFFFF00FF"
+    ]
+   },
+   "notes": "D3DCLEAR_TARGET / Z / STENCIL map onto the load ops of the pass"
+  },
+  {
+   "d3d9_addr": "0x00522FEE",
+   "d3d9_api": "HRESULT DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT PrimitiveCount, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride)",
+   "d3d9_interface": "IDirect3DDevice9",
+   "d3d9_slot": 83,
+   "d3d9_vtable_offset": "0x14C",
+   "d3d9_method": "DrawPrimitiveUP",
+   "boundary_group": "draw",
+   "intercept": "absorb",
+   "vk_equiv": "stage the vertex data into a VkBuffer, then vkCmdDraw",
+   "evidence": {
+    "how": "object-global",
+    "call_sites": [
+     "0x00522FEE",
+     "0x0052304E",
+     "0x005230A7",
+     "0x00523101",
+     "0x0052315B"
+    ],
+    "functions": [
+     "0x00522EE0"
+    ],
+    "object_globals": [
+     "0x066DEF88"
+    ],
+    "observed_args_at_first_site": 5,
+    "immediates_at_first_site": [
+     "0x4",
+     "0x1",
+     "0x30"
+    ]
+   },
+   "notes": "user-pointer draws have no Vulkan equivalent"
+  }
+ ],
+ "vtables": {
+  "source": "deps/dxsdk/Include/d3d9.h (the header the fork's D3D9 hook table builds against)",
+  "why": "slot = declaration index in that header; the game's call sites index the same order",
+  "slots": {
+   "IDirect3D9": 17,
+   "IDirect3DDevice9": 119,
+   "IDirect3DSwapChain9": 10,
+   "IDirect3DResource9": 11,
+   "IDirect3DBaseTexture9": 17,
+   "IDirect3DTexture9": 22,
+   "IDirect3DVolumeTexture9": 22,
+   "IDirect3DCubeTexture9": 22,
+   "IDirect3DSurface9": 17,
+   "IDirect3DVolume9": 11,
+   "IDirect3DVertexBuffer9": 14,
+   "IDirect3DIndexBuffer9": 14,
+   "IDirect3DVertexDeclaration9": 5,
+   "IDirect3DVertexShader9": 5,
+   "IDirect3DPixelShader9": 5,
+   "IDirect3DQuery9": 8,
+   "IDirect3DStateBlock9": 6
+  }
+ }
+}

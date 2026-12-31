@@ -4,12 +4,17 @@
 #include "Download.hpp"
 #include "Events.hpp"
 #include "MapRotation.hpp"
+#include "Maps.hpp"
 #include "ModList.hpp"
 #include "Node.hpp"
 #include "Party.hpp"
 #include "ServerInfo.hpp"
 
 #include <mongoose.h>
+
+#include <array> // IW4x-32: upstream PR-467 - the 64 KiB download chunk
+#include <atomic> // IW4x-32: upstream PR-467 feature - the dlstat counters
+#include <mutex> // IW4x-32: upstream PR-467 feature - the dlstat active-transfer list
 
 #define MG_OVERRIDE_LOG_FN
 
@@ -19,6 +24,13 @@ namespace Components
 
   Dvar::Var Download::SV_wwwDownload;
   Dvar::Var Download::SV_wwwBaseUrl;
+
+  // IW4x-32: one console line per file the download checks against the modlist (off by default)
+  Dvar::Var Download::IW4x32_dlVerifyLog;
+
+  // IW4x-32: upstream PR-467 feature - dlstat counts the /file transfers and, while the dvar is on,
+  // lists the ones in flight (off by default)
+  Dvar::Var Download::IW4x32_dlstat;
 
   Dvar::Var Download::UIDlTimeLeft;
   Dvar::Var Download::UIDlProgress;
@@ -96,7 +108,7 @@ namespace Components
     Scheduler::Once([]
     {
       UIDlTimeLeft.set(Utils::String::FormatTimeSpan(0));
-      UIDlProgress.set("(0/0) %");
+      UIDlProgress.set("Fetching file list"); // IW4x-32: upstream PR-456 - don't sit on (0/0) % until first bytes
       UIDlTransRate.set("0.0 MB/s");
     }, Scheduler::Pipeline::MAIN);
 
@@ -185,6 +197,28 @@ namespace Components
     return true;
   }
 
+  std::string Download::
+  GetFilePath (const ClientDownload* d, const ClientDownload::File& f)
+  {
+    return std::format ("{}{}/{}", d->isMap_ ? "usermaps/" : "", d->mod_, f.name);
+  }
+
+  void Download::
+  EndParty (ClientDownload* d, std::string reason)
+  {
+    d->thread_.detach ();
+    d->clear ();
+
+    Scheduler::Once ([reason = std::move (reason)] ()
+    {
+      Dvar::Var ("partyend_reason").set (reason);
+
+      Command::Execute ("closemenu mod_download_popmenu");
+      Command::Execute ("openmenu menu_xboxlive_partyended");
+    },
+    Scheduler::Pipeline::CLIENT);
+  }
+
   bool Download::DownloadFile(ClientDownload* download, unsigned int index)
   {
     if (!download || download->files_.size() <= index) return false;
@@ -193,20 +227,37 @@ namespace Components
 
     assert(file.allowed());
 
-    auto path = download->mod_ + "/" + file.name;
-    if (download->isMap_)
-    {
-      path = "usermaps/" + path;
-    }
+    const auto path = GetFilePath(download, file);
 
     if (Utils::IO::FileExists(path))
     {
-      auto data = Utils::IO::ReadFile(path);
-      if (data.size() == file.size && Utils::String::DumpHex(Utils::Cryptography::SHA256::Compute(data), "") == file.hash)
+      // IW4x-32: upstream PR-456 - hashing a whole file takes a while; name the file being checked
+      Scheduler::Once([name = file.name]
       {
-        download->totalBytes_ += file.size;
+        UIDlProgress.set(std::format("Checking {}", name));
+      }, Scheduler::Pipeline::MAIN);
+
+      auto data = Utils::IO::ReadFile(path);
+      const auto onDisk = data.size();
+      if (onDisk == file.size && Utils::String::DumpHex(Utils::Cryptography::SHA256::Compute(data), "") == file.hash)
+      {
+        // IW4x-32: upstream PR-456 - an already-complete file counts as DOWNLOADED. It used to be
+        // added to totalBytes_, which ParseModList already sums over every file, so the bar could
+        // never reach 100% and every present file inflated the time-left estimate.
+        download->downBytes_ += file.size;
+        if (IW4x32_dlVerifyLog.get<bool>())
+          Logger::Print("dl_verify: {} - already complete ({} B)\n", file.name, onDisk);
         return true;
       }
+      // IW4x-32: iw4x32_dl_verify_log - name why this file is fetched again
+      if (IW4x32_dlVerifyLog.get<bool>())
+        Logger::Print("dl_verify: {} - {}, re-fetching (on disk {} B, want {} B)\n", file.name,
+          onDisk == file.size ? "hash mismatch" : "size mismatch", onDisk, file.size);
+    }
+    else if (IW4x32_dlVerifyLog.get<bool>())
+    {
+      // IW4x-32: iw4x32_dl_verify_log
+      Logger::Print("dl_verify: {} - not on disk\n", file.name);
     }
 
     auto host = "http://" + download->target_.getString();
@@ -244,7 +295,7 @@ namespace Components
     //    -mod1.iwd
     //    -mod.ff
     //  /-mod2
-    //     ...
+    //   ...
     if (SV_wwwDownload.get<bool>())
     {
       if (!Utils::String::EndsWith(fastHost, "/")) fastHost.append("/");
@@ -273,6 +324,12 @@ namespace Components
     fDownload.receivedBytes = 0;
 
     Utils::String::Replace(url, " ", "%20");
+
+    // IW4x-32: upstream PR-456 - the server may think for a while before the first byte arrives
+    Scheduler::Once([name = file.name]
+    {
+      UIDlProgress.set(std::format("Requesting {}", name));
+    }, Scheduler::Pipeline::MAIN);
 
     download->valid_ = true;
 
@@ -400,23 +457,38 @@ namespace Components
     {
       if (download->terminateThread_) return;
 
-      if (!DownloadFile(download, i))
+      if (!DownloadFile(download, static_cast<unsigned int>(i)))
       {
         if (download->terminateThread_) return;
 
-        mod = std::format("Failed to download file: {}!", download->files_[i].name);
-        download->thread_.detach();
-        download->clear();
+        EndParty(download, std::format("Failed to download file: {}!", download->files_[i].name));
+        return;
+      }
+    }
 
-        Scheduler::Once([]
-        {
-          Dvar::Var("partyend_reason").set(mod);
-          mod.clear();
+    // Mods and user maps are usually built for x86, so convert their zones
+    // now, while the download menu is up, and not once they load (see
+    // ZoneConvert). Note that this includes the zones that were here before
+    // the download, since these may not be converted yet.
+    //
+    for (const auto& file : download->files_)
+    {
+      if (download->terminateThread_) return;
 
-          Command::Execute("closemenu mod_download_popmenu");
-          Command::Execute("openmenu menu_xboxlive_partyended");
-        }, Scheduler::Pipeline::CLIENT);
+      if (!file.name.ends_with(".ff")) continue;
 
+      Scheduler::Once([name = file.name]
+      {
+        UIDlProgress.set(std::format("Converting {}", name));
+      }, Scheduler::Pipeline::MAIN);
+
+      if (const auto error = ZoneConvert::UpdateUserZone(GetFilePath(download, file)))
+      {
+        if (download->terminateThread_) return;
+
+        Logger::PrintError(Game::CON_CHANNEL_ERROR, "{}\n", *error);
+
+        EndParty(download, std::format("Failed to convert file: {}!", file.name));
         return;
       }
     }
@@ -488,7 +560,7 @@ namespace Components
 
       static std::uint32_t dlIndex, dlSize, dlProgress;
       dlIndex = fDownload->index + 1;
-      dlSize = fDownload->download->files_.size();
+      dlSize = static_cast<std::uint32_t>(fDownload->download->files_.size());
       dlProgress = static_cast<std::uint32_t>(progress);
 
       framePushed = true;
@@ -607,6 +679,140 @@ namespace Components
     return true;
   }
 
+  // IW4x-32: upstream PR-467 - a file on its way to a client. The connection
+  // owns it through fn_data, which is null on every other connection.
+  //
+  struct FileTransfer
+  {
+    std::ifstream stream;
+    std::uint64_t remaining;
+    std::uint64_t lastProgress; // When the client last took some of the data, in ms.
+    std::string path; // IW4x-32: upstream PR-467 feature - for the dlstat active list.
+    bool stalled = false; // IW4x-32: upstream PR-467 feature - set when the stall timeout closed it.
+  };
+
+  // IW4x-32: upstream PR-467 feature - what dlstat counts. The counters are
+  // atomic and cost one add per 64 KiB chunk; the active list is a vector the
+  // mongoose thread owns, added to only while iw4x32_dlstat is on, and read,
+  // emptied and freed under DLActiveMutex so the command never sees a freed
+  // transfer.
+  //
+  static std::atomic<std::uint64_t> DLBytesQueued{ 0 };
+  static std::atomic<std::uint64_t> DLTransfersDone{ 0 };
+  static std::atomic<std::uint64_t> DLStallCloses{ 0 };
+  static std::atomic<std::uint64_t> DLClientCloses{ 0 };
+
+  static std::mutex DLActiveMutex;
+  static std::vector<std::pair<std::string, FileTransfer*>> DLActive; // Guarded by DLActiveMutex.
+
+  // IW4x-32: upstream PR-467 - Mongoose has no timeout of its own, so a client
+  // that stops reading but stays connected would keep its transfer and the
+  // file open forever. Any progress counts, so this doesn't limit how slow a
+  // client can be.
+  //
+  constexpr std::uint64_t FILE_TRANSFER_TIMEOUT = 60 * 1000;
+
+  // IW4x-32: upstream PR-467 - queue the next chunk once the previous one is
+  // out. Mongoose keeps everything we queue in memory until the client has
+  // received it, so queueing a whole iwd costs its size for each client
+  // downloading it.
+  //
+  static void SendNextChunk(mg_connection* c, FileTransfer* transfer)
+  {
+    // Only used by the mongoose thread.
+    //
+    static std::array<char, 64 * 1024> chunk;
+
+    if (c->send.len > 0 || c->is_closing || c->is_draining)
+    {
+      return;
+    }
+
+    const auto count = static_cast<std::size_t>(std::min<std::uint64_t>(transfer->remaining, chunk.size()));
+
+    // If the file got shorter in the meantime, then we can't keep the
+    // Content-Length we promised. Hang up so that the download fails right
+    // away instead of waiting for the rest.
+    //
+    if (count > 0 && (!transfer->stream.read(chunk.data(), static_cast<std::streamsize>(count)) || !mg_send(c, chunk.data(), count)))
+    {
+      c->is_closing = TRUE;
+      return;
+    }
+
+    transfer->remaining -= count;
+    DLBytesQueued.fetch_add(count); // IW4x-32: upstream PR-467 feature - dlstat
+
+    if (transfer->remaining == 0)
+    {
+      c->is_draining = TRUE;
+    }
+  }
+
+  // IW4x-32: upstream PR-467 - the size and hash of a file, or nullopt if it's
+  // missing or empty.
+  //
+  struct FileHash
+  {
+    std::uint64_t size;
+    std::string hash;
+  };
+
+  // IW4x-32: upstream PR-467 - hashing the mod takes a while and every client
+  // that needs a file asks for it, so we reuse a hash for as long as the file's
+  // size and modification time stay the same. That way a file replaced on a
+  // running server is still picked up by the next request.
+  //
+  static std::optional<FileHash> HashFile(const std::filesystem::path& path)
+  {
+    struct CacheEntry
+    {
+      std::uintmax_t size;
+      std::filesystem::file_time_type time;
+      FileHash hash;
+    };
+
+    // Only used by the mongoose thread.
+    //
+    static std::unordered_map<std::string, CacheEntry> cache;
+
+    std::error_code error;
+
+    const auto size = std::filesystem::file_size(path, error);
+    if (error || size == 0)
+    {
+      return {};
+    }
+
+    const auto time = std::filesystem::last_write_time(path, error);
+    if (error)
+    {
+      return {};
+    }
+
+    const auto key = path.generic_string();
+    const auto entry = cache.find(key);
+    if (entry != cache.end() && entry->second.size == size && entry->second.time == time)
+    {
+      return entry->second.hash;
+    }
+
+    FileHash result{ size, Utils::Cryptography::SHA256::ComputeFile(key, true) };
+    if (result.hash.empty())
+    {
+      return {};
+    }
+
+    // Don't keep the hash of a file that changed while we were reading it.
+    //
+    if (std::filesystem::file_size(path, error) == size && std::filesystem::last_write_time(path, error) == time)
+    {
+      cache.insert_or_assign(key, CacheEntry{ size, time, result });
+    }
+
+    return result;
+  }
+
   std::optional<std::string> Download::InfoHandler([[maybe_unused]] mg_connection* c, [[maybe_unused]] const mg_http_message* hm)
   {
     if (!(*Game::sv_running)->current.enabled)
@@ -627,7 +833,7 @@ namespace Components
     std::vector<nlohmann::json> players;
 
     // Build player list
-    for (auto i = 0; i < Game::MAX_CLIENTS; ++i)
+    for (std::size_t i = 0; i < Game::MAX_CLIENTS; ++i)
     {
       std::unordered_map<std::string, nlohmann::json> playerInfo;
       // Insert default values
@@ -641,7 +847,7 @@ namespace Components
         if (Game::svs_clients[i].header.state < Game::CS_ACTIVE) continue;
         if (!Game::svs_clients[i].gentity || !Game::svs_clients[i].gentity->client) continue;
 
-        playerInfo["score"] = Game::SV_GameClientNum_Score(i);
+        playerInfo["score"] = Game::SV_GameClientNum_Score(static_cast<int>(i));
         playerInfo["ping"] = Game::svs_clients[i].ping;
         playerInfo["name"] = Game::svs_clients[i].name;
         playerInfo["test_client"] = Game::svs_clients[i].bIsTestClient;
@@ -649,7 +855,10 @@ namespace Components
       else
       {
         // Score and ping are irrelevant
-        const auto* name = Game::PartyHost_GetMemberName(Game::g_lobbyData, i);
+        // IW4x-32: the lobby party keeps the stock 18 members.
+        if (i >= Game::STOCK_CLIENTS) continue;
+
+        const auto* name = Game::PartyHost_GetMemberName(Game::g_lobbyData, static_cast<int>(i));
         if (!name || !*name) continue;
 
         playerInfo["name"] = name;
@@ -666,8 +875,11 @@ namespace Components
 
   std::optional<std::string> Download::ListHandler([[maybe_unused]] mg_connection* c, [[maybe_unused]] const mg_http_message* hm)
   {
-    static nlohmann::json jsonList;
-    static std::filesystem::path fsGamePre;
+    // IW4x-32: upstream PR-467 - not static: the hash cache in HashFile keys
+    // on the file's size and modification time, so a replaced file is picked
+    // up by the next request instead of being served with the old hash.
+    //
+    nlohmann::json jsonList;
 
     if (!VerifyPassword(c, hm))
     {
@@ -677,10 +889,8 @@ namespace Components
 
     const std::filesystem::path fsGame = (*Game::fs_gameDirVar)->current.string;
 
-    if (!fsGame.empty() && (fsGamePre != fsGame))
+    if (!fsGame.empty())
     {
-      fsGamePre = fsGame;
-
       std::vector<nlohmann::json> fileList;
 
       const auto path = (*Game::fs_basepath)->current.string / fsGame;
@@ -696,16 +906,18 @@ namespace Components
           continue;
         }
 
-        auto fileBuffer = Utils::IO::ReadFile(filename.generic_string());
-        if (fileBuffer.empty())
+        // IW4x-32: upstream PR-467 - hash from disk, not from a whole-file read
+        //
+        const auto fileHash = HashFile(filename);
+        if (!fileHash)
         {
           continue;
         }
 
         std::unordered_map<std::string, nlohmann::json> jsonFileList;
         jsonFileList["name"] = file;
-        jsonFileList["size"] = fileBuffer.size();
-        jsonFileList["hash"] = Utils::Cryptography::SHA256::Compute(fileBuffer, true);
+        jsonFileList["size"] = fileHash->size;
+        jsonFileList["hash"] = fileHash->hash;
 
         fileList.emplace_back(jsonFileList);
       }
@@ -720,8 +932,9 @@ namespace Components
 
   std::optional<std::string> Download::MapHandler([[maybe_unused]] mg_connection* c, [[maybe_unused]] const mg_http_message* hm)
   {
-    static std::string mapNamePre;
-    static nlohmann::json jsonList;
+    // IW4x-32: upstream PR-467 - not static, see ListHandler.
+    //
+    nlohmann::json jsonList;
 
     if (!VerifyPassword(c, hm))
     {
@@ -730,16 +943,9 @@ namespace Components
     }
 
     const std::string mapName = Party::IsInUserMapLobby() ? (*Game::ui_mapname)->current.string : Maps::GetUserMap()->getName();
-    if (!Maps::GetUserMap()->isValid() && !Party::IsInUserMapLobby())
-    {
-      mapNamePre.clear();
-      jsonList = {};
-    }
-    else if (!mapName.empty() && mapName != mapNamePre)
+    if ((Maps::GetUserMap()->isValid() || Party::IsInUserMapLobby()) && !mapName.empty())
     {
       std::vector<nlohmann::json> fileList;
-
-      mapNamePre = mapName;
 
       const std::filesystem::path basePath = (*Game::fs_basepath)->current.string;
       const auto path = basePath / "usermaps" / mapName;
@@ -749,15 +955,17 @@ namespace Components
         const auto filename = std::format("{}\\{}{}", path.generic_string(), mapName, Maps::UserMapFiles[i]);
 
         std::unordered_map<std::string, nlohmann::json> file;
-        auto fileBuffer = Utils::IO::ReadFile(filename);
-        if (fileBuffer.empty())
+        // IW4x-32: upstream PR-467 - hash from disk, not from a whole-file read
+        //
+        const auto fileHash = HashFile(filename);
+        if (!fileHash)
         {
           continue;
         }
 
         file["name"] = mapName + Maps::UserMapFiles[i];
-        file["size"] = fileBuffer.size();
-        file["hash"] = Utils::Cryptography::SHA256::Compute(fileBuffer, true);
+        file["size"] = fileHash->size;
+        file["hash"] = fileHash->hash;
 
         fileList.emplace_back(file);
       }
@@ -845,20 +1053,54 @@ namespace Components
     const std::string fsGame = (*Game::fs_gameDirVar)->current.string;
     const auto path = std::format("{}\\{}{}", (*Game::fs_basepath)->current.string, isMap ? ""s : (fsGame + "\\"s), url);
 
-    std::string file;
-    if ((!isMap && fsGame.empty()) || !Utils::IO::ReadFile(path, &file))
+    // IW4x-32: upstream PR-467 - stream the file in 64 KiB chunks instead of
+    // reading all of it and queueing the lot: mongoose keeps everything we
+    // queue until the client has received it, so the old path cost the file's
+    // size per downloading client (twice, briefly, at the start).
+    //
+    auto transfer = std::make_unique<FileTransfer>();
+    std::streamoff size = -1;
+
+    if (isMap || !fsGame.empty())
+    {
+      transfer->stream.open(path, std::ios::binary | std::ios::ate);
+      if (transfer->stream.is_open())
+      {
+        size = transfer->stream.tellg();
+        transfer->stream.seekg(0, std::ios::beg);
+      }
+    }
+
+    if (size < 0)
     {
       ReplyError(c, 404);
+      return {};
     }
-    else
+
+    transfer->remaining = static_cast<std::uint64_t>(size);
+    transfer->lastProgress = mg_millis();
+    transfer->path = path; // IW4x-32: upstream PR-467 feature - for dlstat
+
+    mg_printf(c, "%s", "HTTP/1.1 200 OK\r\n");
+    mg_printf(c, "%s", "Content-Type: application/octet-stream\r\n");
+    // IW4x-32: upstream PR-467 - %llu, not %d: a mod iwd can be over 2 GiB.
+    //
+    mg_printf(c, "Content-Length: %llu\r\n", transfer->remaining);
+    mg_printf(c, "%s", "Connection: close\r\n");
+    mg_printf(c, "%s", "\r\n");
+
+    // IW4x-32: upstream PR-467 feature - dlstat lists the transfer while it is in flight, but only
+    // while its dvar is on; the connection owns it from here on.
+    //
+    if (IW4x32_dlstat.get<bool>())
     {
-      mg_printf(c, "%s", "HTTP/1.1 200 OK\r\n");
-      mg_printf(c, "%s", "Content-Type: application/octet-stream\r\n");
-      mg_printf(c, "Content-Length: %d\r\n", static_cast<int>(file.size()));
-      mg_printf(c, "%s", "Connection: close\r\n");
-      mg_printf(c, "%s", "\r\n");
-      mg_send(c, file.data(), file.size());
+      const std::scoped_lock lock(DLActiveMutex);
+      DLActive.emplace_back(transfer->path, transfer.get());
     }
+
+    // EventHandler sends the file itself, starting once the header is out.
+    //
+    c->fn_data = transfer.release();
 
     return {};
   }
@@ -880,8 +1122,63 @@ namespace Components
     return { out };
   }
 
-  void Download::EventHandler(mg_connection* c, const int ev, void* ev_data, [[maybe_unused]] void* fn_data)
+  void Download::EventHandler(mg_connection* c, const int ev, void* ev_data, void* fn_data)
   {
+    // IW4x-32: upstream PR-467 - a connection with a transfer in flight owns
+    // its fn_data; it feeds the next chunk as the socket drains and gives up
+    // on a client that stops reading.
+    //
+    if (auto* transfer = static_cast<FileTransfer*>(fn_data))
+    {
+      if (ev == MG_EV_CLOSE)
+      {
+        // IW4x-32: upstream PR-467 feature - dlstat counts how the transfer ended: finished, cut
+        // off by the stall timeout, or abandoned by the client (a send failure lands here too).
+        //
+        if (transfer->remaining == 0)
+        {
+          DLTransfersDone.fetch_add(1);
+        }
+        else if (transfer->stalled)
+        {
+          DLStallCloses.fetch_add(1);
+        }
+        else
+        {
+          DLClientCloses.fetch_add(1);
+        }
+
+        // IW4x-32: erase and free under the lock - the dlstat command holds these
+        // pointers while it prints, and must never see one after it is freed.
+        //
+        {
+          const std::scoped_lock lock(DLActiveMutex);
+          std::erase_if(DLActive, [transfer](const auto& entry) { return entry.second == transfer; });
+          delete transfer;
+        }
+
+        c->fn_data = nullptr;
+      }
+      else if (ev == MG_EV_WRITE)
+      {
+        transfer->lastProgress = mg_millis();
+        SendNextChunk(c, transfer);
+      }
+      else if (ev == MG_EV_POLL)
+      {
+        if (mg_millis() - transfer->lastProgress > FILE_TRANSFER_TIMEOUT)
+        {
+          transfer->stalled = true; // IW4x-32: upstream PR-467 feature - for dlstat
+          c->is_closing = TRUE;
+          return;
+        }
+
+        SendNextChunk(c, transfer);
+      }
+
+      return;
+    }
+
     using callback = std::function<std::optional<std::string>(mg_connection*, const mg_http_message*)>;
 
     static const auto handlers = []() -> std::unordered_map<std::string, callback>
@@ -897,7 +1194,11 @@ namespace Components
       return f;
     }();
 
-    if (ev != MG_EV_HTTP_MSG)
+    // A request without a length is only delivered once its connection closes.
+    // There is nobody left to reply to, and a transfer started now would
+    // never be freed.
+    //
+    if (ev != MG_EV_HTTP_MSG || c->is_closing)
     {
       return;
     }
@@ -924,12 +1225,70 @@ namespace Components
 
     if (!handled)
     {
-      mg_http_serve_opts opts = { .root_dir = BASEGAME "/html" }; // Serve local dir
+      mg_http_serve_opts opts{};
+      opts.root_dir = BASEGAME "/html"; // Serve local dir
       mg_http_serve_dir(c, hm, &opts);
+    }
+
+    // IW4x-32: upstream PR-467 - the response isn't complete yet (a /file
+    // transfer is still streaming). Leave is_resp set so that mongoose
+    // doesn't handle another request on this connection in the meantime.
+    //
+    if (c->fn_data)
+    {
+      return;
     }
 
     c->is_resp = FALSE; // This is important, the lack of this line of code will make the server die (in-game)
     c->is_draining = TRUE;
+  }
+
+  // IW4x-32: upstream PR-467 feature - dlstat: what the download server's /file transfers have
+  // done since the server started, and - while iw4x32_dlstat is on - which ones are in flight.
+  // Read-only: it changes no transfer, and the counters cost one atomic add per 64 KiB chunk.
+  //
+  void Download::DlStatPrint([[maybe_unused]] const Command::Params* params)
+  {
+    Logger::Print("dlstat: {} byte(s) queued, {} transfer(s) finished, {} cut off by the stall timeout, {} abandoned\n",
+      DLBytesQueued.load(std::memory_order_relaxed), DLTransfersDone.load(std::memory_order_relaxed),
+      DLStallCloses.load(std::memory_order_relaxed), DLClientCloses.load(std::memory_order_relaxed));
+
+    if (!IW4x32_dlstat.get<bool>())
+    {
+      Logger::Print("dlstat: iw4x32_dlstat is off - set it to 1 to list the transfers in flight\n");
+      return;
+    }
+
+    // IW4x-32: a snapshot taken under the lock - the mongoose thread removes and
+    // frees transfers under that same lock, so the printed copies never dangle.
+    //
+    struct ActiveEntry
+    {
+      std::string path;
+      std::uint64_t remaining;
+      std::uint64_t lastProgress;
+    };
+    std::vector<ActiveEntry> active;
+    const auto now = mg_millis();
+    {
+      const std::scoped_lock lock(DLActiveMutex);
+      for (const auto& entry : DLActive)
+      {
+        active.push_back({ entry.first, entry.second->remaining, entry.second->lastProgress });
+      }
+    }
+
+    if (active.empty())
+    {
+      Logger::Print("dlstat: no transfer in flight\n");
+      return;
+    }
+
+    for (const auto& entry : active)
+    {
+      Logger::Print("dlstat: {} - {} byte(s) left, last progress {} ms ago\n", entry.path, entry.remaining,
+        now - entry.lastProgress);
+    }
   }
 
 #pragma endregion
@@ -937,8 +1296,8 @@ namespace Components
   Download::Download()
   {
     AssertSize(Game::va_info_t, 0x804);
-    AssertSize(jmp_buf, 0x40);
-    AssertSize(Game::TraceThreadInfo, 0x8);
+    AssertSize(jmp_buf, 0x100);
+    AssertSize(Game::TraceThreadInfo, 0x10);
 
     if (Dedicated::IsEnabled())
     {
@@ -958,7 +1317,10 @@ namespace Components
 
         Events::OnNetworkInit([]() -> void
         {
-          const auto* nc = mg_http_listen(&Mgr, Utils::String::VA(":%hu", Network::GetPort()), &EventHandler, &Mgr);
+          // IW4x-32: upstream PR-467 - fn_data null: a connection's fn_data
+          // is its FileTransfer once /file starts streaming.
+          //
+          const auto* nc = mg_http_listen(&Mgr, Utils::String::VA(":%hu", Network::GetPort()), &EventHandler, nullptr);
           if (!nc)
           {
             Logger::PrintError(Game::CON_CHANNEL_ERROR, "Failed to bind TCP socket, mod download won't work!\n");
@@ -968,6 +1330,11 @@ namespace Components
 
         ServerRunning = true;
         Terminate = false;
+        // IW4x-32: upstream PR-467 feature - the dlstat command reads the transfer counters and,
+        // while iw4x32_dlstat is on, the list of transfers in flight. Server-side only: the
+        // mongoose thread exists only here.
+        //
+        Command::Add("dlstat", DlStatPrint);
         ServerThread = Utils::Thread::CreateNamedThread("Mongoose", []() -> void
         {
           Com_InitThreadData();
@@ -998,6 +1365,11 @@ namespace Components
     {
       SV_wwwDownload = Dvar::Register<bool>("sv_wwwDownload", false, Game::DVAR_NONE, "Set to true to enable downloading maps/mods from an external server.");
       SV_wwwBaseUrl = Dvar::Register<const char*>("sv_wwwBaseUrl", "", Game::DVAR_NONE, "Set to the base url for the external map download.");
+      // IW4x-32: one console line per file checked against the modlist: complete, not on disk, or why it is re-fetched
+      IW4x32_dlVerifyLog = Dvar::Register<bool>("iw4x32_dl_verify_log", false, Game::DVAR_NONE, "Print one console line per downloaded file checked against the server's file list.");
+      // IW4x-32: upstream PR-467 feature - dlstat lists the /file transfers in flight; off, so a
+      // server that never asks keeps no list and the dlstat counters stay the only thing it holds
+      IW4x32_dlstat = Dvar::Register<bool>("iw4x32_dlstat", false, Game::DVAR_NONE, "List the mod downloads in flight when the dlstat command runs.");
     });
   }
 

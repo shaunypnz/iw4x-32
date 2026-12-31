@@ -13,6 +13,7 @@ namespace Steam
   HANDLE Companion::RecordMapping = nullptr;
   void* Companion::RecordView = nullptr;
   std::wstring Companion::UnixRecordPath;
+  std::wstring Companion::UnixExecutablePath;
 
   namespace
   {
@@ -52,6 +53,14 @@ namespace Steam
       return path;
     }
 
+    // The registry key where the Steam client records its process id.
+    //
+    // Note that WOW64 doesn't redirect HKEY_CURRENT_USER\Software\Valve, so
+    // this key is the same for 32-bit and 64-bit processes, which saves us
+    // looking in two places.
+    //
+    constexpr const char* steamProcessKey = "Software\\Valve\\Steam\\ActiveProcess";
+
     // Return the process id that the Steam client records in the registry or
     // 0 if there is none. Note that the client may have exited since.
     //
@@ -60,7 +69,7 @@ namespace Steam
       DWORD pid = 0;
       DWORD size = sizeof(pid);
 
-      if (RegGetValueA(HKEY_CURRENT_USER, STEAM_REGISTRY_PROCESS_PATH, "pid", RRF_RT_REG_DWORD, nullptr, &pid, &size) != ERROR_SUCCESS)
+      if (RegGetValueA(HKEY_CURRENT_USER, steamProcessKey, "pid", RRF_RT_REG_DWORD, nullptr, &pid, &size) != ERROR_SUCCESS)
       {
         return 0;
       }
@@ -149,6 +158,58 @@ namespace Steam
 
       CloseHandle(file);
       return data;
+    }
+
+    // Write the Unix file through Wine's \\?\unix\ namespace in one go, since
+    // Companion only accepts a file whose size is exact. Return 0 on success.
+    // On failure, remove what we may have written and return the error.
+    //
+    DWORD WriteUnixFile(const std::wstring& path, const void* data, DWORD size)
+    {
+      const auto file = CreateFileW(path.data(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+      if (file == INVALID_HANDLE_VALUE) return GetLastError();
+
+      DWORD written = 0;
+      const auto result = WriteFile(file, data, size, &written, nullptr);
+      const auto error = result ? (written == size ? 0 : ERROR_WRITE_FAULT) : GetLastError();
+
+      CloseHandle(file);
+
+      if (error)
+      {
+        DeleteFileW(path.data());
+      }
+
+      return error;
+    }
+
+    // Return the Unix path of our executable. Return nothing if Wine can't
+    // map it to one. Wine exports wine_get_unix_file_name() from kernel32 and
+    // allocates the result in the process heap.
+    //
+    std::optional<std::string> GetUnixExecutablePath()
+    {
+      using GetUnixFileName = char* (__cdecl*)(const wchar_t*);
+
+      const auto kernel32 = GetModuleHandleW(L"kernel32.dll");
+      if (!kernel32) return {};
+
+      const auto getUnixFileName = reinterpret_cast<GetUnixFileName>(reinterpret_cast<void (*)()>(GetProcAddress(kernel32, "wine_get_unix_file_name")));
+      if (!getUnixFileName) return {};
+
+      std::wstring path(32768, L'\0');
+      const auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+      if (!length || length >= path.size()) return {};
+
+      path.resize(length);
+
+      auto* unixPath = getUnixFileName(path.data());
+      if (!unixPath) return {};
+
+      std::string result(unixPath);
+      HeapFree(GetProcessHeap(), 0, unixPath);
+
+      return result;
     }
 
     // Parse the process id (field 1) and the start time (field 22) from the
@@ -293,6 +354,8 @@ namespace Steam
       DeleteFileW(Companion::UnixRecordPath.data());
       Companion::UnixRecordPath.clear();
     }
+
+    Companion::WithdrawUnixExecutable();
   }
 
   // Register the game with Companion on the background thread. Report any
@@ -458,28 +521,17 @@ namespace Steam
 
     std::memcpy(record.extra_info, title.data(), title.size());
 
-    // Write the record in one go since Companion only accepts a record file
-    // of the exact record size.
+    // Companion reads the executable file once it sees the record, so we
+    // write the executable file first.
     //
+    Companion::PublishUnixExecutable(pid, startTime);
+
     const auto path = WinePath(companion::wine_record_format, pid);
-    const auto file = CreateFileW(path.data(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 
-    if (file == INVALID_HANDLE_VALUE)
-    {
-      Components::Logger::Warning(Game::CON_CHANNEL_DONT_FILTER, "Unable to create the Steam companion record ({})\n", GetLastError());
-      return false;
-    }
-
-    DWORD written = 0;
-    const auto result = WriteFile(file, &record, sizeof(record), &written, nullptr);
-    const auto error = GetLastError();
-
-    CloseHandle(file);
-
-    if (!result || written != sizeof(record))
+    if (const auto error = WriteUnixFile(path, &record, sizeof(record)))
     {
       Components::Logger::Warning(Game::CON_CHANNEL_DONT_FILTER, "Unable to write the Steam companion record ({})\n", error);
-      DeleteFileW(path.data());
+      Companion::WithdrawUnixExecutable();
       return false;
     }
 
@@ -487,25 +539,73 @@ namespace Steam
     return true;
   }
 
-  // Load Companion into the Steam client. The Steam client is 64-bit and
-  // only a 64-bit process can do this, so we run the module's attach entry
-  // point in the 64-bit rundll32.exe, which reports the outcome as its exit
-  // code.
+  // Publish the Unix path of our executable next to the record. The 64-bit
+  // Linux Steam client runs in a container, from which Companion cannot find
+  // the Wine prefix when a launcher started Proton. What it can read is
+  // the command line of Proton's steam.exe stub, whose first argument is our
+  // executable, and it finds our record through this file. Without the file
+  // Companion still finds the record wherever it did before, so we only warn
+  // if we can't write it.
+  //
+  void Companion::PublishUnixExecutable(std::uint32_t pid, std::uint64_t startTime)
+  {
+    const auto path = GetUnixExecutablePath();
+
+    if (!path || path->empty() || path->front() != '/' || path->size() >= companion::executable_capacity)
+    {
+      Components::Logger::Warning(Game::CON_CHANNEL_DONT_FILTER, "Unable to find the Unix path of the game for the Steam companion\n");
+      return;
+    }
+
+    companion::unix_executable executable{};
+
+    executable.magic = companion::unix_executable_magic;
+    executable.version = companion::unix_executable_version;
+    executable.size = sizeof(companion::unix_executable);
+    executable.process_id = pid;
+    executable.start_time_low = static_cast<std::uint32_t>(startTime);
+    executable.start_time_high = static_cast<std::uint32_t>(startTime >> 32);
+
+    std::memcpy(executable.path, path->data(), path->size());
+
+    const auto file = WinePath(companion::wine_executable_format, pid);
+
+    if (const auto error = WriteUnixFile(file, &executable, sizeof(executable)))
+    {
+      Components::Logger::Warning(Game::CON_CHANNEL_DONT_FILTER, "Unable to write the Steam companion executable ({})\n", error);
+      return;
+    }
+
+    Companion::UnixExecutablePath = file;
+  }
+
+  // Remove the executable file. Companion only reads it for the record, so
+  // we remove it after the record.
+  //
+  void Companion::WithdrawUnixExecutable()
+  {
+    if (Companion::UnixExecutablePath.empty()) return;
+
+    DeleteFileW(Companion::UnixExecutablePath.data());
+    Companion::UnixExecutablePath.clear();
+  }
+
+  // Load Companion into the Steam client. The module's attach entry point
+  // exits its process with the outcome as the exit code, so we run it in
+  // rundll32.exe. This must be the 64-bit rundll32.exe since the module is
+  // 64-bit, the same as the Steam client.
   //
   void Companion::Attach(DWORD steamPid)
   {
-    BOOL wow64 = FALSE;
-    if (!IsWow64Process(GetCurrentProcess(), &wow64) || !wow64) return;
-
-    // Find the 64-bit rundll32.exe. In a 32-bit process System32 is
-    // redirected to SysWOW64 and Sysnative is the alias under which the
-    // 64-bit System32 stays visible.
+    // Find the 64-bit rundll32.exe. We are a 64-bit process, so Windows
+    // doesn't redirect System32. Note that the Sysnative alias only exists
+    // in 32-bit processes.
     //
-    wchar_t windows[MAX_PATH]{};
-    const auto length = GetWindowsDirectoryW(windows, ARRAYSIZE(windows));
-    if (!length || length >= ARRAYSIZE(windows)) return;
+    wchar_t system[MAX_PATH]{};
+    const auto length = GetSystemDirectoryW(system, ARRAYSIZE(system));
+    if (!length || length >= ARRAYSIZE(system)) return;
 
-    const auto rundll = std::filesystem::path(windows) / L"Sysnative" / L"rundll32.exe";
+    const auto rundll = std::filesystem::path(system) / L"rundll32.exe";
 
     // Find Companion's module, which is installed next to iw4x.dll.
     //

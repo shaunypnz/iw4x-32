@@ -1,10 +1,18 @@
 #include "Maps.hpp"
-#include "ArenaLength.hpp"
+#include "Arena.hpp"
+#include "AssetHandler.hpp"
+#include "Events.hpp"
 #include "FastFiles.hpp"
+#include "Party.hpp"
 #include "RawFiles.hpp"
 #include "StartupMessages.hpp"
 #include "Theatre.hpp"
 #include "GSC/Script.hpp"
+
+extern "C"
+{
+  int Maps_RotateConnectionState;
+}
 
 namespace Components
 {
@@ -13,12 +21,14 @@ namespace Components
   std::vector<std::pair<std::string, std::string>> Maps::DependencyList;
   std::vector<std::string> Maps::CurrentDependencies;
   std::vector<std::string> Maps::FoundCustomMaps;
-  int Maps::RotateConnectionState;
 
   Dvar::Var Maps::RListSModels;
+  Dvar::Var Maps::IW4x32EntsLog; // IW4x-32
 
   bool Maps::SPMap;
   std::vector<Maps::DLC> Maps::DlcPacks;
+
+  void (*Maps::SV_SpawnServer_Original)(const char*, int, int, int, int);
 
   const char* Maps::UserMapFiles[4] =
   {
@@ -95,8 +105,8 @@ namespace Components
       Game::unzClose(this->searchPath.iwd->handle);
 
       // Use game's free function
-      Utils::Hook::Call<void(void*)>(0x6B5CF2)(this->searchPath.iwd->buildBuffer);
-      Utils::Hook::Call<void(void*)>(0x6B5CF2)(this->searchPath.iwd);
+      Utils::Hook::Call<void(void*)>(0x14027DD10)(this->searchPath.iwd->buildBuffer); // free
+      Utils::Hook::Call<void(void*)>(0x14027DD10)(this->searchPath.iwd); // free
 
       ZeroMemory(&this->searchPath, sizeof(this->searchPath));
     }
@@ -185,7 +195,7 @@ namespace Components
       data.push_back({ patchZone.data(), zoneInfo->allocFlags, zoneInfo->freeFlags });
     }
 
-    return FastFiles::LoadLocalizeZones(data.data(), data.size(), sync);
+    return FastFiles::LoadLocalizeZones(data.data(), static_cast<unsigned int>(data.size()), sync);
   }
 
   void Maps::OverrideMapEnts(Game::MapEnts* ents)
@@ -210,7 +220,7 @@ namespace Components
 
   void Maps::LoadAssetRestrict(Game::XAssetType type, Game::XAssetHeader asset, const std::string& name, bool* restrict)
   {
-    if (std::find(Maps::CurrentDependencies.begin(), Maps::CurrentDependencies.end(), FastFiles::Current()) != Maps::CurrentDependencies.end()) // Shipment is a special case
+    if (std::ranges::find(Maps::CurrentDependencies, FastFiles::Current()) != Maps::CurrentDependencies.end()) // Shipment is a special case
     {
       switch (type)
       {
@@ -224,6 +234,9 @@ namespace Components
       case Game::XAssetType::ASSET_TYPE_FXWORLD:
         *restrict = true;
         return;
+
+      default:
+        break;
       }
     }
 
@@ -233,9 +246,14 @@ namespace Components
       return;
     }
 
+    // Note that on x86 we also restrict all the weapons of our zones from the
+    // alpha 2 format on. x64 doesn't load zones in those formats in the first
+    // place (they're converted, see ZoneConvert), so there is nothing to
+    // restrict.
+    //
     if (type == Game::XAssetType::ASSET_TYPE_WEAPON)
     {
-      if ((!strstr(name.data(), "_mp") && name != "none" && name != "destructible_car") || Zones::Version() >= VERSION_ALPHA2)
+      if (!strstr(name.data(), "_mp") && name != "none" && name != "destructible_car")
       {
         *restrict = true;
         return;
@@ -271,16 +289,32 @@ namespace Components
       {
         mapEntities = ents.getBuffer();
         asset.mapEnts->entityString = mapEntities.data();
-        asset.mapEnts->numEntityChars = mapEntities.size() + 1;
+        asset.mapEnts->numEntityChars = static_cast<int>(mapEntities.size() + 1);
+      }
+
+      // IW4x-32: say what the .ents override did, for the diagnostics the mangled-name fix above was made for (off by default)
+      if (Maps::IW4x32EntsLog.get<bool>())
+      {
+        if (entitiesFilename != name)
+        {
+          Logger::Print("Mangled clipmap name normalized for the entities override: {} -> {}\n", name, entitiesFilename);
+        }
+
+        if (ents.exists())
+        {
+          Logger::Print("Map entities overridden from {} ({} chars)\n", ents.getName(), mapEntities.size());
+        }
+        else
+        {
+          // The answer to "why is my .ents override not applied" is the file we asked the database for
+          Logger::Print("No map entities override at {}\n", ents.getName());
+        }
       }
     }
 
-    // This is broken
-    if ((type == Game::XAssetType::ASSET_TYPE_MENU || type == Game::XAssetType::ASSET_TYPE_MENULIST) && Zones::Version() >= 359)
-    {
-      *restrict = true;
-      return;
-    }
+    // Note that on x86 we also restrict the menus of our zones from format
+    // version 359 on, which x64 doesn't load either.
+    //
   }
 
   Game::G_GlassData* Maps::GetWorldData()
@@ -297,33 +331,25 @@ namespace Components
     return Game::DB_XAssetPool[Game::XAssetType::ASSET_TYPE_GAMEWORLD_MP].gameWorldMp->g_glassData;
   }
 
-  __declspec(naked) void Maps::GetWorldDataStub()
-  {
-    __asm
-    {
-      push eax
-      pushad
-
-      call Maps::GetWorldData
-
-      mov[esp + 20h], eax
-      popad
-      pop eax
-
-      retn
-    }
-  }
-
+  // Load the map's sun from its sun file, if it has one.
+  //
+  // On x86 we replace the call of R_FlushSun() in R_LoadWorld(), which x64
+  // inlines. So we replace the call right after it instead, which should
+  // amount to the same since R_LoadWorld() doesn't touch the sun in
+  // between.
+  //
   void Maps::LoadRawSun()
   {
-    Game::R_FlushSun();
+    AssertOffset(Game::GfxWorld, sun, 0x198);
 
-    Game::GfxWorld* world = *reinterpret_cast<Game::GfxWorld**>(0x66DEE94);
+    Game::GfxWorld* world = *reinterpret_cast<Game::GfxWorld**>(0x148CCA620);
 
     if (FileSystem::File(std::format("sun/{}.sun", Maps::CurrentMainZone)))
     {
       Game::R_LoadSunThroughDvars(Maps::CurrentMainZone.data(), &world->sun);
     }
+
+    Utils::Hook::Call<void()>(0x14003E560)();
   }
 
   void Maps::ForceRefreshArenas()
@@ -342,8 +368,9 @@ namespace Components
         return;
       }
 
-      Game::sharedUiInfo_t* uiInfo = reinterpret_cast<Game::sharedUiInfo_t*>(0x62E4B78);
-      uiInfo->updateArenas = 1;
+      AssertOffset(Game::sharedUiInfo_t, updateArenas, 0x1E0C);
+
+      Game::sharedUiInfo->updateArenas = 1;
       Game::UI_UpdateArenas();
     }
     else
@@ -428,21 +455,20 @@ namespace Components
     // True by default - cause some maps won't have an arenafile entry
     dependencies.requiresTeamZones = true;
 
-    for (int i = 0; i < *Game::arenaCount; ++i)
+    for (const Game::newMapArena_t& entry : arena::maps())
     {
-      Game::newMapArena_t* arena = &ArenaLength::NewArenas[i];
-      if (arena->mapName == map)
+      if (entry.mapName == map)
       {
         // If it's in the arena file, surely it's a vanilla map that doesn't need teams...
         dependencies.requiresTeamZones = false;
 
         for (std::size_t j = 0; j < std::extent_v<decltype(Game::newMapArena_t::keys)>; ++j)
         {
-          const auto* key = arena->keys[j];
-          const auto* value = arena->values[j];
+          const auto* key = entry.keys[j];
+          const auto* value = entry.values[j];
           if (key == "dependency"s)
           {
-            dependencies.requiredMaps = Utils::String::Split(arena->values[j], ' ');
+            dependencies.requiredMaps = Utils::String::Split(entry.values[j], ' ');
           }
           else if (key == "allieschar"s)
           {
@@ -494,7 +520,34 @@ namespace Components
     //
     if (Maps::IsUserMap(mapname))
     {
+      // User maps are usually built for x86, so convert their zones before
+      // IW4 reads them (see ZoneConvert). Installed ones are converted at
+      // startup already, but a server may have sent us a new one since. If
+      // that fails, then we can't load the map: x64 would crash on the
+      // original.
+      //
+      for (const auto* suffix : { "", "_load" })
+      {
+        const auto file = std::format("usermaps/{}/{}{}.ff", mapname, mapname, suffix);
+
+        if (!Utils::IO::FileExists(file))
+        {
+          continue;
+        }
+
+        if (const auto error = ZoneConvert::UpdateUserZone(file))
+        {
+          Game::Com_Error(Game::ERR_DROP, "\x15" "Could not load user map %s: %s\n", mapname, error->data());
+        }
+      }
+
       Maps::UserMap = Maps::UserMapContainer(mapname);
+
+      // Note that the constructor also refreshes the arenas, but UserMap isn't
+      // set at that point and LoadArenaFileStub() doesn't see the new map.
+      //
+      Maps::ForceRefreshArenas();
+
       Maps::UserMap.loadIwd();
     }
     else
@@ -503,6 +556,82 @@ namespace Components
       //
       Maps::UserMap.clear();
     }
+  }
+
+  void Maps::SV_SpawnServer_Hk(const char* server, int mapIsPreloaded, int savegame, int devmap, int migrate)
+  {
+    PrepareUsermap(server);
+    SV_SpawnServer_Original(server, mapIsPreloaded, savegame, devmap, migrate);
+  }
+
+  // Set sv_cheats for the server that the map or devmap command is spawning
+  // (see the constructor), and then make the call we replaced.
+  //
+  void Maps::SV_SpawnServer_SetCheats()
+  {
+    if (Game::sv_spawnCheats)
+    {
+      Game::Dvar_SetBool(Game::dvar_cheats, *Game::sv_spawnCheats);
+    }
+
+    Utils::Hook::Call<void()>(0x1401AA2D0)();
+  }
+
+  void Maps::
+  GScr_Map ()
+  {
+    if (Game::Scr_GetNumParam () == 0)
+      return;
+
+    const char* map (Game::Scr_GetString (0));
+
+    // Note that x86 returns without a message when SV_MapExists() fails.
+    //
+    if (!Game::SV_MapExists (map))
+      return;
+
+    // Note that x86 complains about exitlevel() also after map_restart().
+    // And since Scr_Error() can return (it does with developer off, for
+    // one), x86 then carries on and queues the map again. We do the same.
+    //
+    if (Game::level->finished != 0)
+      Game::Scr_Error (Game::level->finished == 2
+                       ? "map already called"
+                       : "exitlevel already called");
+
+    // Note that x64 keeps both fields for exitlevel() and map_restart(),
+    // which set them the same way (with exit kinds 3 and 1).
+    //
+    Game::level->finished = 2;
+    Game::level->savepersist = 0;
+
+    if (Game::Scr_GetNumParam () > 1)
+      Game::level->savepersist = Game::Scr_GetInt (1);
+
+    Game::Cbuf_AddText (0, std::format ("map {}\n", map).c_str ());
+  }
+
+  int Maps::
+  SV_MapExists_Hk (const char* map)
+  {
+    // Note that x64's SV_MapExists() returns an int, all of which
+    // mapexists() tests, while a bool only sets the low byte.
+    //
+    return Game::SV_MapExists (map) ? 1 : 0;
+  }
+
+  // Note that the zone here is the loadscreen zone of the map (<map>_load).
+  //
+  void Maps::LoadMapLoadscreenStub(Game::XZoneInfo* zoneInfo, unsigned int zoneCount, int sync)
+  {
+    std::string_view name (zoneInfo->name);
+
+    assert(name.ends_with("_load"));
+
+    name.remove_suffix(5);
+    PrepareUsermap(std::string(name).data());
+
+    Game::DB_LoadXAssets(zoneInfo, zoneCount, sync);
   }
 
   unsigned int Maps::GetUsermapHash(const std::string& map)
@@ -541,6 +670,19 @@ namespace Components
     char hashBuf[100] = { 0 };
     unsigned int hash = atoi(Game::MSG_ReadStringLine(msg, hashBuf, sizeof(hashBuf)));
 
+    // If we are the server, then it has already loaded the map and the game
+    // doesn't load it again for us (that's its sv_running check right after
+    // this hook). Reconnecting would instead disconnect us, which shuts down
+    // the server we host, and we would then time out reconnecting to it.
+    //
+    // Note that x86 only reconnects when CheckMapInstalled() fails, which it
+    // never does for the map our server just loaded. Here it's probably the
+    // connecting check below that catches us, since the spawn drops our
+    // client back first.
+    //
+    if ((*Game::com_sv_running)->current.enabled)
+      return false;
+
     // If the server rotated to a DLC map we don't have, then loading it
     // fails with a fatal error. So skip the map change, disconnect, and show
     // the missing DLC error instead, the same as when joining such a server.
@@ -573,12 +715,12 @@ namespace Components
     // the same as for a map we don't have.
     //
     // Note that by now the game has already set the state to connected for
-    // the map change, so we check the one it had before (see
-    // SetConnectedStub() below).
+    // the map change, so we check the one it had before (see the
+    // Maps_SetConnectedStub hook below).
     //
-    const auto connecting = Maps::RotateConnectionState < Game::CA_ACTIVE;
+    const auto connecting = Maps_RotateConnectionState < Game::CA_ACTIVE;
 
-    if (connecting || !Maps::CheckMapInstalled(mapname, false, true) || hash && hash != Maps::GetUsermapHash(mapname))
+    if (connecting || !Maps::CheckMapInstalled(mapname, false, true) || (hash && hash != Maps::GetUsermapHash(mapname)))
     {
       // Reconnecting forces the client to download the new map
       Command::Execute("disconnect", false);
@@ -619,7 +761,7 @@ namespace Components
       return;
     }
 
-    Utils::Hook::Call<void(void*, int)>(0x4DA110)(party, localControllerIndex);
+    Utils::Hook::Call<void(void*, int)>(0x140111E00)(party, localControllerIndex);
   }
 
   void Maps::DownloadsComplete(const int localClientNum)
@@ -640,110 +782,6 @@ namespace Components
     }
 
     Game::CL_DownloadsComplete(localClientNum);
-  }
-
-  // Remember the connection state before the game sets it to connected for a
-  // map change.
-  //
-  __declspec(naked) void Maps::SetConnectedStub()
-  {
-    __asm
-    {
-      push eax
-      mov eax, dword ptr [esi + 0B2C540h]
-      mov Maps::RotateConnectionState, eax
-      pop eax
-
-      mov dword ptr [esi + 0B2C540h], 5 // CA_CONNECTED
-      retn
-    }
-  }
-
-  // Ignore the server's request for our stats unless we are connected to it.
-  //
-  // The game starts sending them whatever the state, so a request that
-  // arrives after we have disconnected (say, from the server we just left
-  // after it rotated to a map we don't have) puts us back to connecting and
-  // we sit on a black screen until it times out.
-  //
-  __declspec(naked) void Maps::RequestStatsStub()
-  {
-    __asm
-    {
-      mov eax, dword ptr ds:[0B2C540h]
-      cmp eax, 6 // CA_SENDINGSTATS
-      je skip
-      cmp eax, 5 // CA_CONNECTED
-      jl skip
-
-      push 5AA94Ch
-      retn
-
-    skip:
-      push 5AA9A9h
-      retn
-    }
-  }
-
-  __declspec(naked) void Maps::RotateCheckStub()
-  {
-    __asm
-    {
-      push eax
-      pushad
-
-      push[esp + 28h]
-      push ebp
-      call Maps::TriggerReconnectForMap
-      add esp, 8h
-
-      mov[esp + 20h], eax
-
-      popad
-      pop eax
-
-      test eax, eax
-      jnz skipRotation
-
-      push 487C50h // Rotate map
-
-      skipRotation :
-      retn
-    }
-  }
-
-  __declspec(naked) void Maps::SpawnServerStub()
-  {
-    __asm
-    {
-      pushad
-
-      push[esp + 24h]
-      call Maps::PrepareUsermap
-      pop eax
-
-      popad
-
-      push 4A7120h // SV_SpawnServer
-      retn
-    }
-  }
-
-  __declspec(naked) void Maps::LoadMapLoadscreenStub()
-  {
-    __asm
-    {
-      pushad
-
-      push[esp + 24h]
-      call Maps::PrepareUsermap
-      pop eax
-
-      popad
-
-      push 4D8030h // LoadMapLoadscreen
-      retn
-    }
   }
 
   void Maps::AddDlc(Maps::DLC dlc)
@@ -798,7 +836,7 @@ namespace Components
 
   bool Maps::IsCustomMap()
   {
-    Game::GfxWorld*& gameWorld = *reinterpret_cast<Game::GfxWorld**>(0x66DEE94);
+    Game::GfxWorld*& gameWorld = *reinterpret_cast<Game::GfxWorld**>(0x148CCA620);
     if (gameWorld) return (gameWorld->checksum & 0xFFFF0000) == 0xC0D40000;
     return false;
   }
@@ -848,9 +886,13 @@ namespace Components
     return FoundCustomMaps;
   }
 
+  // On x86 we read the pool back from one of the instructions that
+  // AssetHandler patches when it reallocates it, which is a bit of a trick.
+  // On x64 AssetHandler simply keeps it in g_assetEntryPool.
+  //
   Game::XAssetEntry* Maps::GetAssetEntryPool()
   {
-    return *reinterpret_cast<Game::XAssetEntry**>(0x48E6F4);
+    return Game::g_assetEntryPool;
   }
 
   // dlcIsTrue serves as a check if the map is a custom map and if it's missing
@@ -895,7 +937,7 @@ namespace Components
 
   void Maps::HideModel()
   {
-    Game::GfxWorld*& gameWorld = *reinterpret_cast<Game::GfxWorld**>(0x66DEE94);
+    Game::GfxWorld*& gameWorld = *reinterpret_cast<Game::GfxWorld**>(0x148CCA620);
     if (!gameWorld) return;
 
     std::string model = Dvar::Var("r_hideModel").get<std::string>();
@@ -912,20 +954,13 @@ namespace Components
     }
   }
 
-  __declspec(naked) void Maps::HideModelStub()
+  void Maps::HideModelStub(void* viewInfo)
   {
-    __asm
-    {
-      pushad
-      call Maps::HideModel
-      popad
-
-      push 541E40h
-      retn
-    }
+    HideModel();
+    Utils::Hook::Call<void(void*)>(0x14005FCC0)(viewInfo);
   }
 
-  void Maps::G_SpawnTurretHook(Game::gentity_s* ent, int unk, int unk2)
+  void Maps::G_SpawnTurretHook(Game::gentity_s* ent, const char* weaponName, int unk)
   {
     if (Maps::CurrentMainZone == "mp_backlot_sh"s || Maps::CurrentMainZone == "mp_con_spring"s ||
       Maps::CurrentMainZone == "mp_mogadishu_sh"s || Maps::CurrentMainZone == "mp_nightshift_sh"s)
@@ -933,7 +968,7 @@ namespace Components
       return;
     }
 
-    Utils::Hook::Call<void(Game::gentity_s*, int, int)>(0x408910)(ent, unk, unk2);
+    Utils::Hook::Call<void(Game::gentity_s*, const char*, int)>(0x14018F730)(ent, weaponName, unk); // G_SpawnTurret
   }
 
   bool Maps::SV_SetTriggerModelHook(Game::gentity_s* ent) {
@@ -942,13 +977,13 @@ namespace Components
     //std::string classname = Game::SL_ConvertToString(ent->script_classname);
     //std::string targetname = Game::SL_ConvertToString(ent->targetname);
 
-    return Utils::Hook::Call<bool(Game::gentity_s*)>(0x5050C0)(ent);
+    return Utils::Hook::Call<bool(Game::gentity_s*)>(0x140231FE0)(ent); // SV_SetTriggerModel
   }
 
   unsigned short Maps::CM_TriggerModelBounds_Hk(unsigned int triggerIndex, Game::Bounds* bounds)
   {
 
-    auto* ents = *reinterpret_cast<Game::MapEnts**>(0x1AA651C);  // Use me for debugging
+    auto* ents = Game::cm->mapEnts;  // Use me for debugging
 
     if (ents)
     {
@@ -959,7 +994,7 @@ namespace Components
       }
       else
       {
-        return Utils::Hook::Call<unsigned short(int, Game::Bounds*)>(0x4416C0)(triggerIndex, bounds);
+        return Utils::Hook::Call<unsigned short(int, Game::Bounds*)>(0x1401E8210)(triggerIndex, bounds); // CM_TriggerModelBounds
       }
     }
 
@@ -978,16 +1013,15 @@ namespace Components
     const std::string fieldName = Game::SL_ConvertToString(Game::Scr_GetConstString(1));
 
     Game::UI_UpdateArenas();
-    for (int i = 0; i < *Game::arenaCount; ++i)
+    for (const Game::newMapArena_t& entry : arena::maps())
     {
-      Game::newMapArena_t* arena = &ArenaLength::NewArenas[i];
-      if (arena->mapName == mapName)
+      if (entry.mapName == mapName)
       {
         // Found the map!
         for (std::size_t j = 0; j < std::extent_v<decltype(Game::newMapArena_t::keys)>; ++j)
         {
-          const auto* key = arena->keys[j];
-          const auto* value = arena->values[j];
+          const auto* key = entry.keys[j];
+          const auto* value = entry.values[j];
 
           // Foudn the field!
           if (key == fieldName)
@@ -1012,10 +1046,9 @@ namespace Components
     Game::Scr_MakeArray();
 
     Game::UI_UpdateArenas();
-    for (int i = 0; i < *Game::arenaCount; ++i)
+    for (const Game::newMapArena_t& entry : arena::maps())
     {
-      Game::newMapArena_t* arena = &ArenaLength::NewArenas[i];
-      Game::Scr_AddString(arena->mapName);
+      Game::Scr_AddString(entry.mapName);
       Game::Scr_AddArray();
     }
   }
@@ -1026,6 +1059,9 @@ namespace Components
       {
         Dvar::Register<bool>("isDlcInstalled_All", false, Game::DVAR_EXTERNAL | Game::DVAR_INIT, "");
         Maps::RListSModels = Dvar::Register<bool>("r_listSModels", false, Game::DVAR_NONE, "Display a list of visible SModels");
+
+        // IW4x-32: log what the .ents override did on map load, off by default
+        Maps::IW4x32EntsLog = Dvar::Register<bool>("iw4x32_ents_log", false, Game::DVAR_NONE, "Log the map entities (.ents) override applied on map load");
 
         Maps::AddDlc({ 1, "Stimulus Pack", {"mp_complex", "mp_compact", "mp_storm", "mp_overgrown", "mp_crash"} });
         Maps::AddDlc({ 2, "Resurgence Pack", {"mp_abandon", "mp_vacant", "mp_trailerpark", "mp_strike", "mp_fuel2"} });
@@ -1044,16 +1080,23 @@ namespace Components
       }, Scheduler::Pipeline::MAIN);
 
     // disable turrets on CoD:OL 448+ maps for now
-    Utils::Hook(0x5EE577, Maps::G_SpawnTurretHook, HOOK_CALL).install()->quick();
-    Utils::Hook(0x44A4D5, Maps::G_SpawnTurretHook, HOOK_CALL).install()->quick();
+    Utils::Hook(0x14017A00E, Maps::G_SpawnTurretHook, HOOK_CALL).install()->quick();
+    Utils::Hook(0x14018FD3F, Maps::G_SpawnTurretHook, HOOK_CALL).install()->quick();
 
     // Catch trigger errors before they're critical
-    Utils::Hook(0x5050D4, Maps::CM_TriggerModelBounds_Hk, HOOK_CALL).install()->quick();
+    Utils::Hook(0x140231FF4, Maps::CM_TriggerModelBounds_Hk, HOOK_CALL).install()->quick(); // SV_SetTriggerModel
 
 #ifdef DEBUG
     // Check trigger models
-    Utils::Hook(0x5FC0F1, Maps::SV_SetTriggerModelHook, HOOK_CALL).install()->quick();
-    Utils::Hook(0x5FC2671, Maps::SV_SetTriggerModelHook, HOOK_CALL).install()->quick();
+    //
+    // On x86 we hook InitTrigger(), but x64 inlines it into each of the
+    // trigger spawn functions, so we hook every copy.
+    //
+    Utils::Hook(0x140186D21, Maps::SV_SetTriggerModelHook, HOOK_CALL).install()->quick();
+    Utils::Hook(0x140186EC9, Maps::SV_SetTriggerModelHook, HOOK_CALL).install()->quick();
+    Utils::Hook(0x140186F89, Maps::SV_SetTriggerModelHook, HOOK_CALL).install()->quick();
+    Utils::Hook(0x140187037, Maps::SV_SetTriggerModelHook, HOOK_CALL).install()->quick();
+    Utils::Hook(0x14018748C, Maps::SV_SetTriggerModelHook, HOOK_CALL).install()->quick();
 #endif
 
     //
@@ -1061,43 +1104,116 @@ namespace Components
 //#define SORT_SMODELS
 #if !defined(DEBUG) || !defined(SORT_SMODELS)
     // Don't sort static models
-    Utils::Hook::Nop(0x53D815, 2);
+    Utils::Hook::Nop(0x14005381A, 2);
 #endif
 
     // Don't draw smodels
-    //Utils::Hook::Set<BYTE>(0x541E40, 0xC3);
+    //Utils::Hook::Set<BYTE>(0x14005FCC0, 0xC3);
 
     // Restrict asset loading
     AssetHandler::OnLoad(Maps::LoadAssetRestrict);
 
-    // hunk size (was 300 MiB)
-    Utils::Hook::Set<DWORD>(0x64A029, 0x1C200000); // 450 MiB
-    Utils::Hook::Set<DWORD>(0x64A057, 0x1C200000);
+    // Raise the size of the PMem pool from the stock 300 MiB to 640 MiB, the
+    // same as x86. We first tried 450 MiB, but several ported maps
+    // (mp_cement, mp_boardwalk, mp_carbon, mp_radar, mp_exchange, mp_meteora,
+    // and our own DLC's mp_underground) still failed halfway through the load
+    // with "Need N more bytes of ram for alloc to succeed".
+    //
+    // Is 640 MiB a lot to ask for? Not really: PMem_Init() only reserves the
+    // range and the pages get committed as zones load. On x86 the size is
+    // something of a trade-off, since the reservation takes address space
+    // away from the rest of the process, but x64 has plenty of that.
+    //
+    Utils::Hook::Set<DWORD>(0x140289067, 0x28000000); // 640 MiB
+    Utils::Hook::Set<DWORD>(0x1402890B7, 0x28000000);
 
     // Intercept BSP name resolving
-    Utils::Hook(0x4C5979, Maps::GetBSPName, HOOK_CALL).install()->quick();
+    //
+    // Note that on x64 the game ends with a jump to Com_sprintf(), which we
+    // turn into a jump to us.
+    //
+    Utils::Hook(0x140272D5D, Maps::GetBSPName, HOOK_JUMP).install()->quick();
 
     // Intercept map zone loading/unloading
-    Utils::Hook(0x42C2AF, Maps::LoadMapZones, HOOK_CALL).install()->quick();
-    Utils::Hook(0x60B477, Maps::UnloadMapZones, HOOK_CALL).install()->quick();
+    Utils::Hook(0x14012EBEA, Maps::LoadMapZones, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1401F32FA, Maps::UnloadMapZones, HOOK_CALL).install()->quick();
 
     // Ignore SP entities
-    Utils::Hook(0x444810, Maps::IgnoreEntityStub, HOOK_JUMP).install()->quick();
+    Utils::Hook(0x14028B110, Maps::IgnoreEntityStub, HOOK_JUMP).install()->quick();
 
     // WorldData pointer replacement
-    Utils::Hook(0x4D90B6, Maps::GetWorldDataStub, HOOK_CALL).install()->quick();
+    //
+    // Note that on x64 the game loads the pointer into rcx with a 7-byte
+    // instruction, hence the call and the two nops.
+    //
+    Utils::Hook(0x140169706, Maps_GetWorldDataStub, HOOK_CALL).install()->quick();
+    Utils::Hook::Nop(0x14016970B, 2);
 
     // Allow loading raw suns
-    Utils::Hook(0x51B46A, Maps::LoadRawSun, HOOK_CALL).install()->quick();
+    Utils::Hook(0x140037320, Maps::LoadRawSun, HOOK_CALL).install()->quick();
 
     // Intercept map loading for usermap initialization
-    Utils::Hook(0x6245E3, Maps::SpawnServerStub, HOOK_CALL).install()->quick();
-    Utils::Hook(0x62493E, Maps::SpawnServerStub, HOOK_CALL).install()->quick();
-    Utils::Hook(0x42CF58, Maps::LoadMapLoadscreenStub, HOOK_CALL).install()->quick();
-    Utils::Hook(0x487CDD, Maps::LoadMapLoadscreenStub, HOOK_CALL).install()->quick();
-    Utils::Hook(0x4CA3E9, Maps::LoadMapLoadscreenStub, HOOK_CALL).install()->quick();
-    Utils::Hook(0x5A9D51, Maps::LoadMapLoadscreenStub, HOOK_CALL).install()->quick();
-    Utils::Hook(0x5B34DD, Maps::LoadMapLoadscreenStub, HOOK_CALL).install()->quick();
+    //
+    // On x86 we hook the two calls of SV_SpawnServer(). On x64 we also call
+    // it ourselves, for the map and devmap commands (see below), so it's
+    // simpler to detour it as a whole.
+    //
+    // The loadscreen zone is messier. x64 inlines the function that loads
+    // the loadscreen zone of a map, whose calls we hook on x86, into most of
+    // its callers, so we hook the load of the zone in each copy. The copy
+    // for StartMatch() seems to have moved into SV_SpawnServer() along the
+    // way.
+    //
+    SV_SpawnServer_Original = Utils::Hook::Detour(0x140239750, 5, &SV_SpawnServer_Hk);
+    Utils::Hook(0x1400FA06D, Maps::LoadMapLoadscreenStub, HOOK_CALL).install()->quick(); // CL_ConnectionlessPacket
+    Utils::Hook(0x1400FA359, Maps::LoadMapLoadscreenStub, HOOK_CALL).install()->quick(); // CL_DownloadsComplete
+    Utils::Hook(0x1400FDF23, Maps::LoadMapLoadscreenStub, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1400FE305, Maps::LoadMapLoadscreenStub, HOOK_CALL).install()->quick();
+    Utils::Hook(0x140239848, Maps::LoadMapLoadscreenStub, HOOK_CALL).install()->quick(); // SV_SpawnServer
+
+    // Restore the map and devmap commands, which x64 compiles out along with
+    // the rest of the operator commands. We register them when the server
+    // starts, the same as x86.
+    //
+    // On x86 SV_SpawnServer() then sets sv_cheats to whether the command was
+    // devmap, right after it clears the config strings. x64 compiles that
+    // out as well, so we set it ourselves at the same point, but only for
+    // these two commands. Why not for every spawn? Because x64 passes no
+    // devmap for its other spawns, and taking it from there would turn the
+    // cheats off on a fast restart, which on x86 leaves them as they were.
+    //
+    Events::OnSVInit([]
+    {
+      // A dedicated server runs xstartprivatematch when it starts, which makes
+      // it host a lobby and sets party_host. SV_SpawnServer() doesn't stop the
+      // lobby if we are its host, so without the party system clients would
+      // still be told to join a private party. So in this case we stop it
+      // before we load the map.
+      //
+      // Note that x86 only stops it for devmap. We leave the lobby alone in all
+      // other cases since the players in it have to follow us to the map.
+      //
+      Command::AddSV("map", [](const Command::Params* params)
+      {
+        if (Dedicated::IsEnabled() && !Party::IsEnabled() && *params->get(1) != '\0')
+        {
+          Game::SV_StopParties();
+        }
+
+        Game::SV_Map_f();
+      });
+
+      Command::AddSV("devmap", []([[maybe_unused]] const Command::Params* params) {Game::SV_DevMap_f();});
+    });
+
+    Utils::Hook(0x140239ABC, Maps::SV_SpawnServer_SetCheats, HOOK_CALL).install()->quick();
+
+    // Restore the map() builtin. And since x64's SV_MapExists() doesn't know
+    // about the user maps (which x86's does), we replace it with ours. This
+    // way mapexists(), which x64 keeps, also finds them the same as on x86.
+    //
+    GSC::Script::AddFunction ("map", GScr_Map);
+    Utils::Hook (0x1402347D0, SV_MapExists_Hk, HOOK_JUMP).install ()->quick ();
 
     Command::Add("delayReconnect", []()
       {
@@ -1110,24 +1226,42 @@ namespace Components
 
     if (Dedicated::IsEnabled())
     {
-      Utils::Hook(0x4A7251, Maps::LoadNewMapCommand, HOOK_CALL).install()->quick();
+      Utils::Hook(0x140239910, Maps::LoadNewMapCommand, HOOK_CALL).install()->quick(); // SV_SpawnServer
     }
 
     // Download the map before a map rotation if necessary
     // Conflicts with Theater's SV map rotation check, but this one is safer!
-    Utils::Hook(0x5AA91C, Maps::RotateCheckStub, HOOK_CALL).install()->quick();
-    Utils::Hook(0x5AA907, Maps::SetConnectedStub, HOOK_CALL).install()->quick();
-    Utils::Hook::Nop(0x5AA90C, 5);
-    Utils::Hook(0x5AA943, Maps::RequestStatsStub, HOOK_JUMP).install()->quick();
-    Utils::Hook(0x5AC6E9, Maps::DownloadsComplete, HOOK_CALL).install()->quick(); // CL_ParseGamestate
-    Utils::Hook(0x5A96D6, Maps::StartMatch, HOOK_CALL).install()->quick(); // xpartygo command.
-    Utils::Hook(0x5B59DE, Maps::StartMatch, HOOK_CALL).install()->quick(); // Lobby start timer.
+    //
+    // Note that x64 inlines the function that handles the map change, whose
+    // call we hook on x86, into CL_ConnectionlessPacket(). So we jump to the
+    // stub right where that copy starts.
+    //
+    Utils::Hook(0x1400F9FAF, Maps_RotateCheckStub, HOOK_JUMP).install()->quick();
+
+    // Remember the connection state before the game sets it to connected for
+    // a map change.
+    //
+    Utils::Hook(0x1400F9F9C, Maps_SetConnectedStub, HOOK_CALL).install()->quick();
+    Utils::Hook::Nop(0x1400F9FA1, 6);
+
+    // Ignore the server's request for our stats unless we are connected to
+    // it.
+    //
+    // The game starts sending them whatever the state, so a request that
+    // arrives after we have disconnected (say, from the server we just left
+    // after it rotated to a map we don't have) puts us back to connecting
+    // and we sit on a black screen until it times out.
+    //
+    Utils::Hook(0x1400FA09B, Maps_RequestStatsStub, HOOK_JUMP).install()->quick();
+    Utils::Hook(0x14010034E, Maps::DownloadsComplete, HOOK_CALL).install()->quick(); // CL_ParseGamestate
+    Utils::Hook(0x1400FBF16, Maps::StartMatch, HOOK_JUMP).install()->quick(); // xpartygo command.
+    Utils::Hook(0x14010EDF0, Maps::StartMatch, HOOK_CALL).install()->quick(); // Lobby start timer.
 
     // Load usermap arena file
-    Utils::Hook(0x630A88, Maps::LoadArenaFileStub, HOOK_CALL).install()->quick();
+    Utils::Hook(0x140269A06, Maps::LoadArenaFileStub, HOOK_CALL).install()->quick();
 
     // Allow hiding specific smodels
-    Utils::Hook(0x50E67C, Maps::HideModelStub, HOOK_CALL).install()->quick();
+    Utils::Hook(0x140022BB0, Maps::HideModelStub, HOOK_CALL).install()->quick();
 
     // gsc: GetMapList()
     Components::GSC::Script::AddFunction(
@@ -1141,7 +1275,7 @@ namespace Components
       GSCr_GetMapArenaInfo
     );
 
-    if (Dedicated::IsEnabled() || ZoneBuilder::IsEnabled())
+    if (Dedicated::IsEnabled())
     {
       return;
     }
@@ -1149,7 +1283,7 @@ namespace Components
     // Client only
     Scheduler::Loop([]
       {
-        auto*& gameWorld = *reinterpret_cast<Game::GfxWorld**>(0x66DEE94);
+        auto*& gameWorld = *reinterpret_cast<Game::GfxWorld**>(0x148CCA620);
         if (!Game::CL_IsCgameInitialized() || !gameWorld || !Maps::RListSModels.get<bool>()) return;
 
         std::map<std::string, int> models;
@@ -1184,4 +1318,14 @@ namespace Components
     Maps::CurrentMainZone.clear();
     Maps::CurrentDependencies.clear();
   }
+}
+
+Game::G_GlassData* Maps_GetWorldData()
+{
+  return Components::Maps::GetWorldData();
+}
+
+int Maps_TriggerReconnectForMap(Game::msg_t* msg, const char* mapname)
+{
+  return Components::Maps::TriggerReconnectForMap(msg, mapname);
 }

@@ -131,10 +131,19 @@ namespace Controller
     {
       pending_.wait (false, std::memory_order_acquire);
 
+      // Reset the flag before we scan. That way, if something changes while
+      // we are at it, we will simply scan again.
+      //
+      // Note that this may also reset the flag that was set to stop us, so
+      // only check for that afterwards. And it has to be an exchange rather
+      // than a plain store, so that we are guaranteed to see the stop request
+      // whose flag we have just eaten. Otherwise we could end up doing one
+      // more full scan before noticing, which is not what you want on exit.
+      //
+      pending_.exchange (false, std::memory_order_acq_rel);
+
       if (stop.stop_requested ())
         return;
-
-      pending_.store (false, std::memory_order_relaxed);
 
       try
       {
@@ -208,7 +217,7 @@ namespace Controller
 
       if (e.link == connection::unknown)
       {
-        if (std::find (unbound_.begin (), unbound_.end (), e.path) == unbound_.end ())
+        if (std::ranges::find (unbound_, e.path) == unbound_.end ())
           ctx_.report (severity::warning, facility::discovery,
                        errc::ambiguous_identity,
                        std::string ("HID device ") +
@@ -246,11 +255,11 @@ namespace Controller
     registry_.for_each ([&seen, &departed] (const device_connection& d)
     {
       const bool present (
-        std::any_of (seen.begin (), seen.end (),
-                     [&d] (const transport_binding& b)
-                     {
-                       return same_binding (d.binding, b);
-                     }));
+        std::ranges::any_of (seen,
+                             [&d] (const transport_binding& b)
+                             {
+                               return same_binding (d.binding, b);
+                             }));
 
       if (!present)
         departed.push_back (d.id);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Command.hpp" // IW4x-32: upstream PR-467 feature - the dlstat command
 
 struct mg_connection;
 struct mg_http_message;
@@ -30,6 +31,15 @@ namespace Components
     static Dvar::Var SV_wwwDownload;
     static Dvar::Var SV_wwwBaseUrl;
 
+    // IW4x-32: "dl_verify" console lines, off by default
+    static Dvar::Var IW4x32_dlVerifyLog;
+
+    // IW4x-32: upstream PR-467 feature - dlstat counts the /file transfers and, while the dvar is
+    // on, lists the ones in flight (off by default)
+    static Dvar::Var IW4x32_dlstat;
+
+    static void DlStatPrint(const Command::Params* params);
+
     static Dvar::Var UIDlTimeLeft;
     static Dvar::Var UIDlProgress;
     static Dvar::Var UIDlTransRate;
@@ -38,7 +48,7 @@ namespace Components
     class ClientDownload
     {
     public:
-      ClientDownload(bool isMap = false, bool downloadOnly = false) : running_(false), valid_(false), terminateThread_(false), isMap_(isMap), downloadOnly_(downloadOnly), totalBytes_(0), downBytes_(0), lastTimeStamp_(0), timeStampBytes_(0) {}
+      ClientDownload(bool isMap = false, bool downloadOnly = false) : running_(false), valid_(false), terminateThread_(false), downloadOnly_(downloadOnly), isMap_(isMap), totalBytes_(0), downBytes_(0), lastTimeStamp_(0), timeStampBytes_(0) {}
       ~ClientDownload() { this->clear(); }
 
       bool running_;
@@ -117,6 +127,20 @@ namespace Components
     static void ModDownloader(ClientDownload* download);
     static void ModDownloaderInternal(ClientDownload* download);
     static bool ParseModList(ClientDownload* download, const std::string& list);
+
+    // Return the path that the download's file goes to, relative to the
+    // installation directory.
+    //
+    static std::string
+    GetFilePath (const ClientDownload*, const ClientDownload::File&);
+
+    // Abandon the download and leave the party, showing the reason in the
+    // party ended menu. Call this from the download thread, which this
+    // detaches.
+    //
+    static void
+    EndParty (ClientDownload*, std::string reason);
+
     static bool DownloadFile(ClientDownload* download, unsigned int index);
 
     static void LogFn(char c, void* param);

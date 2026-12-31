@@ -37,6 +37,6 @@ namespace Components
     static void SelectPlayer(unsigned int index);
 
     static void DrawScoreboardInfo(int localClientNum);
-    static void DrawScoreboardStub();
+    static void CG_DrawScoreboard_Players_Hk(int localClientNum, float alpha);
   };
 }

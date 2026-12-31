@@ -48,6 +48,11 @@ namespace Components
     // Client & Server (triggered every FS/Vidrestart)
     static void OnCGameInit(const std::function<void()>& callback);
 
+    // Client & Server (triggered each time the database has linked the zones
+    // it finished loading). Note that this runs on whichever thread called
+    // DB_PostLoadXZone(), which may be the render thread.
+    static void AfterDatabaseLoaded(const std::function<void()>& callback);
+
   private:
     static Utils::Concurrency::Container<ClientCallback> ClientDisconnectTasks_;
     static Utils::Concurrency::Container<ClientConnectCallback> ClientConnectTasks_;
@@ -59,30 +64,31 @@ namespace Components
     static Utils::Concurrency::Container<Callback> NetworkInitTasks_;
     static Utils::Concurrency::Container<Callback> CGameInitTasks_;
     static Utils::Concurrency::Container<Callback> UIInitTasks_;
+    static Utils::Concurrency::Container<Callback> DatabaseLoadedTasks_;
     static Utils::Concurrency::Container<CLDisconnectCallback> CL_DisconnectedTask_;
 
     // For speed this one does not use concurrency container. Be careful
     static ClientCmdCallback ClientCmdButtonsTasks_;
     static ClientCmdCallback ClientKeyMoveTasks_;
 
+    static void (*CL_Disconnect_Original)(int localClientNum);
+    static void (*NET_Config_Original)(int enableNetworking);
+
     static void ClientDisconnect_Hk(int clientNum);
     static void SV_UserinfoChanged_Hk(Game::client_s* cl);
     static void SteamDisconnect_Hk();
     static void Scr_ShutdownSystem_Hk(unsigned char sys);
     static void CL_InitOnceForAllClients_HK();
-    static void CL_Disconnect_Hk(bool wasConnected);
+    static void CL_Disconnect_Hk(int localClientNum);
 
-    static void CL_CmdButtons(Game::usercmd_s* cmd);
-    static void CL_CmdButtons_Stub();
-    static void CL_Disconnect_Stub();
-    static void CL_KeyMove(Game::usercmd_s* cmd);
-    static void CL_KeyMove_Stub();
+    static void CL_CmdButtons_Hk(int localClientNum, Game::usercmd_s* cmd);
+    static void CL_KeyMove_Hk(int localClientNum, Game::usercmd_s* cmd);
     static void SV_Init_Hk();
     static void Com_InitDvars_Hk();
 
-    static void NetworkStart();
+    static void NET_Config_Hk(int enableNetworking);
     static void UI_Init_Hk(int localClientNum);
-    static void NET_OpenSocks_Hk();
+    static void Sys_DatabaseCompleted2_Hk();
 
     static int CL_InitCGame_Hk();
   };

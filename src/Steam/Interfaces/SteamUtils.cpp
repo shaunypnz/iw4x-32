@@ -1,7 +1,5 @@
 #include "SteamUtils.hpp"
 
-STEAM_IGNORE_WARNINGS_START
-
 namespace Steam
 {
   unsigned int Utils::GetSecondsSinceAppActive()
@@ -25,11 +23,6 @@ namespace Steam
     if(!timeDelta.has_value())
     {
       unsigned int steamTime = static_cast<unsigned int>(time(nullptr));
-      if(Steam::Proxy::SteamUtils)
-      {
-        steamTime = Steam::Proxy::SteamUtils->GetServerRealTime();
-      }
-
       timeDelta.emplace(steamTime - (Game::Sys_Milliseconds() / 1000));
     }
 
@@ -38,36 +31,26 @@ namespace Steam
 
   const char* Utils::GetIPCountry()
   {
-    if (Steam::Proxy::SteamUtils)
-    {
-      return Steam::Proxy::SteamUtils->GetIPCountry();
-    }
-
     return "US";
   }
 
-  bool Utils::GetImageSize(int iImage, unsigned int *pnWidth, unsigned int *pnHeight)
+  bool Utils::GetImageSize(int /*iImage*/, unsigned int* /*pnWidth*/, unsigned int* /*pnHeight*/)
   {
     return false;
   }
 
-  bool Utils::GetImageRGBA(int iImage, unsigned char *pubDest, int nDestBufferSize)
+  bool Utils::GetImageRGBA(int /*iImage*/, unsigned char* /*pubDest*/, int /*nDestBufferSize*/)
   {
     return false;
   }
 
-  bool Utils::GetCSERIPPort(unsigned int *unIP, unsigned short *usPort)
+  bool Utils::GetCSERIPPort(unsigned int* /*unIP*/, unsigned short* /*usPort*/)
   {
     return false;
   }
 
   unsigned char Utils::GetCurrentBatteryPower()
   {
-    if (Steam::Proxy::SteamUtils)
-    {
-      return Steam::Proxy::SteamUtils->GetCurrentBatteryPower();
-    }
-
     return 255;
   }
 
@@ -76,22 +59,21 @@ namespace Steam
     return 10190;
   }
 
-  void Utils::SetOverlayNotificationPosition(int eNotificationPosition)
+  void Utils::SetOverlayNotificationPosition(int /*eNotificationPosition*/)
   {
-    Proxy::SetOverlayNotificationPosition(eNotificationPosition);
   }
 
-  bool Utils::IsAPICallCompleted(unsigned __int64 hSteamAPICall, bool *pbFailed)
+  bool Utils::IsAPICallCompleted(unsigned __int64 /*hSteamAPICall*/, bool* /*pbFailed*/)
   {
     return false;
   }
 
-  int Utils::GetAPICallFailureReason(unsigned __int64 hSteamAPICall)
+  int Utils::GetAPICallFailureReason(unsigned __int64 /*hSteamAPICall*/)
   {
     return -1;
   }
 
-  bool Utils::GetAPICallResult(unsigned __int64 hSteamAPICall, void *pCallback, int cubCallback, int iCallbackExpected, bool *pbFailed)
+  bool Utils::GetAPICallResult(unsigned __int64 /*hSteamAPICall*/, void* /*pCallback*/, int /*cubCallback*/, int /*iCallbackExpected*/, bool* /*pbFailed*/)
   {
     return false;
   }
@@ -105,7 +87,7 @@ namespace Steam
     return 0;
   }
 
-  void Utils::SetWarningMessageHook(void(*pFunction)(int hpipe, const char *message))
+  void Utils::SetWarningMessageHook(void(* /*pFunction*/)(int hpipe, const char *message))
   {
   }
 
@@ -118,6 +100,27 @@ namespace Steam
   {
     return false;
   }
-}
 
-STEAM_IGNORE_WARNINGS_END
+  uint64_t Utils::CheckFileSignature(const char* /*szFileName*/)
+  {
+    return 0;
+  }
+
+  void Utils::PostPS3SysutilCallback(uint64_t /*status*/, uint64_t /*param*/, void* /*userdata*/)
+  {
+  }
+
+  bool Utils::BIsReadyToShutdown()
+  {
+    return true;
+  }
+
+  bool Utils::BIsPSNOnline()
+  {
+    return false;
+  }
+
+  void Utils::SetPSNGameBootInviteStrings(const char* /*pchSubject*/, const char* /*pchBody*/)
+  {
+  }
+}

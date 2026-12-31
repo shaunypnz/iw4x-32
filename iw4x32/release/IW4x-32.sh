@@ -1,8 +1,8 @@
 #!/bin/sh
-# IW4x-32 - Modern Warfare 2 with up to 128 players (Linux / Steam Deck, Steam Proton or Wine). Run:  ./IW4x-32.sh
+# IW4x-32 - Modern Warfare 2 with up to 128 players (x64) (Linux / Steam Deck, Steam Proton or Wine). Run:  ./IW4x-32.sh
 #  First time: finds your game, installs official IW4x (with the official IW4x launcher) and IW4x-32, and adds
-#  "IW4x-32" to your applications menu. After that it is the start menu: play, vanilla IW4x, host a server,
-#  uninstall. It keeps itself and IW4x up to date.
+#  "IW4x-32" to your applications menu. After that it checks for updates and shows the start menu: play, vanilla IW4x,
+#  renderer, uninstall. It keeps itself and IW4x up to date.
 # This file is enough on its own: without the files/ folder next to it, it downloads the release from GitHub
 # (every file SHA-256 checked) into an IW4x-32 folder next to it first.
 # Options: ./IW4x-32.sh --help. Everything happens in files/iw4x32.py.

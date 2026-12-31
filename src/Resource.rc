@@ -11,6 +11,8 @@
 //
 #include "windows.h"
 
+ISOLATIONAWARE_MANIFEST_RESOURCE_ID RT_MANIFEST "iw4x.manifest"
+
 /////////////////////////////////////////////////////////////////////////////
 #undef APSTUDIO_READONLY_SYMBOLS
 

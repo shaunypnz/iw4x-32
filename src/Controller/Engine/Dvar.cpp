@@ -2,6 +2,7 @@
 
 #include "../Types.hpp"
 
+#include <array>
 #include <initializer_list>
 
 namespace Controller
@@ -17,6 +18,91 @@ namespace Controller
 
     namespace
     {
+      using aim::curve_mode;
+      using aim::curve_shape;
+
+      struct curve_value
+      {
+        const char* name;
+        aim::response_curve curve;
+      };
+
+      // The aim_curve values. We offer each shape in both modes and label
+      // them after where the mode comes from (iw4x for gain, ds4 for
+      // magnitude), since that's how players tend to think about it.
+      //
+      // Note that the value is persisted as an index so only ever append
+      // here. Reordering will silently switch everyone to a different curve.
+      //
+      // @@ We still don't know for sure how the stock engine applies its
+      //    graphs. The graph files themselves look like output curves (0 to
+      //    1), so perhaps it's graph (ds4) that matches stock and the default
+      //    should be that instead. Needs a look at the binary.
+      //
+      constexpr curve_value curve_values[] {
+        {"graph (iw4x)", {curve_shape::graph, curve_mode::gain}},
+        {"graph (ds4)", {curve_shape::graph, curve_mode::magnitude}},
+        {"linear (iw4x)", {curve_shape::linear, curve_mode::gain}},
+        {"linear (ds4)", {curve_shape::linear, curve_mode::magnitude}},
+        {"enhanced precision (iw4x)",
+         {curve_shape::enhanced_precision, curve_mode::gain}},
+        {"enhanced precision (ds4)",
+         {curve_shape::enhanced_precision, curve_mode::magnitude}},
+        {"quadratic (iw4x)", {curve_shape::quadratic, curve_mode::gain}},
+        {"quadratic (ds4)", {curve_shape::quadratic, curve_mode::magnitude}},
+        {"cubic (iw4x)", {curve_shape::cubic, curve_mode::gain}},
+        {"cubic (ds4)", {curve_shape::cubic, curve_mode::magnitude}},
+        {"ease-out quadratic (iw4x)",
+         {curve_shape::ease_out_quadratic, curve_mode::gain}},
+        {"ease-out quadratic (ds4)",
+         {curve_shape::ease_out_quadratic, curve_mode::magnitude}},
+        {"ease-out cubic (iw4x)",
+         {curve_shape::ease_out_cubic, curve_mode::gain}},
+        {"ease-out cubic (ds4)",
+         {curve_shape::ease_out_cubic, curve_mode::magnitude}},
+      };
+
+      // The gpad_stick_deadzone_mode values, labeled after where the mode
+      // comes from, same as aim_curve. And, same as aim_curve, the value is
+      // persisted as an index, so only ever append here.
+      //
+      struct deadzone_value
+      {
+        const char* name;
+        aim::deadzone_mode mode;
+      };
+
+      constexpr deadzone_value deadzone_values[] {
+        {"iw4x", aim::deadzone_mode::radial},
+        {"ds4", aim::deadzone_mode::per_axis},
+      };
+
+      constinit std::array<const char*, std::size (deadzone_values) + 1>
+      deadzone_names ([]
+      {
+        std::array<const char*, std::size (deadzone_values) + 1> r {};
+
+        for (size_t i (0); i != std::size (deadzone_values); ++i)
+          r[i] = deadzone_values[i].name;
+
+        return r;
+      } ());
+
+      // Same names in the null-terminated form the engine wants for an enum
+      // dvar. Note that the engine holds on to the pointer so this has to
+      // outlive the dvar (hence static storage).
+      //
+      constinit std::array<const char*, std::size (curve_values) + 1>
+      curve_names ([]
+      {
+        std::array<const char*, std::size (curve_values) + 1> r {};
+
+        for (size_t i (0); i != std::size (curve_values); ++i)
+          r[i] = curve_values[i].name;
+
+        return r;
+      } ());
+
       void
       player_settings (std::initializer_list<dvar_t*> settings) noexcept
       {
@@ -127,6 +213,12 @@ namespace Controller
       d.stick_deadzone_max = Dvar_RegisterFloat (
         "gpad_stick_deadzone_max", 0.01f, 0.0f, 1.0f, DVAR_ARCHIVE,
         "Game pad outer stick deadzone");
+      d.stick_deadzone_mode = Dvar_RegisterEnum (
+        "gpad_stick_deadzone_mode", deadzone_names.data (), 0, DVAR_ARCHIVE,
+        "How the stick deadzone is applied: iw4x keeps the stick's direction "
+        "and reaches full output in every direction, ds4 takes it out of each "
+        "axis separately, as DS4Windows does, which makes the diagonals fall "
+        "short");
       d.stick_anti_deadzone = Dvar_RegisterFloat (
         "gpad_stick_anti_deadzone", 0.0f, 0.0f, 0.9f, DVAR_ARCHIVE,
         "Deflection the stick jumps to the moment it leaves the inner "
@@ -152,6 +244,14 @@ namespace Controller
       d.sticks_config = Dvar_RegisterString (
         "gpad_sticksConfig", "thumbstick_default", DVAR_ARCHIVE,
         "Game pad stick configuration");
+
+      // This one is opt-in since plenty of players sprint straight out of the
+      // sight on purpose, and they would be rather surprised to find their
+      // click eaten.
+      //
+      d.ads_sprint_lock = Dvar_RegisterBool (
+        "gpad_ads_sprint_lock", false, DVAR_ARCHIVE,
+        "Ignore a stick click bound to sprint while aiming down sight");
 
       d.menu_scroll_delay_first = Dvar_RegisterInt (
         "gpad_menu_scroll_delay_first", 420, 0, 1000, DVAR_ARCHIVE,
@@ -223,6 +323,12 @@ namespace Controller
         "Use the aim graph to shape view input");
       d.graph_index = Dvar_RegisterInt (
         "aim_input_graph_index", 3, 0, 3, DVAR_ARCHIVE, "Which aim graph to use");
+      d.curve = Dvar_RegisterEnum (
+        "aim_curve", curve_names.data (), 0, DVAR_ARCHIVE,
+        "Stick response curve. An iw4x curve scales the stick by f(m), as the "
+        "engine applies its input graphs, and a ds4 curve sets the stick's "
+        "magnitude to f(m), as DS4Windows does. The graph curves use "
+        "aim_input_graph_index");
       d.scale_view_axis = Dvar_RegisterBool (
         "aim_scale_view_axis", true, DVAR_ARCHIVE,
         "Scale the view axes by the dominant axis");
@@ -278,6 +384,7 @@ namespace Controller
                         d.light_bar_b,
                         d.stick_deadzone_min,
                         d.stick_deadzone_max,
+                        d.stick_deadzone_mode,
                         d.stick_anti_deadzone,
                         d.button_deadzone,
                         d.button_deadzone_hysteresis,
@@ -285,6 +392,7 @@ namespace Controller
                         d.stick_pressed_hysteresis,
                         d.buttons_config,
                         d.sticks_config,
+                        d.ads_sprint_lock,
                         d.menu_scroll_delay_first,
                         d.menu_scroll_delay_rest,
                         d.menu_scroll_delay_min,
@@ -305,6 +413,7 @@ namespace Controller
                         d.accel_rate,
                         d.graph_enabled,
                         d.graph_index,
+                        d.curve,
                         d.scale_view_axis,
                         d.slowdown_enabled,
                         d.gpad_slowdown_enabled,
@@ -317,6 +426,26 @@ namespace Controller
     {
       if (d.present != nullptr && d.present->current.enabled != present)
         Dvar_SetBool (d.present, present);
+    }
+
+    aim::deadzone_mode
+    stick_deadzone_mode (const dvars& d) noexcept
+    {
+      const int i (read (d.stick_deadzone_mode, 0));
+
+      return i >= 0 && static_cast<size_t> (i) < std::size (deadzone_values)
+        ? deadzone_values[i].mode
+        : deadzone_values[0].mode;
+    }
+
+    aim::response_curve
+    aim_curve (const dvars& d) noexcept
+    {
+      const int i (read (d.curve, 0));
+
+      return i >= 0 && static_cast<size_t> (i) < std::size (curve_values)
+        ? curve_values[i].curve
+        : curve_values[0].curve;
     }
 
     void

@@ -1,4 +1,249 @@
+v3.15-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+
+v3.14-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+    - Mod and map downloads from a server no longer hang forever: one that stops moving for a minute is ended
+    - For server owners: sending mods and maps to many players takes far less memory. Type dlstat in the server console to see the downloads
+
+v3.12-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+v3.13-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+    - Groundwork for later versions. Nothing changes in play in this one
+
+
+v3.11-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+    - New bullet wounds on Vulkan: blood soaks into the clothes and gear where the bullet hit and stays on the body
+    - The flat red wound stickers are gone on both renderers
+
+v3.10-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+    - The start menu checks your IW4x and IW4x-32 versions first and shows progress bars while it works
+    - The start menu is shorter. To host a server, start it with --server
+    - The text on the graphics page no longer overlaps
+    - IW4x Commander is greyed out in the main menu: coming soon
+    - New option for big servers: cg_scoreboardCompact 1 makes the scoreboard rows smaller and sorts them by score. It is off by default
+
+v3.8-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+v3.9-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+
+
+v3.7-r5562: IW4x r5562 (now up to 128 players) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+    - You can join servers with more than 18 slots over the internet again. From v2.57 to v3.6 they turned away every player who wasn't on the same PC
+    - Servers for up to 128 players on the 64-bit version (it was 32)
+    - Players need v3.7 for servers with more than 18 slots. An older version gets a message that says so
+    - Full servers no longer run out of script memory
+    - Three crashes on big servers are fixed
+
+v3.6-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
+    - New packed earth on Rust and forest soil on Estate, four times the width and height of the originals (Vulkan)
+    - A first start on a screen size the game does not list now picks the largest one that fits
+
+v3.5-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
+    - Full ray tracing is much faster: 34 to 73% more frames per second at 1080p on an RX 9070, in five views on Rust and Estate
+    - No more ghosting on your gun: ray-traced shadows on it no longer trail behind when it moves
+    - New sand and the first HD desert bushes for Rust (Vulkan)
+    - Boulders, cliffs, dirt and some walls in HD are calmer: they were much harsher than the originals
+    - The Detail setting starts on High with Vulkan, so the ground no longer smears when you look along it
+    - The renderer, shadow quality and ray tracing you pick are kept after a restart
+    - Minimising the game no longer makes Vulkan slow, and a graphics driver crash now closes the game with a message
+    - Linux: closing the game no longer closes an IW4x-32 server running on the same PC
+    - Bots no longer act on what they saw in their last life
+    - Servers: long map rotations from the host menu are no longer dropped; an update that breaks off is finished at the next start
+
+v3.4-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
+    - 14 more HD textures for Rust: shipping containers inside and out, cliffs, boulders, cracked mud, broken ground, boarded walls (Vulkan, on by default; other maps that use them get them too)
+    - Ray tracing is faster: full ray tracing at 3072x1728 on an RX 9070 went from 124 to 153 fps on Rust and from 49 to 63 on Estate
+
+v3.2-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
+v3.3-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
+    - 45 new HD textures for ground, grass, walls, wood, metal and concrete, used on all 16 stock maps (Vulkan, on by default)
+    - Detail setting: cleaner textures at an angle, grass and props keep their shape further away (Vulkan)
+    - Graphics upgrades are Vulkan only now; Direct3D 9 is the original look
+    - Vulkan: textures share big blocks of video memory
+    - Vulkan picture is sharper: it was drawn half a pixel off, which blurred it
+    - Blood: new pictures (Vulkan); stumps and headshots pump, body parts splash where they land, heavier weapons hit harder
+    - Vulkan draws about 20% more frames (RX 570, 17 bots, same view); FSR and render scale also work on windows Vulkan cannot present to
+    - The Sharpening setting was labelled backwards (Off sharpened the most, Max the least); it now says what it does
+    - Ray tracing: no more grain on sand and dirt; chain-link fences cast a shadow
+    - Vulkan: the default frame limit is 333, not 85
+
+
+v3.0-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
+v3.1-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
+
+
+v2.61-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 32-player test.
+    - IW4x-32 starts on normal Steam copies again. v2.57 to v2.60 checked the wrong game file and stopped with "unknown hash"
+    - If IW4x isn't installed yet, or is too old, the launcher now gets it for you before the first start
+    - The launcher updates itself first, so a launcher problem can't block its own fix
+    - Vulkan: the sun's glare is drawn
+
+v2.60-r5562: IW4x r5562 - this kit is built for official IW4x r5562 and passed the live 32-player test.
+    - Fix rcon lockout through failed attempts budget
+    - Fix IsShippedIwd() declaration to take std::string_view
+    - Reuse the dvars when refreshing the menu copies
+    - Fix Alt+Enter not changing the display mode
+    - Apply suggestion from @wroyca
+    - Share the shipped-iwd list with Sentry
+    - Keep IW4x's own and the DLC iwds in the shipped-iwd table
+    - Fix 'IWD modified.' when a mod's iwd is updated in game
+    - Change dedicated server snapshots to follow client snaps
+    - Send dedicated server snapshots every 50 ms
+    - Correct download progress
+    - Show download status before the first bytes arrive
+    - Fix Sentry upload by pinning sentry-cli to 3.8.2
+    - Add GSC logprint and print channels missing methods
+    - Add GSC line and print3d missing methods
+    - Change controller menus to category pages
+    - Fix dvar enum menu items showing first value for named values
+    - Fix controller aim settings not persisting across restarts
+    - Fix online servers ending up in favourites after a source switch
+    - Fix glass piece double free in shatter by id
+    - Add channel histories to CDN workflows
+    - Add CDN promote workflow
+    - Add CDN publish job to release workflow
+    - Add CDN publish job to build workflow
+    - Add CDN publish workflow
+    - Tighten comment
+    - Fix empty fastfiles hiding the ones in later groups
+    - Fix zone conversion failing on fastfiles the game never reads
+    - Fix ZoneConvert converting leftover fastfiles over the launcher's
+    - Add DS4Windows deadzone mode
+    - Add opt-in controller ADS sprint lock
+    - Add aim_curve dvar for choosing stick response curve
+    - Fix device discovery scanning after stop request
+    - Fix haptic audio callback racing endpoint assignment
+    - Fix driver outliving its device when a controller is removed
+    - Fix rumble_fields offsets and reversed broadcast check
+    - Remove unused controller frame ring
+    - Remove -disable-notifies from README
+    - Remove stb
+    - Remove BotLib precompiler
+
+v2.59-r5562: IW4x r5562 - this kit is built for official IW4x r5562 and passed the live 32-player test.
+    - Fix rcon lockout through failed attempts budget
+    - Fix IsShippedIwd() declaration to take std::string_view
+    - Reuse the dvars when refreshing the menu copies
+    - Fix Alt+Enter not changing the display mode
+    - Apply suggestion from @wroyca
+    - Share the shipped-iwd list with Sentry
+    - Keep IW4x's own and the DLC iwds in the shipped-iwd table
+    - Fix 'IWD modified.' when a mod's iwd is updated in game
+    - Change dedicated server snapshots to follow client snaps
+    - Send dedicated server snapshots every 50 ms
+    - Correct download progress
+    - Show download status before the first bytes arrive
+    - Fix Sentry upload by pinning sentry-cli to 3.8.2
+    - Add GSC logprint and print channels missing methods
+    - Add GSC line and print3d missing methods
+    - Change controller menus to category pages
+    - Fix dvar enum menu items showing first value for named values
+    - Fix controller aim settings not persisting across restarts
+    - Fix online servers ending up in favourites after a source switch
+    - Fix glass piece double free in shatter by id
+    - Add channel histories to CDN workflows
+    - Add CDN promote workflow
+    - Add CDN publish job to release workflow
+    - Add CDN publish job to build workflow
+    - Add CDN publish workflow
+    - Tighten comment
+    - Fix empty fastfiles hiding the ones in later groups
+    - Fix zone conversion failing on fastfiles the game never reads
+    - Fix ZoneConvert converting leftover fastfiles over the launcher's
+    - Add DS4Windows deadzone mode
+    - Add opt-in controller ADS sprint lock
+    - Add aim_curve dvar for choosing stick response curve
+    - Fix device discovery scanning after stop request
+    - Fix haptic audio callback racing endpoint assignment
+    - Fix driver outliving its device when a controller is removed
+    - Fix rumble_fields offsets and reversed broadcast check
+    - Remove unused controller frame ring
+    - Remove -disable-notifies from README
+    - Remove stb
+    - Remove BotLib precompiler
+
+v2.58-r5562: IW4x r5562 - this kit is built for official IW4x r5562 and passed the live 32-player test.
+    - Fix rcon lockout through failed attempts budget
+    - Fix IsShippedIwd() declaration to take std::string_view
+    - Reuse the dvars when refreshing the menu copies
+    - Fix Alt+Enter not changing the display mode
+    - Apply suggestion from @wroyca
+    - Share the shipped-iwd list with Sentry
+    - Keep IW4x's own and the DLC iwds in the shipped-iwd table
+    - Fix 'IWD modified.' when a mod's iwd is updated in game
+    - Change dedicated server snapshots to follow client snaps
+    - Send dedicated server snapshots every 50 ms
+    - Correct download progress
+    - Show download status before the first bytes arrive
+    - Fix Sentry upload by pinning sentry-cli to 3.8.2
+    - Add GSC logprint and print channels missing methods
+    - Add GSC line and print3d missing methods
+    - Change controller menus to category pages
+    - Fix dvar enum menu items showing first value for named values
+    - Fix controller aim settings not persisting across restarts
+    - Fix online servers ending up in favourites after a source switch
+    - Fix glass piece double free in shatter by id
+    - Add channel histories to CDN workflows
+    - Add CDN promote workflow
+    - Add CDN publish job to release workflow
+    - Add CDN publish job to build workflow
+    - Add CDN publish workflow
+    - Tighten comment
+    - Fix empty fastfiles hiding the ones in later groups
+    - Fix zone conversion failing on fastfiles the game never reads
+    - Fix ZoneConvert converting leftover fastfiles over the launcher's
+    - Add DS4Windows deadzone mode
+    - Add opt-in controller ADS sprint lock
+    - Add aim_curve dvar for choosing stick response curve
+    - Fix device discovery scanning after stop request
+    - Fix haptic audio callback racing endpoint assignment
+    - Fix driver outliving its device when a controller is removed
+    - Fix rumble_fields offsets and reversed broadcast check
+    - Remove unused controller frame ring
+    - Remove -disable-notifies from README
+    - Remove stb
+    - Remove BotLib precompiler
+
 v2.56-r5510: IW4x r5510 - this kit is built for official IW4x r5510 and passed the live 128-player test.
+v2.57-r5562: IW4x r5562 - this kit is built for official IW4x r5562 and passed the live 32-player test.
+    - Fix rcon lockout through failed attempts budget
+    - Fix IsShippedIwd() declaration to take std::string_view
+    - Reuse the dvars when refreshing the menu copies
+    - Fix Alt+Enter not changing the display mode
+    - Apply suggestion from @wroyca
+    - Share the shipped-iwd list with Sentry
+    - Keep IW4x's own and the DLC iwds in the shipped-iwd table
+    - Fix 'IWD modified.' when a mod's iwd is updated in game
+    - Change dedicated server snapshots to follow client snaps
+    - Send dedicated server snapshots every 50 ms
+    - Correct download progress
+    - Show download status before the first bytes arrive
+    - Fix Sentry upload by pinning sentry-cli to 3.8.2
+    - Add GSC logprint and print channels missing methods
+    - Add GSC line and print3d missing methods
+    - Change controller menus to category pages
+    - Fix dvar enum menu items showing first value for named values
+    - Fix controller aim settings not persisting across restarts
+    - Fix online servers ending up in favourites after a source switch
+    - Fix glass piece double free in shatter by id
+    - Add channel histories to CDN workflows
+    - Add CDN promote workflow
+    - Add CDN publish job to release workflow
+    - Add CDN publish job to build workflow
+    - Add CDN publish workflow
+    - Tighten comment
+    - Fix empty fastfiles hiding the ones in later groups
+    - Fix zone conversion failing on fastfiles the game never reads
+    - Fix ZoneConvert converting leftover fastfiles over the launcher's
+    - Add DS4Windows deadzone mode
+    - Add opt-in controller ADS sprint lock
+    - Add aim_curve dvar for choosing stick response curve
+    - Fix device discovery scanning after stop request
+    - Fix haptic audio callback racing endpoint assignment
+    - Fix driver outliving its device when a controller is removed
+    - Fix rumble_fields offsets and reversed broadcast check
+    - Remove unused controller frame ring
+    - Remove -disable-notifies from README
+    - Remove stb
+    - Remove BotLib precompiler
+
 
 v2.55-r5510: IW4x r5510 (now up to 128 players) - this kit is built for official IW4x r5510 and passed the live 128-player test.
     - Fix Attach() to use System32 rundll32.exe

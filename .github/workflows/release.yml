@@ -9,6 +9,9 @@ concurrency:
   group: ${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   verify-tag-is-correct:
     runs-on: ubuntu-latest
@@ -30,6 +33,8 @@ jobs:
     needs:
       - verify-tag-is-correct
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v5
       - uses: ncipollo/release-action@v1
@@ -64,15 +69,15 @@ jobs:
         run: tools/premake5 vs2022 --sentry-dsn=${{ secrets.SENTRY_DSN }}
 
       - name: Build release binaries
-        run: msbuild /m /v:minimal /p:Configuration=Release /p:Platform=Win32 build/iw4x.sln
+        run: msbuild /m /v:minimal /p:Configuration=Release /p:Platform=x64 build/iw4x.sln
 
       - name: Upload debug symbols to Sentry
         if: env.SENTRY_AUTH_TOKEN != ''
         run: |
-          npm install -g @sentry/cli
+          npm install -g @sentry/cli@3.8.2
           sentry-cli releases new "$env:SENTRY_RELEASE"
           sentry-cli releases set-commits "$env:SENTRY_RELEASE" --auto --ignore-missing
-          sentry-cli debug-files upload --include-sources build/bin/Win32/Release
+          sentry-cli debug-files upload --include-sources build/bin/x64/Release
           sentry-cli releases finalize "$env:SENTRY_RELEASE"
 
       - name: Upload release binaries
@@ -80,12 +85,12 @@ jobs:
         with:
           name: iw4x-release
           path: |
-            build/bin/Win32/Release/iw4x.dll
-            build/bin/Win32/Release/iw4x.pdb
-            build/bin/Win32/Release/sentry-crash.exe
-            build/bin/Win32/Release/sentry-crash.pdb
-            build/bin/Win32/Release/sentry-wer.dll
-            build/bin/Win32/Release/sentry-wer.pdb
+            build/bin/x64/Release/iw4x.dll
+            build/bin/x64/Release/iw4x.pdb
+            build/bin/x64/Release/sentry-crash.exe
+            build/bin/x64/Release/sentry-crash.pdb
+            build/bin/x64/Release/sentry-wer.dll
+            build/bin/x64/Release/sentry-wer.pdb
 
   release:
     needs:
@@ -122,3 +127,15 @@ jobs:
           draft: true
           omitBodyDuringUpdate: true
           omitDraftDuringUpdate: true
+
+  publish:
+    name: Publish to the CDN
+    needs:
+      - build-release
+    uses: ./.github/workflows/cdn-publish.yml
+    with:
+      artifact: iw4x-release
+      build: ${{ github.ref_name }}
+      version: ${{ github.ref_name }}
+    secrets:
+      CDN_SSH_KEY: ${{ secrets.CDN_SSH_KEY }}

@@ -26,6 +26,8 @@
 #include <cctype>
 #include <chrono>
 #include <cinttypes>
+#include <cstdint>
+#include <csetjmp>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -49,36 +51,59 @@
 #include <unordered_set>
 
 #include <d3dx9tex.h>
-#pragma comment(lib, "D3dx9.lib")
 
 // XInput types only: the controller subsystem resolves the runtime's entry points
 // by name at load time (see Controller/Transport/XInputModule.hpp), so the import
 // library is deliberately not linked. A missing XInput runtime then degrades to
 // "no XInput" rather than stopping the process from loading.
-#include <XInput.h>
+#include <xinput.h>
 
 #include <dwmapi.h>
-#pragma comment (lib, "dwmapi.lib")
-
 #include <iphlpapi.h>
-#pragma comment (lib, "iphlpapi.lib")
-
-#include <SetupAPI.h>
-#pragma comment(lib, "Setupapi.lib")
-
+#include <setupapi.h>
 #include <hidsdi.h>
-#pragma comment(lib, "Hid.lib")
-
-#include <CommCtrl.h>
-#pragma comment(lib, "Comctl32.lib")
+#include <commctrl.h>
 
 // Ignore the warnings
+#ifdef _MSC_VER
 #pragma warning(push)
 #pragma warning(disable: 4100)
 #pragma warning(disable: 26812)
+#endif
 
 // Enable additional literals
 using namespace std::literals;
+
+// The integer types of <cstdint>, which we spell without std::.
+//
+using std::int8_t;
+using std::int16_t;
+using std::int32_t;
+using std::int64_t;
+using std::int_fast8_t;
+using std::int_fast16_t;
+using std::int_fast32_t;
+using std::int_fast64_t;
+using std::int_least8_t;
+using std::int_least16_t;
+using std::int_least32_t;
+using std::int_least64_t;
+using std::intmax_t;
+using std::intptr_t;
+using std::uint8_t;
+using std::uint16_t;
+using std::uint32_t;
+using std::uint64_t;
+using std::uint_fast8_t;
+using std::uint_fast16_t;
+using std::uint_fast32_t;
+using std::uint_fast64_t;
+using std::uint_least8_t;
+using std::uint_least16_t;
+using std::uint_least32_t;
+using std::uint_least64_t;
+using std::uintmax_t;
+using std::uintptr_t;
 
 #ifdef max
   #undef max
@@ -107,8 +132,11 @@ using namespace std::literals;
 #include <gsl/gsl>
 #include <json.hpp>
 #include <tomcrypt.h>
+#include <tracy/Tracy.hpp>
 
+#ifdef _MSC_VER
 #pragma warning(pop)
+#endif
 
 #include "Utils/Memory.hpp" // Breaks order on purpose
 
@@ -137,28 +165,13 @@ using namespace std::literals;
 #include <Game/Scripting/Function.hpp>
 #include <Game/Scripting/StackIsolation.hpp>
 
-#include "Utils/Stream.hpp" // Breaks order on purpose
-
 #include "Components/Loader.hpp"
-
-// Libraries
-#pragma comment(lib, "Winmm.lib")
-#pragma comment(lib, "Crypt32.lib")
-#pragma comment(lib, "Ws2_32.lib")
-#pragma comment(lib, "d3d9.lib")
-#pragma comment(lib, "Wininet.lib")
-#pragma comment(lib, "shlwapi.lib")
-#pragma comment(lib, "Urlmon.lib")
-#pragma comment(lib, "Advapi32.lib")
-#pragma comment(lib, "rpcrt4.lib")
-#pragma comment(lib, "dbghelp.lib")
-#pragma comment(lib, "ntdll.lib")
 
 #endif
 
-#define BASEGAME "main/iw4x/x86"
+#define BASEGAME "main/iw4x/stage"
 #define BASEGAME_LEGACY "iw4x"
-#define BASEGAME_NAME "iw4mp_ceg.exe"
+#define BASEGAME_NAME "iw4mp_steam.exe"
 #define CLIENT_CONFIG "iw4x_config.cfg"
 
 #define XFILE_MAGIC_UNSIGNED 0x3030317566665749

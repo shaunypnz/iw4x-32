@@ -1,5 +1,17 @@
 #pragma once
 
+extern "C"
+{
+  extern bool Chat_SendChat;
+
+  void Chat_PreSayStub1();
+  void Chat_PreSayStub2();
+  void Chat_PostSayStub1();
+  void Chat_PostSayStub2();
+
+  const char* Chat_EvaluateSay(char* text, Game::gentity_s* player, int mode);
+}
+
 namespace Components
 {
   class Chat : public Component
@@ -11,12 +23,15 @@ namespace Components
     static bool IsMuted(const Game::gentity_s* ent);
     static bool IsMuted(const Game::client_s* cl);
 
+    // IW4x-32: a local-only chat line (the mute notifications), through the stock word-wrap path
+    static void CL_AddChatLine(const char* text);
+
   private:
+    friend const char* (::Chat_EvaluateSay)(char* text, Game::gentity_s* player, int mode);
+
     static Dvar::Var cg_chatWidth;
     static Dvar::Var sv_disableChat;
     static Dvar::Var sv_sayName;
-
-    static bool SendChat;
 
     using muteList = std::unordered_set<std::uint64_t>;
     static Utils::Concurrency::Container<muteList> MutedList;
@@ -29,12 +44,8 @@ namespace Components
 
     static const char* EvaluateSay(char* text, Game::gentity_s* player, int mode);
 
-    static void PreSayStub();
-    static void PostSayStub();
-
     static void CheckChatLineEnd(const char*& inputBuffer, char*& lineBuffer, float& len, int chatHeight, float chatWidth, char*& lastSpacePos, char*& lastFontIconPos, int lastColor);
-    static void CG_AddToTeamChat(const char* text);
-    static void CG_AddToTeamChat_Stub();
+    static void CG_AddToTeamChat(int localClientNum, const char* text);
 
     static void MuteClient(const Game::client_s* client);
     static void UnmuteClient(const Game::client_s* client);

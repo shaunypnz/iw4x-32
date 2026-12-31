@@ -1,9 +1,14 @@
 #include "UIFeeder.hpp"
 #include "Events.hpp"
+#include "Maps.hpp"
+
+extern "C"
+{
+  Components::UIFeeder::Container UIFeeder_Current;
+}
 
 namespace Components
 {
-  UIFeeder::Container UIFeeder::Current;
   std::unordered_map<float, UIFeeder::Callbacks> UIFeeder::Feeders;
 
   Dvar::Var UIFeeder::UIMapLong;
@@ -17,9 +22,9 @@ namespace Components
 
   const char* UIFeeder::GetItemText()
   {
-    if (Feeders.contains(Current.feeder))
+    if (Feeders.contains(UIFeeder_Current.feeder))
     {
-      return Feeders[Current.feeder].getItemText(Current.index, Current.column);
+      return Feeders[UIFeeder_Current.feeder].getItemText(UIFeeder_Current.index, UIFeeder_Current.column);
     }
 
     return nullptr;
@@ -27,9 +32,9 @@ namespace Components
 
   unsigned int UIFeeder::GetItemCount()
   {
-    if (Feeders.contains(Current.feeder))
+    if (Feeders.contains(UIFeeder_Current.feeder))
     {
-      return Feeders[Current.feeder].getItemCount();
+      return Feeders[UIFeeder_Current.feeder].getItemCount();
     }
 
     return 0;
@@ -37,9 +42,9 @@ namespace Components
 
   bool UIFeeder::SetItemSelection()
   {
-    if (Feeders.contains(Current.feeder))
+    if (Feeders.contains(UIFeeder_Current.feeder))
     {
-      Feeders[Current.feeder].select(Current.index);
+      Feeders[UIFeeder_Current.feeder].select(UIFeeder_Current.index);
       return true;
     }
 
@@ -48,89 +53,8 @@ namespace Components
 
   bool UIFeeder::CheckFeeder()
   {
-    if (Current.feeder == 15.0f) return false;
-    return Feeders.contains(Current.feeder);
-  }
-
-  __declspec(naked) void UIFeeder::SetItemSelectionStub()
-  {
-    __asm
-    {
-      mov eax, [esp + 08h]
-      mov Current.feeder, eax
-
-      mov eax, [esp + 0Ch]
-      mov Current.index, eax
-
-      call SetItemSelection
-
-      test al, al
-      jz continue
-
-      retn
-
-    continue:
-      fld ds:739FD0h
-
-      mov eax, 4C25D6h
-      jmp eax
-    }
-  }
-
-  __declspec(naked) void UIFeeder::GetItemTextStub()
-  {
-    __asm
-    {
-      mov eax, [esp + 0Ch]
-      mov Current.feeder, eax
-
-      mov eax, [esp + 10h]
-      mov Current.index, eax
-
-      mov eax, [esp + 14h]
-      mov Current.column, eax
-
-      call GetItemText
-
-      test eax, eax
-      jz continue
-
-      push ebx
-      mov ebx, [esp + 4 + 28h]
-      mov dword ptr[ebx], 0
-      pop ebx
-      retn
-
-    continue:
-      push ecx
-      fld ds:739FD0h
-
-      mov eax, 4CE9E7h
-      jmp eax
-    }
-  }
-
-  __declspec(naked) void UIFeeder::GetItemCountStub()
-  {
-    __asm
-    {
-      mov eax, [esp + 8h]
-      mov Current.feeder, eax
-
-      call GetItemCount
-
-      test eax, eax
-      jz continue
-
-      retn
-
-    continue:
-      push ecx
-      fld ds:739FD0h
-
-      mov eax, 41A0D7h
-      jmp eax
-    }
+    if (UIFeeder_Current.feeder == 15.0f) return false;
+    return Feeders.contains(UIFeeder_Current.feeder);
   }
 
   bool UIFeeder::HandleClick(Game::itemDef_s* item)
@@ -165,7 +89,7 @@ namespace Components
     if (item->cursorPos[0] != index)
     {
       item->cursorPos[0] = index;
-      Current.index = index;
+      UIFeeder_Current.index = index;
 
       SetItemSelection();
     }
@@ -173,91 +97,84 @@ namespace Components
     return false;
   }
 
-  __declspec(naked) void UIFeeder::HandleKeyStub()
+  // On x86 we go in at the start of these three with stubs that continue in
+  // the game's function when the feeder isn't ours. On x64 we detour them
+  // instead, which is less work and, hopefully, less to get wrong.
+  //
+  int (*UIFeeder::UI_FeederCount_Original)(int localClientNum, float feeder);
+  const char* (*UIFeeder::UI_FeederItemText_Original)(int localClientNum, Game::itemDef_s* item, float feeder, int index, int column, float* s0, float* t0, float* s1, float* t1, Game::Material** handle);
+  void (*UIFeeder::UI_FeederSelection_Original)(int localClientNum, float feeder, int index);
+
+  int UIFeeder::UI_FeederCount_Hk(const int localClientNum, const float feeder)
   {
-    __asm
+    UIFeeder_Current.feeder = feeder;
+
+    if (const auto count = GetItemCount())
     {
-      mov eax, [ebp + 12Ch]
-      mov Current.feeder, eax
-
-      call CheckFeeder
-
-      test al, al
-      jz runDoubleClick
-
-      push ebp
-      call HandleClick
-      add esp, 4
-
-      test al, al
-      jnz runDoubleClick
-
-      retn
-
-    runDoubleClick:
-      mov eax, 635570h
-      jmp eax
+      return static_cast<int>(count);
     }
+
+    return UI_FeederCount_Original(localClientNum, feeder);
   }
 
-  __declspec(naked) void UIFeeder::MouseEnterStub()
+  const char* UIFeeder::UI_FeederItemText_Hk(const int localClientNum, Game::itemDef_s* item, const float feeder, const int index, const int column, float* s0, float* t0, float* s1, float* t1, Game::Material** handle)
   {
-    __asm
+    UIFeeder_Current.feeder = feeder;
+    UIFeeder_Current.index = index;
+    UIFeeder_Current.column = column;
+
+    if (const auto* text = GetItemText())
     {
-      mov eax, [edi + 12Ch]
-      mov Current.feeder, eax
-
-      call CheckFeeder
-
-      test al, al
-      jnz continue
-
-      mov [edi + 130h], esi
-
-    continue:
-      mov eax, 639D75h
-      jmp eax
+      *handle = nullptr;
+      return text;
     }
+
+    return UI_FeederItemText_Original(localClientNum, item, feeder, index, column, s0, t0, s1, t1, handle);
   }
 
-  __declspec(naked) void UIFeeder::MouseSelectStub()
+  void UIFeeder::UI_FeederSelection_Hk(const int localClientNum, const float feeder, const int index)
   {
-    __asm
+    UIFeeder_Current.feeder = feeder;
+    UIFeeder_Current.index = index;
+
+    if (SetItemSelection())
     {
-      mov eax, [esp + 08h]
-      mov Current.feeder, eax
-
-      call CheckFeeder
-
-      test al, al
-      jnz continue
-
-      mov eax, 4C25D0h
-      jmp eax
-
-    continue:
-      retn
+      return;
     }
+
+    UI_FeederSelection_Original(localClientNum, feeder, index);
   }
 
-  __declspec(naked) void UIFeeder::PlaySoundStub()
+  // Our feeders select on click, not when the mouse merely moves over a
+  // row. Selecting on hover is what the game does for its own lists, but
+  // for a server list it would be rather annoying.
+  //
+  void UIFeeder::MouseSelect_Hk(const int localClientNum, const float feeder, const int index)
   {
-    __asm
+    UIFeeder_Current.feeder = feeder;
+
+    if (CheckFeeder())
     {
-      mov eax, [edi + 12Ch]
-      mov Current.feeder, eax
-
-      call CheckFeeder
-
-      test al, al
-      jnz continue
-
-      mov eax, 685E10h
-      jmp eax
-
-    continue:
-      retn
+      return;
     }
+
+    Utils::Hook::Call<void(int, float, int)>(0x14026CD30)(localClientNum, feeder, index); // UI_FeederSelection
+  }
+
+  // A click on one of our feeders selects the row, and only a second click
+  // on it runs the list's double click script. Otherwise a single click on
+  // a server would presumably try to join it right away.
+  //
+  void UIFeeder::HandleKey_Hk(void* dc, Game::itemDef_s* item, Game::MenuEventHandlerSet* handler)
+  {
+    UIFeeder_Current.feeder = item->special;
+
+    if (CheckFeeder() && !HandleClick(item))
+    {
+      return;
+    }
+
+    Utils::Hook::Call<void(void*, Game::itemDef_s*, Game::MenuEventHandlerSet*)>(0x14025D320)(dc, item, handler); // Item_RunScript
   }
 
   void UIFeeder::Select(float feeder, unsigned int index)
@@ -283,7 +200,7 @@ namespace Components
 
   unsigned int UIFeeder::GetMapCount()
   {
-    return Maps::GetCustomMaps().size();
+    return static_cast<unsigned int>(Maps::GetCustomMaps().size());
   }
 
   const char* UIFeeder::GetMapText(unsigned int index, int /*column*/)
@@ -350,7 +267,7 @@ namespace Components
     if (*mapname)
     {
       Game::Dvar_SetString(*Game::ui_mapname, mapname);
-      Utils::Hook::Call<void(const char*)>(0x503B50)(mapname); // Party_SetDisplayMapName
+      Utils::Hook::Call<void(const char*)>(0x14010BD90)(mapname); // Party_SetDisplayMapName
     }
   }
 
@@ -372,33 +289,27 @@ namespace Components
     return 1;
   }
 
-  __declspec(naked) void UIFeeder::CheckSelectionStub()
-  {
-    __asm
-    {
-      mov ecx, 6B5240h
-      call ecx // __ftol2_sse
-
-      push eax
-      call CheckSelection
-
-      test al, al
-      jz returnSafe
-
-      pop eax
-      push 635A9Dh
-      retn
-
-    returnSafe:
-      pop eax
-      xor eax, eax
-      pop ecx
-      retn
-    }
-  }
-
   UIFeeder::UIFeeder()
   {
+    // UIFeeder.asm has its own copy of these offsets.
+    //
+    AssertOffset(UIFeeder::Container, feeder, 0x0);
+    AssertOffset(UIFeeder::Container, index, 0x4);
+    AssertOffset(UIFeeder::Container, column, 0x8);
+
+    // Both we and the stubs in UIFeeder.asm read these.
+    //
+    AssertOffset(Game::itemDef_s, type, 0xC4);
+    AssertOffset(Game::itemDef_s, dataType, 0xC8);
+    AssertOffset(Game::itemDef_s, special, 0x180);
+    AssertOffset(Game::itemDef_s, cursorPos, 0x184);
+    AssertOffset(Game::itemDef_s, typeData, 0x188);
+    AssertOffset(Game::listBoxDef_s, mousePos, 0x0);
+    AssertOffset(Game::menuDef_t, itemCount, 0xBC);
+    AssertOffset(Game::menuDef_t, items, 0x168);
+    AssertOffset(Game::UiContext, menuStack, 0x1440);
+    AssertOffset(Game::UiContext, openMenuCount, 0x14C0);
+
     if (Dedicated::IsEnabled()) return;
 
     Events::OnDvarInit([]
@@ -409,31 +320,34 @@ namespace Components
     });
 
     // Get feeder item count
-    Utils::Hook(0x41A0D0, UIFeeder::GetItemCountStub, HOOK_JUMP).install()->quick();
+    UI_FeederCount_Original = Utils::Hook::Detour(0x14026BC90, 6, &UI_FeederCount_Hk);
 
     // Get feeder item text
-    Utils::Hook(0x4CE9E0, UIFeeder::GetItemTextStub, HOOK_JUMP).install()->quick();
+    UI_FeederItemText_Original = Utils::Hook::Detour(0x14026C3D0, 5, &UI_FeederItemText_Hk);
 
     // Select feeder item
-    Utils::Hook(0x4C25D0, UIFeeder::SetItemSelectionStub, HOOK_JUMP).install()->quick();
+    UI_FeederSelection_Original = Utils::Hook::Detour(0x14026CD30, 6, &UI_FeederSelection_Hk);
 
     // Mouse enter check
-    Utils::Hook(0x639D6E, UIFeeder::MouseEnterStub, HOOK_JUMP).install()->quick();
+    Utils::Hook(0x14025E6B1, UIFeeder_MouseEnterStub, HOOK_JUMP).install()->quick();
 
     // Handle key event
-    Utils::Hook(0x63C5BC, UIFeeder::HandleKeyStub, HOOK_CALL).install()->quick();
+    Utils::Hook(0x14025E276, HandleKey_Hk, HOOK_CALL).install()->quick();
 
     // Mouse select check
-    Utils::Hook(0x639D31, UIFeeder::MouseSelectStub, HOOK_CALL).install()->quick();
+    Utils::Hook(0x14025E66E, MouseSelect_Hk, HOOK_CALL).install()->quick();
 
     // Play mouse over sound check
-    Utils::Hook(0x639D66, UIFeeder::PlaySoundStub, HOOK_CALL).install()->quick();
+    Utils::Hook(0x14025E69F, UIFeeder_PlaySoundStub, HOOK_CALL).install()->quick();
 
     // Disable blinking
-    Utils::Hook(0x635A98, UIFeeder::CheckSelectionStub, HOOK_JUMP).install()->quick();
+    //
+    // Note that x64 inlines the check into Item_ListBox_Paint().
+    //
+    Utils::Hook(0x14025F614, UIFeeder_CheckSelectionStub, HOOK_JUMP).install()->quick();
 
     // some thing overwriting feeder 2's data
-    Utils::Hook::Set<BYTE>(0x4A06A9, 0xEB);
+    Utils::Hook::Set<BYTE>(0x14026E427, 0xEB);
 
     // Use feeder 5 for maps, as feeder 4 selects on mouse over
     UIFeeder::Add(60.0f, UIFeeder::GetMapCount, UIFeeder::GetMapText, UIFeeder::SelectMap);
@@ -441,13 +355,22 @@ namespace Components
     UIScript::Add("ApplyInitialMap", UIFeeder::ApplyInitialMap);
 
     // Fix feeder focus
-    //Utils::Hook::Nop(0x63B1DD, 2); // Flag 4 check (WINDOW_VISIBLE)
-    Utils::Hook::Nop(0x63B1E6, 2); // Flag 2 check (WINDOW_HASFOCUS)
-    Utils::Hook::Nop(0x63B1F7, 2); // Flag 2000 check (WINDOW_LB_THUMB?)
+    Utils::Hook::Nop(0x14025F1F8, 6); // Flag 2 check (WINDOW_HASFOCUS)
+    Utils::Hook::Nop(0x14025F20B, 6); // Flag 2000 check (WINDOW_LB_THUMB?)
   }
 
   UIFeeder::~UIFeeder()
   {
     UIFeeder::Feeders.clear();
   }
+}
+
+bool UIFeeder_CheckFeeder()
+{
+  return Components::UIFeeder::CheckFeeder();
+}
+
+int UIFeeder_CheckSelection(int feeder)
+{
+  return Components::UIFeeder::CheckSelection(feeder);
 }

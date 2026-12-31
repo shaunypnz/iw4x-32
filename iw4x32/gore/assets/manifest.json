@@ -1,0 +1,42 @@
+{
+  "generator": "iw4x32/gore/blender/gen_textures.py",
+  "note": "original procedural art (IW4x-32 gore p1 + p2 limbs/stump); rebuild: python3 <generator> --out DIR",
+  "assets": [
+    {
+      "file": "blood_mist.png",
+      "sha256": "bf706cd683a383fd877c9bfcb46d2aa73dab9c17d45ad5e377c4c2f7bd801094"
+    },
+    {
+      "file": "blood_spray.png",
+      "sha256": "c0ea139d03cc4aa5ca0559bd1fd3716b2c66cd5663ee2ee1c3b1e87048a11aa3"
+    },
+    {
+      "file": "wound_head.png",
+      "sha256": "30945bdd9c89f53477f7bdada5b2af17d16119babfe57edb3835833b77386902"
+    },
+    {
+      "file": "wound_large.png",
+      "sha256": "842275ded38cd8aa031af9f06d889ebf5d32ba1c8d7da94cef5a1f72692ad003"
+    },
+    {
+      "file": "wound_small.png",
+      "sha256": "231cb8dd7d50a5df22346c6c0f5be1defd755866aedab91a8ef1133b3d02d7a2"
+    },
+    {
+      "file": "gib_arm.png",
+      "sha256": "135f3f6a5406d6744c87bf3938205fed66cb9e525d644f7186d331042101bcc3"
+    },
+    {
+      "file": "gib_leg.png",
+      "sha256": "5db9eb04ae265df179a1f2c13a4e7ad04df024c4ff4879975a9030c6c99de356"
+    },
+    {
+      "file": "gib_head.png",
+      "sha256": "7e1855b9e362cdcd2e7dccd47d6968371e6228ea848d4dd02073a30f9afe2cc3"
+    },
+    {
+      "file": "stump.png",
+      "sha256": "a78d17d926c9eece99b2bece8dc3a7ee285b562f3ff3240919342a71d38c5c80"
+    }
+  ]
+}

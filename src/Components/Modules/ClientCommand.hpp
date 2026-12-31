@@ -1,5 +1,12 @@
 #pragma once
 
+extern "C"
+{
+  void ClientCommand_GiveAll_Stub();
+
+  void ClientCommand_GiveAll_Hk(std::uintptr_t* frame);
+}
+
 namespace Components
 {
   class ClientCommand : public Component
@@ -11,6 +18,8 @@ namespace Components
     static bool CheatsOk(const Game::gentity_s* ent);
 
   private:
+    friend void (::ClientCommand_GiveAll_Hk)(std::uintptr_t* frame);
+
     static std::unordered_map<std::string, std::function<void(Game::gentity_s*, const Command::ServerParams*)>> HandlersSV;
 
     static bool CheatsEnabled;
@@ -41,34 +50,54 @@ namespace Components
     static void Cmd_Noclip_f(Game::gentity_s* ent, const Command::ServerParams* params);
     static void Cmd_UFO_f(Game::gentity_s* ent, const Command::ServerParams* params);
 
+    // IW4x-32: upstream PR-463 - the Suicide guard. See AddScriptMethods.
+    static bool SuicideSkipped(const Game::gentity_s* ent);
+    static void SuicideStat();
+    static Dvar::Var SuicideGuardDvar;
+    static std::array<bool, Game::MAX_GENTITIES> SuicideSkippedEnts;
+    static unsigned int SuicideSkipCount;
+
     static void GiveMaxAmmo(Game::gentity_s* ent);
     static void GiveAllWeapons(Game::gentity_s* ent);
     static void SetOffhandClass(Game::gentity_s* ent, unsigned int weaponIndex);
+    static void G_GetItemClassname(int item, Game::gentity_s* ent);
 
     enum class GiveAllSource
     {
-      StackArgument,
+      Stack,
       PlayerState,
       Entity,
       PredictedPlayerState,
     };
 
+    // The slots of the frame that ClientCommand_GiveAll_Stub saves, in the
+    // order its pushes leave them (rax ends up at the lowest address).
+    //
     enum GiveAllRegister
     {
-      REG_EDI,
-      REG_ESI,
-      REG_EBP,
-      REG_ESP,
-      REG_EBX,
-      REG_EDX,
-      REG_ECX,
-      REG_EAX,
+      REG_RAX,
+      REG_RCX,
+      REG_RDX,
+      REG_RBX,
+      REG_RSP,
+      REG_RBP,
+      REG_RSI,
+      REG_RDI,
+      REG_R8,
+      REG_R9,
+      REG_R10,
+      REG_R11,
+      REG_R12,
+      REG_R13,
+      REG_R14,
+      REG_R15,
+      REG_RFLAGS,
+      REG_RETURN,
     };
 
     struct GiveAllSite
     {
       std::uintptr_t address;
-      std::size_t size;
       GiveAllSource source;
       int location;
       GiveAllRegister target;
@@ -81,7 +110,6 @@ namespace Components
     static bool HasGiveAll(const Game::playerState_s* ps);
     static void SetGiveAll(Game::gentity_s* ent, bool enabled);
     static void GiveAll_Hk(std::uintptr_t* frame);
-    static void GiveAll_Stub();
     static void PatchGiveAll();
     static void GiveAllAmmo(Game::gentity_s* ent, bool refill);
     static int BG_GetAmmoPlayerMax_Hk(Game::playerState_s* ps, unsigned int weaponIndex, unsigned int weaponIndexToSkip);

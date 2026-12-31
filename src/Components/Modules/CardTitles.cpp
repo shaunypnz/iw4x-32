@@ -7,11 +7,6 @@ namespace Components
   char CardTitles::CustomTitles[Game::MAX_CLIENTS][18];
   Dvar::Var CardTitles::CustomTitle;
 
-  CClient* CardTitles::GetClientByIndex(std::uint32_t index)
-  {
-    return &reinterpret_cast<CClient*>(0x8E77B0)[index];
-  }
-
   int CardTitles::GetPlayerCardClientInfo(int lookupResult, Game::PlayerCardData* data)
   {
     auto result = lookupResult;
@@ -25,16 +20,12 @@ namespace Components
     {
       for (std::size_t i = 0; i < Game::MAX_CLIENTS; ++i)
       {
-        CClient* c = GetClientByIndex(i);
-        if (c != nullptr)
+        if (!std::strcmp(data->name, Game::cgClientInfo[i].name))
         {
-          if (!std::strcmp(data->name, c->Name))
-          {
-            // Since a 4 byte integer is overkill for a row num: We can use it to store the customprefix + clientNum and use a 2 byte integer for the row number
-            result += 0xFF000000;
-            result += i * 0x10000;
-            break;
-          }
+          // Since a 4 byte integer is overkill for a row num: We can use it to store the customprefix + clientNum and use a 2 byte integer for the row number
+          result += 0xFF000000;
+          result += static_cast<int>(i) * 0x10000;
+          break;
         }
       }
     }
@@ -42,121 +33,55 @@ namespace Components
     return result;
   }
 
-  void __declspec(naked) CardTitles::GetPlayerCardClientInfoStub()
+  const char* CardTitles::TableLookupByRowHook(const Game::StringTable* table, int row, int column)
   {
-    __asm
+    std::uint8_t prefix = (row >> (8 * 3)) & 0xFF;
+    std::uint8_t data = (row >> (8 * 2)) & 0xFF;
+
+    // Note that the game looks assets up ignoring case, so we compare the name
+    // the same way in case some table comes in a different case.
+    //
+    if (data < Game::MAX_CLIENTS && prefix != 0x00 && Game::I_stricmp(table->name, "mp/cardTitleTable.csv") == 0)
     {
-      push eax
-      pushad
-
-      push esi
-      push eax
-      call GetPlayerCardClientInfo
-      add esp, 8
-
-      mov [esp + 20h], eax
-      popad
-      pop eax
-
-      pop esi
-      pop ebp
-      mov [ebx + 4], eax
-      pop ebx
-
-      retn
-    }
-  }
-
-  const char* CardTitles::TableLookupByRowHook(Game::Operand* operand, tablelookuprequest_s* request)
-  {
-    std::uint8_t prefix = (request->tableRow >> (8 * 3)) & 0xFF;
-    std::uint8_t data = (request->tableRow >> (8 * 2)) & 0xFF;
-
-    if (data >= Game::MAX_CLIENTS) return nullptr;
-
-    if (request->tablename == "mp/cardTitleTable.csv"s)
-    {
-      if (prefix != 0x00)
+      // Column 1 = CardTitle
+      if (column == 1)
       {
-        // Column 1 = CardTitle
-        if (request->tableColumn == 1)
+        if (prefix == 0xFE)
         {
-          if (prefix == 0xFE)
+          if (!CustomTitle.get<std::string>().empty())
           {
-            if (!CustomTitle.get<std::string>().empty())
-            {
-              // 0xFF in front of the title to skip localization. Or else it will wait for a couple of seconds for the asset of type localize
-              const auto* title = Utils::String::VA("\x15%s", CustomTitle.get<const char*>());
-
-              // prepare return value
-              operand->internals.stringVal.string = title;
-              operand->dataType = Game::VAL_STRING;
-
-              return title;
-            }
-          }
-          else if (prefix == 0xFF)
-          {
-            if (CustomTitles[data][0] != '\0')
-            {
-              const auto* title = Utils::String::VA("\x15%s", CustomTitles[data]);
-
-              // prepare return value
-              operand->internals.stringVal.string = title;
-              operand->dataType = Game::VAL_STRING;
-
-              return title;
-            }
+            // 0xFF in front of the title to skip localization. Or else it will wait for a couple of seconds for the asset of type localize
+            return Utils::String::VA("\x15%s", CustomTitle.get<const char*>());
           }
         }
-
-        // If the title was changed it already returned at this point so...
-        // Remove prefix and data to make being readable to the normal lookuprequest
-        request->tableRow &= 0xFFFF;
+        else if (prefix == 0xFF)
+        {
+          if (CustomTitles[data][0] != '\0')
+          {
+            return Utils::String::VA("\x15%s", CustomTitles[data]);
+          }
+        }
       }
+
+      // If the title was changed it already returned at this point so...
+      // Remove prefix and data to make being readable to the normal lookuprequest
+      row &= 0xFFFF;
     }
 
-    return nullptr;
-  }
-
-  __declspec(naked) void CardTitles::TableLookupByRowHookStub()
-  {
-    __asm
-    {
-      push eax
-      pushad
-
-      push esi
-      push ebx
-
-      call TableLookupByRowHook
-      add esp, 8
-
-      mov [esp + 20h], eax
-      popad
-      pop eax
-
-      cmp eax, 0
-      jz originalTitle
-
-      pop ecx
-      mov ecx, dword ptr[esi + 4]
-      retn
-
-    originalTitle:
-      mov eax, [esi + 50h]
-      cmp eax, 3
-
-      push 62DCC7h
-      retn
-    }
+    return Game::StringTable_GetColumnValueForRow(table, row, column);
   }
 
   void CardTitles::SendCustomTitlesToClients()
   {
+    // IW4x-32: a server command holds 1023 characters. Up to 32 slots the titles go out as they always did, in one
+    // command every build reads; above that in parts, each followed by its first slot and its number of slots.
+    constexpr std::size_t PART = 40;
+    const auto slots = std::min<std::size_t>(std::max((*Game::sv_maxclients)->current.integer, 0), Game::MAX_CLIENTS);
+    const bool parts = slots > 32;
+    const auto count = parts ? slots : std::size_t{32};
     std::string list;
 
-    for (std::size_t i = 0; i < Game::MAX_CLIENTS; ++i)
+    for (std::size_t i = 0; i < count; ++i)
     {
       char playerTitle[18]{};
 
@@ -170,14 +95,26 @@ namespace Components
       }
 
       list.append(std::format("\\{}\\{}", i, playerTitle));
+
+      if (parts && ((i + 1) % PART == 0 || i + 1 == count))
+      {
+        const auto first = i / PART * PART;
+        Game::SV_GameSendServerCommand(-1, Game::SV_CMD_CAN_IGNORE, Utils::String::Format("{:c} customTitles \"{}\" {} {}", 21, list, first, i + 1 - first));
+        list.clear();
+      }
+    }
+
+    if (parts)
+    {
+      return;
     }
 
     Game::SV_GameSendServerCommand(-1, Game::SV_CMD_CAN_IGNORE, Utils::String::Format("{:c} customTitles \"{}\"", 21, list));
   }
 
-  void CardTitles::ParseCustomTitles(const char* msg)
+  void CardTitles::ParseCustomTitles(const char* msg, const std::size_t first, const std::size_t count)
   {
-    for (std::size_t i = 0; i < Game::MAX_CLIENTS; ++i)
+    for (std::size_t i = first; i < Game::MAX_CLIENTS && i - first < count; ++i)
     {
       const auto index = std::to_string(i);
       const auto* playerTitle = Game::Info_ValueForKey(msg, index.data());
@@ -208,7 +145,13 @@ namespace Components
       {
         if (params->size() == 3)
         {
-          ParseCustomTitles(params->get(2));
+          ParseCustomTitles(params->get(2), 0, Game::MAX_CLIENTS);
+          return true;
+        }
+
+        if (params->size() == 5) // IW4x-32: a part, from a server with more than 32 slots
+        {
+          ParseCustomTitles(params->get(2), std::strtoul(params->get(3), nullptr, 10), std::strtoul(params->get(4), nullptr, 10));
           return true;
         }
       }
@@ -216,10 +159,20 @@ namespace Components
       return false;
     });
 
-    Utils::Hook(0x62EB26, GetPlayerCardClientInfoStub).install()->quick();
+    // Tag the card title row of the player card lookup with whose card it is,
+    // the same as we do on x86, so that TableLookupByRowHook() can tell.
+    //
+    Utils::Hook(0x14025006A, CardTitles_GetPlayerCardClientInfoStub, HOOK_JUMP).install()->quick();
 
-    // Table lookup stuff
-    Utils::Hook(0x62DCC1, TableLookupByRowHookStub).install()->quick();
-    Utils::Hook::Nop(0x62DCC6, 1);
+    // On x86 we hook the tableLookupByRow expression itself. x64 inlines it
+    // into the expression evaluator, which leaves its string table lookup as
+    // the only call we can get at. So that's where we swap in the title.
+    //
+    Utils::Hook(0x14025540F, TableLookupByRowHook, HOOK_CALL).install()->quick();
   }
+}
+
+int CardTitles_GetPlayerCardClientInfo(int lookupResult, Game::PlayerCardData* data)
+{
+  return Components::CardTitles::GetPlayerCardClientInfo(lookupResult, data);
 }

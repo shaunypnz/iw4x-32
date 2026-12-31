@@ -10,40 +10,11 @@ namespace Components
     //
     static double res (0.0);
 
-    // IW4x-32: the pump's own counters, printed on the server console's IW4X32_CPU line (see
-    // IW4x32::RecordFrame). A crowded server that stops answering rcon while it keeps running frames is either
-    // not looking at its socket, looking and finding nothing, or reading errors - these totals say which.
-    // Game thread only, and they only ever count.
-    //
-    static unsigned long long g_WaitSelects (0), g_WaitActivity (0), g_WaitSelectFails (0), g_WaitPumps (0);
-
-    unsigned long long WaitSelects()
+    void NetSleep(int n)
     {
-      return g_WaitSelects;
-    }
+      if (n < 0)
+        n = 0;
 
-    unsigned long long WaitActivity()
-    {
-      return g_WaitActivity;
-    }
-
-    unsigned long long WaitSelectFails()
-    {
-      return g_WaitSelectFails;
-    }
-
-    unsigned long long WaitPumps()
-    {
-      return g_WaitPumps;
-    }
-
-    // Wait up to n ms for a datagram on the game socket and say whether select saw the socket readable.
-    //
-    // IW4x-32: split out of NetSleep so the dedicated server's wait can look at the socket without sleeping.
-    // Behaviour unchanged: no socket -> a plain sleep and no activity; select fails -> warn and no activity.
-    //
-    static bool SocketWait(int n)
-    {
       fd_set fs;
       FD_ZERO(&fs);
 
@@ -66,91 +37,47 @@ namespace Components
       if (m == INVALID_SOCKET)
       {
         Game::Sys_Sleep(n);
-        return false;
+        return;
       }
 
       timeval tv {n / 1000, (n % 1000) * 1000};
-      auto r (::select(m + 1, &fs, nullptr, nullptr, &tv));
+      auto r (::select(static_cast<int>(m + 1), &fs, nullptr, nullptr, &tv));
 
+      // Note that x64 compiles out NET_ErrorString(), so we print the error
+      // code rather than its name.
+      //
       if (r == SOCKET_ERROR)
       {
-        g_WaitSelectFails++;
-        Logger::Warning(Game::CON_CHANNEL_SYSTEM, "WinAPI: select failed: {}\n", Game::NET_ErrorString());
-        return false;
+        Logger::Warning(Game::CON_CHANNEL_SYSTEM, "WinAPI: select failed: {}\n", WSAGetLastError());
+        return;
       }
-
-      g_WaitSelects++;
-
-      if (r > 0)
-        g_WaitActivity++;
-
-      return r > 0;
-    }
-
-    // Collect whatever the socket is holding. The engine's own pump takes the whole queue in one call, so this
-    // is a matter of when it runs, not how much it takes.
-    //
-    static void PumpSockets()
-    {
-      g_WaitPumps++;
-
-      if (Dedicated::IsRunning())
-        Game::Com_ServerPacketEvent();
-      else
-        Game::Com_ClientPacketEvent();
-    }
-
-    void NetSleep(int n)
-    {
-      if (n < 0)
-        n = 0;
 
       // If we caught some activity, process packets immediately to stay
       // responsive instead of waiting for the next cycle.
       //
-      if (!SocketWait(n))
-        return;
-
-      PumpSockets();
+      // Note that IsRunning() is also true for a listen server. There the
+      // server thread processes server packets, and it synchronizes with the
+      // main thread before doing so. If we also process them here, then both
+      // threads can end up in the script VM at the same time, which corrupts
+      // it. So we only do this for a dedicated server, which has no server
+      // thread.
+      //
+      if (r > 0)
+      {
+        if (Dedicated::IsEnabled() && Dedicated::IsRunning())
+          Game::Com_ServerPacketEvent();
+        else
+          Game::Com_ClientPacketEvent();
+      }
     }
 
     void SVFrameWaitFunc()
     {
-      // IW4x-32: a dedicated server collects its packets here once per frame, whatever select said.
-      //
-      // Measured on the test box with a 64-slot server and 63 bots (task-runs/probe_udp_p1793354781): once about
-      // 50 slots are filled, the engine's own pump stops being reached at all - the counter on the jmp that its
-      // pump uses to get to NET_GetPacket (0x4ECFF0 -> 0x4652b0) sat at exactly 1739 for three and a half
-      // minutes while frames kept running (1000-frame windows of 29 s, no frame over 250 ms), the pools sat at
-      // 55 % / 64 %, and the box's own /proc/net/udp showed 2,880 bytes of queued, undelivered-to-the-game data
-      // on the game socket. Nothing was answered any more: not rcon, not getstatus, and the server stopped even
-      // logging that it had been asked. The client's `sendto` succeeds and the box's loopback is fine (a control
-      // listener on a neighbouring port answers in the same breath), so the datagrams are there, in the queue,
-      // uncollected.
-      //
-      // The wait cannot leave it to the engine once that has happened, and it cannot ask the socket first: the
-      // mod's own select on that socket reported it idle, and MSG_PEEK/FIONREAD read it empty, while the kernel
-      // held 2,880 bytes for it. So collect unconditionally - the engine's pump loop (0x458160) drains the whole
-      // queue in one call and returns on the first empty read, so one call per frame costs one non-blocking
-      // recvfrom when there is nothing, which is what the counters below show.
+      // Yield if we still have a significant chunk of time left in the server's
+      // time residual.
       //
       if (*Game::sv_timeResidual < 50)
         NetSleep(50 - *Game::sv_timeResidual);
-
-      PumpSockets();
-    }
-
-    void __declspec(naked) SVFrameWaitStub()
-    {
-      __asm
-      {
-        pushad
-        call SVFrameWaitFunc
-        popad
-
-        push 4CD420h
-        ret
-      }
     }
 
     int ComTimeVal(int m)
@@ -228,53 +155,88 @@ namespace Components
       return (*Game::com_frameTime - l);
     }
 
-    void __declspec(naked) ComFrameWaitStub()
+    // The server thread's frame, which we run where SV_Frame() would wake the
+    // thread for it.
+    //
+    // On x86 we jump into the thread's function at the frame and return from
+    // it at the end of the frame, which is a bit of a trick. x64 has the same
+    // frame, so here we simply run it the way the thread does. That means a
+    // copy of the game's logic, of course, but it's short and far easier to
+    // follow than jumping into the middle of a function.
+    //
+    void ServerThreadFrame()
     {
-      __asm
+      // These set and clear the flag the game keeps while the server runs its
+      // frame.
+      //
+      const auto SV_EnterFrame(reinterpret_cast<void (*)()>(0x1402387C0));
+      const auto SV_LeaveFrame(reinterpret_cast<void (*)()>(0x1402386D0));
+
+      auto& sv_time (*reinterpret_cast<int*>(0x14340CB00));
+      auto& sv_nextFrameTime (*reinterpret_cast<int*>(0x1464FBD8C));
+      auto& sv_packetEvents (*reinterpret_cast<bool*>(0x1464FBD90));
+
+      // The time the last frame ended at, which the thread keeps from one
+      // frame to the next.
+      //
+      static auto end (Game::Sys_Milliseconds());
+
+      SV_EnterFrame();
+      Utils::Hook::Call<void()>(0x14023A2B0)();
+
+      if (auto d (Game::Sys_Milliseconds() - end); d > 0)
       {
-        push ecx
-        pushad
-
-        push edi
-        call ComFrameWait
-        add esp, 4
-
-        mov [esp + 20h], eax
-        popad
-        pop eax
-        mov ecx, eax
-
-        mov edx, 1AD7934h // sv_running
-        cmp byte ptr [edx + 10h], 0
-
-        push 47DDC1h
-        ret
+        auto& n (*reinterpret_cast<int*>(0x1406CBD84));
+        n = std::max(n - (d + 2) / 3, 0);
       }
+
+      for (;;)
+      {
+        Utils::Hook::Call<void()>(0x140231BE0)();
+        Utils::Hook::Call<void()>(0x14023BB30)();
+
+        sv_time += 50;
+
+        if (!Utils::Hook::Call<bool()>(0x14023C750)())
+          Utils::Hook::Call<void(int)>(0x14019EA50)(sv_time); // G_RunFrame
+
+        Utils::Hook::Call<void()>(0x14023B4B0)();
+
+        end = Game::Sys_Milliseconds();
+
+        if (sv_time - sv_nextFrameTime >= 0)
+          break;
+
+        SV_LeaveFrame();
+
+        Utils::Hook::Call<void()>(0x1402096B0)();
+        Utils::Hook::Call<void()>(0x140208FA0)();
+
+        if (sv_packetEvents)
+        {
+          SV_EnterFrame();
+          Game::Com_ServerPacketEvent();
+          SV_LeaveFrame();
+        }
+
+        Utils::Hook::Call<void()>(0x140209050)();
+
+        SV_EnterFrame();
+      }
+
+      *reinterpret_cast<int*>(0x1406CBD80) = 0;
+      Utils::Hook::Call<void()>(0x1402090D0)();
+
+      SV_LeaveFrame();
     }
-  }
 
-  __declspec(naked) void Threading::FrameEpilogueStub()
-  {
-    __asm
+    // Com_EventLoop() ends by releasing the buffer of the client's packets.
+    // We then hand the server its own, which its thread would otherwise do.
+    //
+    void Com_EventLoop_End(void* buffer)
     {
-      pop edi
-      pop esi
-      pop ebx
-      mov esp, ebp
-      pop ebp
-      retn
-    }
-  }
-
-  __declspec(naked) void Threading::PacketEventStub()
-  {
-    __asm
-    {
-      mov eax, 49F0B0h
-      call eax
-
-      mov eax, 458160h
-      jmp eax
+      Utils::Hook::Call<void(void*)>(0x14027CDA0)(buffer);
+      Game::Com_ServerPacketEvent();
     }
   }
 
@@ -284,6 +246,21 @@ namespace Components
     // stuck in 15ms "quantum" naps.
     //
     timeBeginPeriod(1);
+
+    // Let the engine's threads run on any processor.
+    //
+    // At startup the engine counts the processors of the process affinity
+    // mask (0x140208BA0) but then pretends there are at most 4, picking one
+    // of them for each of its thread slots. It then pins some of its threads
+    // to their slot's processor (0x140209A20) unless sys_lockThreads says
+    // not to, which its default doesn't: the main thread and one other end
+    // up pinned. On a machine with more cores that keeps them off all the
+    // others, and shares their processors with whatever else the system runs
+    // there. So we give every thread the process affinity mask instead,
+    // which is what the function does for the threads it doesn't pin, and
+    // let the scheduler place them.
+    //
+    Utils::Hook::Set<std::uint8_t>(0x140209A44, 0xEB);
 
     // Keep the engine threading model intact.
     //
@@ -301,45 +278,57 @@ namespace Components
     // So while this module may change how the existing threads wait, it must
     // not decide that the engine no longer gets a server thread.
     //
-    // ... Actually, ZoneBuilder is the one known exception. It currently
-    // depends on the collapsed path, so we preserve that behavior there only.
-    // Treat this as a compatibility exception.
+    // ... Actually, the dedicated server is the one known exception. It
+    // currently depends on the collapsed path, so we preserve that behavior
+    // there only. Treat this as a compatibility exception.
     //
-    // ... Actually (#2), the dedicated server path is another legacy with the 
-    // same assumption. 
-    //
-    if (ZoneBuilder::IsEnabled() || Dedicated::IsEnabled())
+    if (Dedicated::IsEnabled())
     {
       // Stop the engine from spawning its own server thread so we can maintain
       // control over the threading model ourselves.
       //
-      Utils::Hook::Nop(0x60BEC0, 5);
-      Utils::Hook(0x627049, 0x6271CE, HOOK_JUMP).install()->quick();
+      Utils::Hook::Nop(0x1401F5658, 5);
 
       // Disable the blocking server wait so we can drive the cycle.
       //
-      Utils::Hook::Set<std::uint8_t>(0x4256F0, 0xC3);
+      // Note that x64 also inlines the wait into SV_Frame(), where we jump
+      // over it.
+      //
+      Utils::Hook::Set<std::uint8_t>(0x14023BF10, 0xC3);
+      Utils::Hook::Set<std::uint8_t>(0x14023ABAB, 0xEB);
 
       // This dvar sync logic is known to conflict with our manual threading
       // approach, so we'll just bypass it.
       //
-      Utils::Hook::Set<std::uint8_t>(0x647781, 0xEB);
+      Utils::Hook::Set<std::uint8_t>(0x14028611E, 0xEB);
 
-      Utils::Hook(0x627695, 0x627040, HOOK_CALL).install()->quick();
-      Utils::Hook(0x43D1C7, PacketEventStub, HOOK_JUMP).install()->quick();
-      Utils::Hook(0x6272E3, FrameEpilogueStub, HOOK_JUMP).install()->quick();
+      Utils::Hook(0x14023AB77, FrameTime::ServerThreadFrame, HOOK_CALL).install()->quick();
+      Utils::Hook(0x1401F3DB2, FrameTime::Com_EventLoop_End, HOOK_CALL).install()->quick();
     }
 
     // Hijack the appropriate waiter based on whether we are running a dedicated
     // server or a client.
     //
+    // Note that x64 inlines the server's waiter into SV_Frame() and the
+    // client's into Com_Frame().
+    //
     if (Dedicated::IsEnabled())
     {
-      Utils::Hook(0x4BAAAD, FrameTime::SVFrameWaitStub, HOOK_CALL).install()->quick();
+      Utils::Hook(0x14023AA94, Threading_SVFrameWaitStub, HOOK_JUMP).install()->quick();
     }
     else
     {
-      Utils::Hook(0x47DD80, FrameTime::ComFrameWaitStub, HOOK_JUMP).install()->quick();
+      Utils::Hook(0x1401F4050, Threading_ComFrameWaitStub, HOOK_JUMP).install()->quick();
     }
   }
+}
+
+void Threading_SVFrameWaitFunc()
+{
+  Components::FrameTime::SVFrameWaitFunc();
+}
+
+int Threading_ComFrameWait(int m)
+{
+  return Components::FrameTime::ComFrameWait(m);
 }

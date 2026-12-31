@@ -21,6 +21,11 @@ namespace Steam
     int m_EChatRoomEnterResponse;
   };
 
+  // As with the other interfaces, x64 calls a newer version of this one
+  // than x86 does. We lay it out the way Steamworks SDK 1.20 does
+  // SteamMatchMaking009, the earliest version whose slots match the ones
+  // that x64 calls (see Friends for why the earliest).
+  //
   class Matchmaking
   {
   public:
@@ -33,13 +38,16 @@ namespace Steam
     virtual void AddRequestLobbyListNumericalFilter(const char *pchKeyToMatch, int nValueToMatch, int eComparisonType);
     virtual void AddRequestLobbyListNearValueFilter(const char *pchKeyToMatch, int nValueToBeCloseTo);
     virtual void AddRequestLobbyListFilterSlotsAvailable(int nSlotsAvailable);
-    virtual SteamID GetLobbyByIndex(int iLobby);
+    virtual void AddRequestLobbyListDistanceFilter(int eLobbyDistanceFilter);
+    virtual void AddRequestLobbyListResultCountFilter(int cMaxResults);
+    virtual void AddRequestLobbyListCompatibleMembersFilter(SteamID steamIDLobby);
+    virtual SteamID* GetLobbyByIndex(SteamID* result, int iLobby);
     virtual unsigned __int64 CreateLobby(int eLobbyType, int cMaxMembers);
     virtual unsigned __int64 JoinLobby(SteamID steamIDLobby);
     virtual void LeaveLobby(SteamID steamIDLobby);
     virtual bool InviteUserToLobby(SteamID steamIDLobby, SteamID steamIDInvitee);
     virtual int GetNumLobbyMembers(SteamID steamIDLobby);
-    virtual SteamID GetLobbyMemberByIndex(SteamID steamIDLobby, int iMember);
+    virtual SteamID* GetLobbyMemberByIndex(SteamID* result, SteamID steamIDLobby, int iMember);
     virtual const char *GetLobbyData(SteamID steamIDLobby, const char *pchKey);
     virtual bool SetLobbyData(SteamID steamIDLobby, const char *pchKey, const char *pchValue);
     virtual int GetLobbyDataCount(SteamID steamIDLobby);
@@ -56,7 +64,9 @@ namespace Steam
     virtual int GetLobbyMemberLimit(SteamID steamIDLobby);
     virtual bool SetLobbyType(SteamID steamIDLobby, int eLobbyType);
     virtual bool SetLobbyJoinable(SteamID steamIDLobby, bool bLobbyJoinable);
-    virtual SteamID GetLobbyOwner(SteamID steamIDLobby);
+    virtual SteamID* GetLobbyOwner(SteamID* result, SteamID steamIDLobby);
     virtual bool SetLobbyOwner(SteamID steamIDLobby, SteamID steamIDNewOwner);
+    virtual bool SetLinkedLobby(SteamID steamIDLobby, SteamID steamIDLobbyDependent);
+    virtual void CheckForPSNGameBootInvite(unsigned int iGameBootAttributes);
   };
 }

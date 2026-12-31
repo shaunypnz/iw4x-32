@@ -2,23 +2,9 @@
 
 namespace Game
 {
-  template <typename T> static void DB_ConvertOffsetToPointer(T* pointer)
-  {
-    Utils::Hook::Call<void(T*)>(0x4A82B0)(pointer);
-  }
-
   template <typename T> static T** DB_InsertPointer()
   {
-    static auto DB_InsertPointer_t = 0x43B290;
-    T** result = nullptr;
-
-    __asm
-    {
-      call DB_InsertPointer_t;
-      mov result, eax;
-    }
-
-    return result;
+    return Utils::Hook::Call<T**()>(0x140132060)();
   }
 
   typedef char*(*DB_AllocStreamPos_t)(int alignment);
@@ -45,11 +31,17 @@ namespace Game
   typedef XAssetHeader(*DB_FindXAssetHeader_t)(XAssetType type, const char* name);
   extern DB_FindXAssetHeader_t DB_FindXAssetHeader;
 
+  typedef XAssetHeader(*DB_FindXAssetDefaultHeaderInternal_t)(XAssetType type);
+  extern DB_FindXAssetDefaultHeaderInternal_t DB_FindXAssetDefaultHeaderInternal;
+
+  typedef XAssetEntry*(*DB_FindXAssetEntry_t)(XAssetType type, const char* name);
+  extern DB_FindXAssetEntry_t DB_FindXAssetEntry;
+
   typedef float(*DB_GetLoadedFraction_t)();
   extern DB_GetLoadedFraction_t DB_GetLoadedFraction;
 
-  typedef const char*(*DB_GetXAssetTypeName_t)(XAssetType type);
-  extern DB_GetXAssetTypeName_t DB_GetXAssetTypeName;
+  typedef void(*DB_SyncXAssets_t)();
+  extern DB_SyncXAssets_t DB_SyncXAssets;
 
   typedef int(*DB_IsXAssetDefault_t)(XAssetType type, const char* name);
   extern DB_IsXAssetDefault_t DB_IsXAssetDefault;
@@ -62,6 +54,9 @@ namespace Game
 
   typedef void(*DB_LoadXAssets_t)(XZoneInfo* zoneInfo, unsigned int zoneCount, int sync);
   extern DB_LoadXAssets_t DB_LoadXAssets;
+
+  typedef bool(*DB_FileExists_t)(const char* zoneName, FF_DIR source);
+  extern DB_FileExists_t DB_FileExists;
 
   typedef void(*DB_LoadXFileData_t)(char* pos, int size);
   extern DB_LoadXFileData_t DB_LoadXFileData;
@@ -98,24 +93,41 @@ namespace Game
 
   extern XAssetHeader* DB_XAssetPool;
   extern unsigned int* g_poolSize;
+  extern const char** g_assetNames;
 
   extern XBlock** g_streamBlocks;
-  extern int* g_streamPos;
+  extern char** g_streamPos;
   extern int* g_streamPosIndex;
 
   extern FastCriticalSection* db_hashCritSect;
 
   extern XZone* g_zones;
+
+  // The zones that are loaded, as indices into g_zones, in the order they
+  // were loaded.
+  //
+  extern int* g_zoneCount;
+  extern unsigned char* g_zoneHandles;
+
+  // The file the database thread is loading a zone from, or null between
+  // loads.
+  //
+  extern DBFile** g_loadFile;
+
+  // The number of zones that DB_LoadXAssets() last handed to the database
+  // thread.
+  //
+  extern unsigned int* g_zoneInfoCount;
   extern unsigned short* db_hashTable;
+  extern XAssetEntry* g_assetEntryPool;
 
   extern XAssetHeader ReallocateAssetPool(XAssetType type, unsigned int newSize);
 
+  extern const char* DB_GetXAssetTypeName(XAssetType type);
   extern const char* DB_GetXAssetName(XAsset* asset);
   extern XAssetType DB_GetXAssetNameType(const char* name);
   extern int DB_GetZoneIndex(const std::string& name);
   extern bool DB_IsZoneLoaded(const char* zone);
   extern std::vector<std::string> DB_GetLoadedZones();
   extern void DB_EnumXAssetEntries(XAssetType type, std::function<void(XAssetEntry*)> callback, bool overrides);
-  extern XAssetHeader DB_FindXAssetDefaultHeaderInternal(XAssetType type);
-  extern XAssetEntry* DB_FindXAssetEntry(XAssetType type, const char* name);
 }

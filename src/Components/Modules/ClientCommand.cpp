@@ -18,6 +18,11 @@ namespace Components
   std::unordered_map<std::uintptr_t, ClientCommand::GiveAllSite> ClientCommand::GiveAllSites;
   Game::dvar_t ClientCommand::GiveAllDvar;
 
+  // IW4x-32: upstream PR-463 - the Suicide guard.
+  Dvar::Var ClientCommand::SuicideGuardDvar;
+  std::array<bool, Game::MAX_GENTITIES> ClientCommand::SuicideSkippedEnts;
+  unsigned int ClientCommand::SuicideSkipCount;
+
   ClientCommand::CheatsScopedLock::CheatsScopedLock()
   {
     CheatsEnabled = true;
@@ -32,7 +37,7 @@ namespace Components
   {
     const auto entNum = ent->s.number;
 
-    if (!(*Game::g_cheats)->current.enabled && !CheatsEnabled)
+    if (!Game::dvar_cheats->current.enabled && !CheatsEnabled)
     {
       Logger::Debug("Cheats are disabled!");
       Game::SV_GameSendServerCommand(entNum, Game::SV_CMD_CAN_IGNORE, VA("%c \"GAME_CHEATSNOTENABLED\"", 0x65));
@@ -75,7 +80,7 @@ namespace Components
       return;
     }
 
-    Utils::Hook::Call<void(int)>(0x416790)(clientNum);
+    Utils::Hook::Call<void(int)>(0x140199080)(clientNum);
   }
 
   void ClientCommand::AddCheatCommands()
@@ -322,6 +327,64 @@ namespace Components
     });
   }
 
+  // IW4x-32: upstream PR-463 - the state the stock Suicide leaves behind.
+  //
+  // The engine's PlayerCmd_Suicide (pinned x64 image 0x140197D20, verified with gdec against the
+  // image the tables json pins, and it decompiles line for line like our own "kill" command above)
+  // clears FL_GODMODE | FL_DEMI_GODMODE, zeroes the health and ps.stats[0], and only then calls
+  // player_die - and player_die (0x14019C4C0) answers players whose ps.pm_type is neither 0/1 nor
+  // PM_LASTSTAND before it does anything, so a noclip or ufo player keeps the zeroed health and
+  // never dies: the broken state this returns true for. The flags are checked next to pm_type like
+  // upstream does: pm_type is what player_die itself goes by and it lags behind a flag toggle, so
+  // either one alone leaves a window where the health is zeroed but player_die still ignores the
+  // player.
+  //
+  bool ClientCommand::SuicideSkipped(const Game::gentity_s* ent)
+  {
+    const auto* client = ent->client;
+
+    if ((client->flags & (Game::CF_BIT_NOCLIP | Game::CF_BIT_UFO)) != 0)
+      return true;
+
+    return client->ps.pm_type == Game::PM_NOCLIP || client->ps.pm_type == Game::PM_UFO;
+  }
+
+  // IW4x-32: suicidestat - who sits in that state right now, and which players a guarded Suicide
+  // skipped since the level started. Server-side and console-only, like the dump commands above.
+  //
+  void ClientCommand::SuicideStat()
+  {
+    if (!Dedicated::IsRunning())
+    {
+      Logger::Print("This command needs a running server.\n");
+      return;
+    }
+
+    Logger::Print("suicidestat: guard {}\n", SuicideGuardDvar.get<bool>() ? "on" : "off (stock: Suicide zeroes the health of noclip/ufo players)");
+    Logger::Print("suicidestat: {} Suicide call(s) skipped since the level started\n", SuicideSkipCount);
+
+    auto broken = 0;
+    for (std::size_t i = 0; i < Game::MAX_GENTITIES; ++i)
+    {
+      const auto* ent = &Game::g_entities[i];
+      if (!ent->client || ent->client->sess.connected == Game::CON_DISCONNECTED)
+        continue;
+
+      const auto skipped = SuicideSkippedEnts[i];
+      const auto state = ent->health <= 0 && SuicideSkipped(ent);
+      if (!skipped && !state)
+        continue;
+
+      Logger::Print("suicidestat: ent {} health {} flags {} pm_type {}{}\n", i, ent->health,
+        ent->client->flags, ent->client->ps.pm_type, state ? " - BROKEN: no health, would never die" : "");
+
+      if (state)
+        ++broken;
+    }
+
+    Logger::Print("suicidestat: {} player(s) in the broken state\n", broken);
+  }
+
   void ClientCommand::AddScriptMethods()
   {
     GSC::Script::AddMethod("Noclip", [](const Game::scr_entref_t entref) // gsc: self Noclip();
@@ -339,6 +402,34 @@ namespace Components
       CheatsScopedLock cheatsLock;
       Cmd_UFO_f(ent, nullptr);
     });
+
+    // IW4x-32: upstream PR-463 - don't let Suicide zero the health of a noclip/ufo player. The
+    // engine's PlayerCmd_Suicide zeroes the health before player_die, and player_die ignores
+    // noclip/ufo players (see SuicideSkipped), so a noclip player any trigger_hurt runs Suicide
+    // on ends up with no health yet never dies. Skip those; everyone else falls through to the
+    // stock engine code. The raw call target 0x140197D20 is PlayerCmd_Suicide verified against the
+    // pinned x64 image of x64_engine_tables.json (gdec: flags &= ~3, health = 0, ps.stats[0] = 0,
+    // player_die(..., MOD_SUICIDE, ...) - the same line for line as our "kill" command), and
+    // g_entities, gclient_s::flags and ps.pm_type are exactly the layout that verification read.
+    //
+    // iw4x32_suicide_guard is the off switch (0 = the stock pre-fix behavior). It is on by default,
+    // like the upstream fix itself: the skip needs no client and changes no protocol, userinfo or
+    // checksum, so it cannot keep a stock client out of the server it is on.
+    //
+    GSC::Script::AddMethod("Suicide", [](const Game::scr_entref_t entref) // gsc: self Suicide();
+    {
+      auto* ent = GSC::Script::Scr_GetPlayerEntity(entref);
+
+      if (SuicideGuardDvar.get<bool>() && SuicideSkipped(ent))
+      {
+        SuicideSkippedEnts[entref.entnum] = true;
+        SuicideSkipCount++;
+        Logger::Debug("Suicide skipped for entity {} (noclip/ufo)", ent->s.number);
+        return;
+      }
+
+      Utils::Hook::Call<void(Game::scr_entref_t)>(0x140197D20)(entref);
+    }, false, true);
   }
 
   const char* ClientCommand::EntInfoLine(const int entNum)
@@ -403,16 +494,11 @@ namespace Components
       "Number,Type,Distance,Classname,Code Classname,Model,"
       "Targetname,Target,Script Noteworthy,Script Linkname,Team,ParentNum,Origin,Angles,SentToClients\n");
 
-    for (auto i = 0; i < Game::MAX_GENTITIES; ++i)
+    for (std::size_t i = 0; i < Game::MAX_GENTITIES; ++i)
     {
-      if (&Game::g_entities[i] == nullptr)
-      {
-        continue;
-      }
-
-      const auto* line = EntInfoLine(i);
+      const char* line = EntInfoLine(static_cast<int>(i));
       assert(line);
-      Logger::Print(channel, "%s", line);
+      Logger::Print(channel, "{}", line);
     }
 
     Logger::Print(channel, "(end entity dump)============\n");
@@ -426,7 +512,12 @@ namespace Components
     const auto* fileName = VA("%s%s%s%s", "EntInfo", (*filenameSuffix) ? "_" : "", filenameSuffix, ".csv");
     Logger::Print(Game::CON_CHANNEL_SERVER, "Opening file \"{}\" for writing.\n", fileName);
 
-    auto h = Game::FS_FOpenTextFileWrite(fileName);
+    // On x86 we open the file in the text mode. x64 doesn't seem to have a
+    // text mode open at all (its only writer opens with "wb"), so here the
+    // lines end in LF rather than CRLF. Nothing we know of reads this file
+    // back, so it's probably fine.
+    //
+    Game::fileHandle_t h (Game::FS_FOpenFileWrite(fileName));
     if (!h)
     {
       Logger::PrintError(Game::CON_CHANNEL_SERVER, "Couldn't open file \"{}\" for writing.\n", fileName);
@@ -436,14 +527,9 @@ namespace Components
     Game::FS_Write("Number,Type,Distance,Classname,Code Classname,Model,Targetname,Target,Script Noteworthy,Script Linkname,Team,Paren"
       "tNum,Origin,Angles,SentToClients\n", 147, h);
 
-    for (auto i = 0; i < Game::MAX_GENTITIES; ++i)
+    for (std::size_t i = 0; i < Game::MAX_GENTITIES; ++i)
     {
-      if (&Game::g_entities[i] == nullptr)
-      {
-        continue;
-      }
-
-      const auto* line = EntInfoLine(i);
+      const char* line = EntInfoLine(static_cast<int>(i));
       const auto lineLen = std::strlen(line);
 
       assert(line);
@@ -594,7 +680,7 @@ namespace Components
 
     auto* weapEnt = Game::G_Spawn();
     std::memcpy(weapEnt->r.currentOrigin, ent->r.currentOrigin, sizeof(std::float_t[3]));
-    Game::G_GetItemClassname(static_cast<int>(weaponIndex), weapEnt);
+    G_GetItemClassname(static_cast<int>(weaponIndex), weapEnt);
     Game::G_SpawnItem(weapEnt, static_cast<int>(weaponIndex));
 
     weapEnt->active = 1;
@@ -701,6 +787,21 @@ namespace Components
     }
   }
 
+  // On x86 we call the game's G_GetItemClassname() (0x492630), but x64 has no
+  // copy of it: it is inlined into the weapon drop at 0x14016C2E0, which spawns
+  // an entity of its own. So we do what x86 does here, splitting the item by
+  // our weapon limit since Weapon patches the game to split it that way.
+  //
+  void ClientCommand::G_GetItemClassname(const int item, Game::gentity_s* ent)
+  {
+    char classname[256];
+    Game::Com_sprintf(classname, sizeof(classname), "weapon_%s",
+      Game::BG_GetWeaponName(static_cast<unsigned int>(item % Weapon::WEAPON_LIMIT)));
+
+    Game::G_SetString(&ent->script_classname, classname);
+    Game::G_SetString(&ent->classname, classname);
+  }
+
   bool ClientCommand::HasGiveAll(const Game::playerState_s* ps)
   {
     if (*Game::g_giveAll && (*Game::g_giveAll)->current.enabled)
@@ -727,22 +828,31 @@ namespace Components
 
   void ClientCommand::GiveAll_Hk(std::uintptr_t* frame)
   {
-    const auto itr = GiveAllSites.find(frame[8] - 5);
-    assert(itr != GiveAllSites.end());
+    // The stub's call is where the read used to be, so the return address is
+    // just past that call, 5 bytes in.
+    //
+    const std::unordered_map<std::uintptr_t, GiveAllSite>::const_iterator i (GiveAllSites.find(frame[REG_RETURN] - 5));
+    assert(i != GiveAllSites.end());
 
-    const auto& site = itr->second;
-    const Game::playerState_s* ps = nullptr;
+    const GiveAllSite& site (i->second);
+    const Game::playerState_s* ps (nullptr);
 
     switch (site.source)
     {
-    case GiveAllSource::StackArgument:
-      ps = *reinterpret_cast<Game::playerState_s**>(reinterpret_cast<std::uintptr_t>(frame + 9) + site.location);
-      break;
+    case GiveAllSource::Stack:
+      {
+        // The site's rsp is what it was before the stub's call, that is, just
+        // past the return address the call pushed.
+        //
+        const std::uintptr_t rsp (reinterpret_cast<std::uintptr_t>(frame + REG_RETURN + 1));
+        ps = *reinterpret_cast<Game::playerState_s**>(rsp + site.location);
+        break;
+      }
     case GiveAllSource::PlayerState:
       ps = reinterpret_cast<Game::playerState_s*>(frame[site.location]);
       break;
     case GiveAllSource::Entity:
-      if (const auto* ent = reinterpret_cast<Game::gentity_s*>(frame[site.location]); ent && ent->client)
+      if (const Game::gentity_s* ent = reinterpret_cast<Game::gentity_s*>(frame[site.location]); ent && ent->client)
       {
         ps = &ent->client->ps;
       }
@@ -755,428 +865,124 @@ namespace Components
     frame[site.target] = HasGiveAll(ps) ? reinterpret_cast<std::uintptr_t>(&GiveAllDvar) : reinterpret_cast<std::uintptr_t>(*Game::g_giveAll);
   }
 
-  __declspec(naked) void ClientCommand::GiveAll_Stub()
-  {
-    __asm
-    {
-      pushad
-      push esp
-      call GiveAll_Hk
-      add esp, 4
-      popad
-      ret
-    }
-  }
-
   void ClientCommand::PatchGiveAll()
   {
-    Utils::Hook::Set<std::uint32_t>(0x5E4492, Game::DVAR_CHEAT | Game::DVAR_INTERNAL);
+    // x64 registers g_giveAll read-only, which we don't want, so drop that
+    // flag.
+    //
+    Utils::Hook::Replace32(0x14019EA01, 6, Game::DVAR_ROM | Game::DVAR_CHEAT | Game::DVAR_INTERNAL, Game::DVAR_CHEAT | Game::DVAR_INTERNAL);
 
     GiveAllDvar.name = "g_giveAll";
     GiveAllDvar.type = Game::DVAR_TYPE_BOOL;
     GiveAllDvar.current.enabled = true;
 
-    // The story here is a little involved. So let's first explain what we
-    // are trying to achieve and then how all this machine state business
-    // comes into it.
-    //
-    // The stock game has g_giveAll as a regular global dvar. Weapon code
-    // reads it in a number of places and, if it is enabled, behaves as if
-    // the player has access to every weapon. This is fine for the original
-    // use of the dvar where give-all really is global.
-    //
-    // For our `give all` command we want slightly different semantics. The
-    // command applies to one client, so setting the real g_giveAll dvar
-    // would make every player get the same behavior.
-    //
-    // We could, of course, patch all the weapon code that depends on
-    // g_giveAll and teach each place about GiveAllClients. There are quite
-    // a few such places and most of them already do exactly what we need
-    // once they see a true g_giveAll dvar. So let's leave that code alone
-    // and substitute the dvar pointer that it sees.
-    //
-    // GiveAllDvar is this substitute. It looks like g_giveAll to the engine
-    // and has its boolean value permanently set to true. At each site below
-    // we decide which pointer the original code should see:
-    //
-    //   &GiveAllDvar
-    //
-    // if give-all is enabled for the player involved in the current weapon
-    // operation, or:
-    //
-    //   *Game::g_giveAll
-    //
-    // in every other case.
-    //
-    // Note that this preserves the stock global g_giveAll behavior. If the
-    // real dvar is enabled, HasGiveAll() returns true independently of the
-    // client state and these sites see a true dvar just as they did before.
-    //
-    // Now, the slightly awkward part is figuring out which player a given
-    // g_giveAll read belongs to.
-    //
-    // These reads are spread across different engine functions and there is
-    // no useful convention such as "the player is always in EDI". At one
-    // site we have playerState_s* in ESI. Somewhere else EDI contains
-    // gentity_s*. At another site the pointer we need lives on the stack.
-    // The client prediction paths already have their player in
-    // cgArray->predictedPlayerState.
-    //
-    // So each GiveAllSite records two things we recovered from the
-    // disassembly:
-    //
-    //   1. Where to find the player associated with this g_giveAll read.
-    //
-    //   2. Which register the original instruction used to receive the
-    //      g_giveAll pointer.
-    //
-    // The second part is easy to miss. We are replacing an instruction, so
-    // finding the player and deciding which dvar to use is only part of the
-    // job. When control returns to the engine we have to leave the machine
-    // state in the form that the replaced instruction would have produced,
-    // with the possible substitution of GiveAllDvar for g_giveAll.
-    //
-    // For example, suppose the original instruction was effectively:
-    //
-    //   EAX = g_giveAll;
-    //
-    // Then our hook has to return with EAX containing either
-    // *Game::g_giveAll or &GiveAllDvar. Putting the right pointer in ECX
-    // does us no good since the next instruction expects it in EAX.
-    //
-    // This is what the final REG_* value in every entry describes.
-    //
-    // Take this entry:
-    //
-    //   { 0x43ACD4, 5, GiveAllSource::PlayerState, REG_ESI, REG_EAX }
-    //
-    // Reading it from left to right:
-    //
-    //   0x43ACD4
-    //
-    // is the address of the engine instruction that used to read
-    // g_giveAll.
-    //
-    //   5
-    //
-    // is the size of that instruction in bytes.
-    //
-    //   GiveAllSource::PlayerState
-    //
-    // says that `location` identifies a saved register containing
-    // playerState_s*.
-    //
-    //   REG_ESI
-    //
-    // says that ESI contains playerState_s* at this exact point in the
-    // function.
-    //
-    //   REG_EAX
-    //
-    // says that the original instruction placed the g_giveAll pointer in
-    // EAX.
-    //
-    // Or, written approximately as C++:
-    //
-    //   player = reinterpret_cast<playerState_s*>(ESI);
-    //
-    //   EAX = HasGiveAll(player)
-    //       ? &GiveAllDvar
-    //       : *Game::g_giveAll;
-    //
-    // Of course, we cannot put all of that at 0x43ACD4. We have five bytes
-    // there and we need to preserve the register state around the original
-    // instruction. This is where GiveAll_Stub and PUSHAD come in.
-    //
-    // Each site is replaced with a near CALL to GiveAll_Stub. On x86
-    // this CALL takes five bytes. GiveAll_Stub then does:
-    //
-    //   pushad
-    //   push esp
-    //   call GiveAll_Hk
-    //   add  esp, 4
-    //   popad
-    //   ret
-    //
-    // PUSHAD saves all of the general-purpose registers for us. This gives
-    // GiveAll_Hk() a snapshot of the register state at the point where the
-    // engine reached the patched instruction.
-    //
-    // There is one x86 detail here that is rather easy to get backwards
-    // from the C++ side.
-    //
-    // PUSHAD pushes:
-    //
-    //   EAX
-    //   ECX
-    //   EDX
-    //   EBX
-    //   original ESP
-    //   EBP
-    //   ESI
-    //   EDI
-    //
-    // The stack grows downwards. So once PUSHAD has finished, ESP points at
-    // the last value pushed, EDI. When GiveAll_Hk() receives this ESP as a
-    // uintptr_t array, the layout looks like this:
-    //
-    //   frame[0] = EDI
-    //   frame[1] = ESI
-    //   frame[2] = EBP
-    //   frame[3] = original ESP saved by PUSHAD
-    //   frame[4] = EBX
-    //   frame[5] = EDX
-    //   frame[6] = ECX
-    //   frame[7] = EAX
-    //
-    // Immediately above the PUSHAD frame we have:
-    //
-    //   frame[8] = return address pushed by our hook CALL
-    //
-    // and after that we are back at the stack that existed at the original
-    // patch site:
-    //
-    //   frame[9] = value at [ESP + 0] before our CALL
-    //   ...
-    //
-    // Note that REG_EAX and friends are indices into this PUSHAD frame. They
-    // are not the register encodings used by x86 instructions. REG_EAX, for
-    // example, is the index for frame[7].
-    //
-    // With the current stub we have:
-    //
-    //   REG_EDI -> frame[0]
-    //   REG_ESI -> frame[1]
-    //   REG_EBP -> frame[2]
-    //   REG_ESP -> frame[3]
-    //   REG_EBX -> frame[4]
-    //   REG_EDX -> frame[5]
-    //   REG_ECX -> frame[6]
-    //   REG_EAX -> frame[7]
-    //
-    // This gives us a convenient trick. Changing one of these saved values
-    // changes what POPAD restores later. So if the original instruction
-    // wanted g_giveAll in EAX, GiveAll_Hk() changes frame[REG_EAX]. POPAD
-    // then puts our selected pointer into EAX and the engine carries on as
-    // if the original load had happened there.
-    //
-    // The same PUSHAD frame gives us the source register when the player is
-    // already available in one.
-    //
-    // GiveAllSource::PlayerState means `location` is a REG_* value and the
-    // corresponding register contains playerState_s*. For example:
-    //
-    //   { 0x5D8D22, 5, GiveAllSource::PlayerState, REG_EBX, REG_EAX }
-    //
-    // means EBX contains playerState_s* at 0x5D8D22 and the original
-    // g_giveAll load writes to EAX.
-    //
-    // GiveAllSource::Entity is the same idea except that the source register
-    // contains gentity_s*. For example:
-    //
-    //   { 0x5D8EA0, 5, GiveAllSource::Entity, REG_EDI, REG_EAX }
-    //
-    // means EDI contains gentity_s* at 0x5D8EA0. GiveAll_Hk() follows
-    // ent->client to obtain the corresponding player state and then puts the
-    // selected dvar pointer into the saved EAX slot.
-    //
-    // Note that the register name by itself tells us nothing about the type
-    // of pointer stored there. EDI contains gentity_s* at some of these
-    // sites and playerState_s* at others. This is simply what the surrounding
-    // machine code tells us at each address. So don't infer the source type
-    // from another entry that happens to use the same register.
-    //
-    // Then we have GiveAllSource::StackArgument. For example:
-    //
-    //   { 0x43AC60, 5, GiveAllSource::StackArgument, 4, REG_EAX }
-    //
-    // Here the playerState_s* is at [ESP + 4] as seen at 0x43AC60.
-    //
-    // The `4` deserves a bit of explanation since the StackArgument name can
-    // make this look more abstract than it really is. What GiveAll_Hk()
-    // actually has here is a byte offset from ESP at this exact instruction.
-    //
-    // The function may have adjusted ESP in its prologue, reserved stack
-    // space, pushed some temporary value, and so on before reaching this
-    // point. So the useful fact for us is simply that, at 0x43AC60, the
-    // pointer is at [ESP + 4].
-    //
-    // GiveAll_Hk() gets back to that stack using frame + 9. Recall that
-    // frame[8] is our CALL return address. Thus frame[9] corresponds to the
-    // original [ESP + 0], and an offset of 4 refers to the DWORD at the
-    // original [ESP + 4].
-    //
-    // In other words, the StackArgument case does approximately:
-    //
-    //   player = *reinterpret_cast<playerState_s**>(
-    //       original_esp + site.location);
-    //
-    // And so:
-    //
-    //   { 0x496B0D, 5, GiveAllSource::StackArgument, 8, REG_EAX }
-    //
-    // means that the playerState_s* is at [ESP + 8] at 0x496B0D.
-    //
-    // Note that these offsets belong to the individual instruction sites.
-    // A `4` here should not be read as some universal first-argument marker.
-    // If the surrounding machine code changes, then the stack offset may
-    // change with it.
-    //
-    // GiveAllSource::PredictedPlayerState is the easy case:
-    //
-    //   { 0x59EF21, 5, GiveAllSource::PredictedPlayerState, 0, REG_EAX }
-    //
-    // This code is operating on the local predicted player, so we just use:
-    //
-    //   &Game::cgArray->predictedPlayerState
-    //
-    // directly.
-    //
-    // The `0` is unused for this source. It is present since GiveAllSite has
-    // one `location` field shared by all of the source kinds. REG_EAX still
-    // matters since the original instruction expects the dvar pointer there.
-    //
-    // Now for the instruction size.
-    //
-    // Most entries have size 5, which means our five-byte CALL replaces the
-    // complete instruction exactly. A few entries have size 6:
-    //
-    //   { 0x59ECD0, 6, GiveAllSource::PredictedPlayerState, 0, REG_ECX }
-    //
-    // Here the original instruction occupied six bytes. The CALL is still
-    // five bytes, so PatchGiveAll() replaces the byte left over with a NOP.
-    // After the stub returns we execute that NOP and then continue after the
-    // original six-byte instruction.
-    //
-    // Note that we really do need to replace the complete instruction. The
-    // sixth byte is part of the old instruction and has no useful meaning
-    // once its first five bytes have become a CALL.
-    //
-    // There is a related little detail in GiveAll_Hk():
-    //
-    //   frame[8] - 5
-    //
-    // is how we recover the address of the current GiveAllSite.
-    //
-    // The `5` here is the size of our CALL, not `site.size`. frame[8] is the
-    // return address pushed by that CALL, so subtracting five gets us back
-    // to its first byte.
-    //
-    // For example, with the six-byte site at 0x59ECD0:
-    //
-    //   CALL occupies 0x59ECD0..0x59ECD4
-    //   return address is 0x59ECD5
-    //   NOP occupies 0x59ECD5
-    //   engine continues at 0x59ECD6
-    //
-    // And so:
-    //
-    //   0x59ECD5 - 5 == 0x59ECD0
-    //
-    // This is why `site.size` is used when installing the patch but not when
-    // looking up the site in GiveAll_Hk().
-    //
-    // There is another subtle point here. GiveAll_Hk() is changing the saved
-    // register frame. The compiler can use the registers as it
-    // sees fit inside the C++ function. POPAD is what copies our modified
-    // saved state back into the registers visible to the game.
-    //
-    // So take this entry:
-    //
-    //   { 0x5DC4F7, 6, GiveAllSource::Entity, REG_EDI, REG_EBX }
-    //
-    // It says:
-    //
-    //   * At 0x5DC4F7, EDI contains gentity_s*.
-    //
-    //   * The instruction being replaced is six bytes long.
-    //
-    //   * The original instruction produces the g_giveAll pointer in EBX.
-    //
-    // GiveAll_Hk() gets the entity from frame[REG_EDI], finds the
-    // corresponding player state, decides which dvar applies, and replaces
-    // frame[REG_EBX] with that pointer. POPAD restores it into EBX. RET then
-    // returns to the NOP at 0x5DC4FC, after which execution continues at
-    // 0x5DC4FD.
-    //
-    //
-    // Finally, the useful invariant to keep in mind is this: from the game's point
-    // of view, the hook should look like the original g_giveAll load. All
-    // saved registers we do not touch come back as they were. The register
-    // that originally received g_giveAll still receives a dvar pointer. For
-    // a client with give-all enabled that pointer happens to be GiveAllDvar.
-    //
-    // With that in mind the entries below can be read fairly mechanically:
-    //
-    //   { ..., GiveAllSource::PlayerState, REG_ESI, REG_EAX }
-    //
-    //     The player state is in ESI and the selected dvar goes in EAX.
-    //
-    //   { ..., GiveAllSource::Entity, REG_EDI, REG_EBX }
-    //
-    //     The entity is in EDI and the selected dvar goes in EBX.
-    //
-    //   { ..., GiveAllSource::StackArgument, 4, REG_EAX }
-    //
-    //     The player state is at [ESP + 4] and the selected dvar goes in
-    //     EAX.
-    //
-    //   { ..., GiveAllSource::PredictedPlayerState, 0, REG_ECX }
-    //
-    //     Use the local predicted player state and put the selected dvar in
-    //     ECX.
+    // This one takes a bit of explaining, so let's start with what we are
+    // after and get to the machine state after that.
+    //
+    // In the stock game g_giveAll is a global dvar. The weapon code reads it
+    // in a number of places and, if it's enabled, behaves as if the player
+    // has every weapon. On x64 most of these reads are in the inlined lookup
+    // of a weapon's slot, which then answers with the last slot instead of
+    // going through the player's weapons.
+    //
+    // Our give all command, however, is per client, and setting the real dvar
+    // would hand it to everyone. We could teach each of those places about
+    // GiveAllClients, but there are quite a few of them and they already do
+    // exactly what we want once they see an enabled dvar. So what we do
+    // instead is substitute the pointer each read gets: GiveAllDvar (which
+    // looks like g_giveAll and is always enabled) if the player involved has
+    // give all, and the real g_giveAll otherwise. Note that this keeps the
+    // stock behavior intact, since HasGiveAll() is true for everyone while the
+    // real dvar is enabled.
+    //
+    // As for the mechanics, on x64 every read is a 7-byte
+    // 'mov reg, cs:g_giveAll', which we replace with a call to the stub and
+    // two nops. The stub saves the flags and the general purpose registers
+    // as a frame and calls GiveAll_Hk(), which finds the player and stores
+    // the pointer into the frame slot of the register the mov would have
+    // loaded. Once the stub restores everything, the next instruction sees
+    // what the mov would have left, only possibly with our dvar.
+    //
+    // The awkward part is finding the player, since there is no convention as
+    // to where it is at any given read. So each entry records that, which we
+    // worked out from the disassembly by following the register that the
+    // lookup then walks (the player state's weapon list at 0x220):
+    //
+    //   PlayerState           a register holds the playerState_s*
+    //   Entity                a register holds the gentity_s*
+    //   Stack                 a slot at this offset from the site's rsp holds
+    //                         the playerState_s*
+    //   PredictedPlayerState  the cgame's predicted player state
+    //
+    // Note also that a few reads are hoisted out of loops over one entity's
+    // weapons and then repeated after the calls inside them. Each such copy
+    // gets its own entry.
     //
     const GiveAllSite sites[] =
     {
-      { 0x43AC60, 5, GiveAllSource::StackArgument,                4,           REG_EAX },
-      { 0x43ACD4, 5, GiveAllSource::PlayerState,                REG_ESI, REG_EAX },
-      { 0x48BB80, 5, GiveAllSource::PredictedPlayerState, 0,           REG_EAX },
-      { 0x496B0D, 5, GiveAllSource::StackArgument,                8,           REG_EAX },
-      { 0x4AB530, 5, GiveAllSource::StackArgument,                4,           REG_EAX },
-      { 0x4B38B0, 5, GiveAllSource::StackArgument,                4,           REG_EAX },
-      { 0x4BB33A, 5, GiveAllSource::StackArgument,                4,           REG_EAX },
-      { 0x4D8BA0, 5, GiveAllSource::StackArgument,                4,           REG_EAX },
-      { 0x4E1493, 5, GiveAllSource::PlayerState,                  REG_EDI, REG_EAX },
-      { 0x4E79E0, 5, GiveAllSource::StackArgument,                4,           REG_EAX },
-      { 0x4FD1D7, 5, GiveAllSource::PlayerState,                  REG_EDI, REG_EAX },
-      { 0x5763C0, 5, GiveAllSource::PlayerState,                  REG_EDI, REG_EAX },
-      { 0x576406, 5, GiveAllSource::PlayerState,                  REG_EDI, REG_EAX },
-      { 0x59ECD0, 6, GiveAllSource::PredictedPlayerState, 0,           REG_ECX },
-      { 0x59EF21, 5, GiveAllSource::PredictedPlayerState, 0,           REG_EAX },
-      { 0x5A18D1, 5, GiveAllSource::StackArgument,                8,           REG_EAX },
-      { 0x5D8D22, 5, GiveAllSource::PlayerState,                  REG_EBX, REG_EAX },
-      { 0x5D8EA0, 5, GiveAllSource::Entity,                           REG_EDI, REG_EAX },
-      { 0x5D8F7F, 5, GiveAllSource::PlayerState,                  REG_EBX, REG_EAX },
-      { 0x5D97CA, 5, GiveAllSource::Entity,                           REG_EBX, REG_EAX },
-      { 0x5D991E, 5, GiveAllSource::Entity,                           REG_ESI, REG_EAX },
-      { 0x5D99E5, 5, GiveAllSource::Entity,                           REG_EDI, REG_EAX },
-      { 0x5D9AAC, 5, GiveAllSource::PlayerState,                  REG_EBX, REG_EAX },
-      { 0x5D9B8D, 5, GiveAllSource::Entity,                           REG_ESI, REG_EAX },
-      { 0x5D9CA8, 5, GiveAllSource::Entity,                           REG_EDI, REG_EAX },
-      { 0x5DC4F7, 6, GiveAllSource::Entity,                           REG_EDI, REG_EBX },
-      { 0x5DC567, 6, GiveAllSource::Entity,                           REG_EDI, REG_EBX },
-      { 0x5DC5E7, 6, GiveAllSource::Entity,                           REG_EBX, REG_EDI },
-      { 0x5DC669, 6, GiveAllSource::Entity,                           REG_EBX, REG_EDI },
-      { 0x5DC7A4, 6, GiveAllSource::Entity,                           REG_EBP, REG_EDI },
-      { 0x5DC832, 6, GiveAllSource::Entity,                           REG_EBP, REG_EDI },
-      { 0x5E26E0, 5, GiveAllSource::Entity,                           REG_EBP, REG_EAX },
-      { 0x5E2C9F, 5, GiveAllSource::Entity,                           REG_EBX, REG_EAX },
-      { 0x5FED1A, 5, GiveAllSource::PlayerState,                  REG_EDI, REG_EAX },
-      { 0x5FEE80, 5, GiveAllSource::PlayerState,                  REG_ESI, REG_EAX },
+      { 0x14008AB80, GiveAllSource::PlayerState,          REG_RCX, REG_RAX },
+      { 0x1400965FA, GiveAllSource::PlayerState,          REG_RCX, REG_RAX },
+      { 0x14009666A, GiveAllSource::PlayerState,          REG_RCX, REG_RAX },
+      { 0x14009850D, GiveAllSource::PlayerState,          REG_RSI, REG_RCX },
+      { 0x140099D25, GiveAllSource::PlayerState,          REG_RDI, REG_RAX },
+      { 0x140099E39, GiveAllSource::PlayerState,          REG_RDI, REG_RAX },
+      { 0x14009AB6A, GiveAllSource::PlayerState,          REG_RCX, REG_RAX },
+      { 0x14009B742, GiveAllSource::PlayerState,          REG_R13, REG_RAX },
+      { 0x14009BC4E, GiveAllSource::PlayerState,          REG_R14, REG_RAX },
+      { 0x14009D3C7, GiveAllSource::PlayerState,          REG_R14, REG_RAX },
+      { 0x14009D4EA, GiveAllSource::PlayerState,          REG_RCX, REG_RAX },
+      { 0x14009D76A, GiveAllSource::PlayerState,          REG_RCX, REG_RAX },
+      { 0x14009D95F, GiveAllSource::PlayerState,          REG_RCX, REG_RAX },
+      { 0x14009D9D5, GiveAllSource::PlayerState,          REG_RBX, REG_RAX },
+      { 0x14009DA9D, GiveAllSource::PlayerState,          REG_RSI, REG_RAX },
+      { 0x14009DB5D, GiveAllSource::PlayerState,          REG_RSI, REG_RAX },
+      { 0x14009DDB3, GiveAllSource::PlayerState,          REG_RDI, REG_RAX },
+      { 0x14009E290, GiveAllSource::PlayerState,          REG_RCX, REG_RAX },
+      { 0x14009E5A0, GiveAllSource::PlayerState,          REG_RCX, REG_RAX },
+      { 0x1400B8E45, GiveAllSource::PredictedPlayerState, 0,       REG_R8  },
+      { 0x1400B8EB2, GiveAllSource::PredictedPlayerState, 0,       REG_R8  },
+      { 0x1400C0010, GiveAllSource::PlayerState,          REG_RCX, REG_RAX },
+      { 0x1400C0612, GiveAllSource::PlayerState,          REG_RSI, REG_RAX },
+      { 0x1400C1041, GiveAllSource::PlayerState,          REG_RSI, REG_RAX },
+      { 0x1400C1107, GiveAllSource::PlayerState,          REG_RSI, REG_RAX },
+      { 0x1400C541E, GiveAllSource::PredictedPlayerState, 0,       REG_RAX },
+      { 0x1400C82C9, GiveAllSource::PlayerState,          REG_R14, REG_RAX },
+      { 0x1400C8397, GiveAllSource::PlayerState,          REG_R14, REG_RAX },
+      { 0x1400C8431, GiveAllSource::PlayerState,          REG_R14, REG_RAX },
+      { 0x1400C93E6, GiveAllSource::PredictedPlayerState, 0,       REG_RAX },
+      { 0x1400CB4A3, GiveAllSource::PlayerState,          REG_RCX, REG_RAX },
+      { 0x1400DDD2C, GiveAllSource::PlayerState,          REG_RDI, REG_RAX },
+      { 0x1400E33CB, GiveAllSource::PredictedPlayerState, 0,       REG_RAX },
+      { 0x14016711E, GiveAllSource::Entity,               REG_RDI, REG_R8  },
+      { 0x1401671A0, GiveAllSource::Entity,               REG_RDI, REG_R8  },
+      { 0x1401672D4, GiveAllSource::Entity,               REG_RBP, REG_R8  },
+      { 0x14016735F, GiveAllSource::Entity,               REG_RBP, REG_R8  },
+      { 0x140168125, GiveAllSource::Entity,               REG_RDI, REG_R8  },
+      { 0x1401681AC, GiveAllSource::Entity,               REG_RDI, REG_R8  },
+      { 0x140168314, GiveAllSource::Stack,                0x98,    REG_RAX },
+      { 0x14016843F, GiveAllSource::Stack,                0x98,    REG_RAX },
+      { 0x1401685CA, GiveAllSource::Entity,               REG_RSI, REG_RAX },
+      { 0x14016BF7F, GiveAllSource::PlayerState,          REG_R12, REG_RCX },
+      { 0x14016E197, GiveAllSource::Entity,               REG_R14, REG_RAX },
+      { 0x14016EDA3, GiveAllSource::PlayerState,          REG_R12, REG_R8  },
+      { 0x14016EEBB, GiveAllSource::PlayerState,          REG_R12, REG_R8  },
+      { 0x140187680, GiveAllSource::PlayerState,          REG_RCX, REG_RAX },
+      { 0x14018862C, GiveAllSource::PlayerState,          REG_RDI, REG_RAX },
+      { 0x14019734E, GiveAllSource::Entity,               REG_RBP, REG_RAX },
+      { 0x1401973B5, GiveAllSource::PlayerState,          REG_R14, REG_RAX },
     };
 
-    for (const auto& site : sites)
+    for (const GiveAllSite& site : sites)
     {
       GiveAllSites[site.address] = site;
-      Utils::Hook(site.address, GiveAll_Stub, HOOK_CALL).install()->quick();
-
-      if (site.size > 5)
-      {
-        Utils::Hook::Nop(site.address + 5, site.size - 5);
-      }
+      Utils::Hook(site.address, ClientCommand_GiveAll_Stub, HOOK_CALL).install()->quick();
+      Utils::Hook::Nop(site.address + 5, 2);
     }
 
-    for (const auto address : { 0x43574B, 0x4E14FE, 0x4F76BF, 0x5D9AE2, 0x5DB41E, 0x5E2C13 })
+    // These are the same six callers of BG_GetAmmoPlayerMax() that we hook on
+    // x86, which x64 luckily didn't inline.
+    //
+    for (const std::uintptr_t address : { 0x1400DAC0A, 0x1400DACA9, 0x140164995, 0x14016604A, 0x14016BE86, 0x14016D907 })
     {
       Utils::Hook(address, BG_GetAmmoPlayerMax_Hk, HOOK_CALL).install()->quick();
     }
@@ -1222,7 +1028,7 @@ namespace Components
 
   int ClientCommand::BG_GetAmmoPlayerMax_Hk(Game::playerState_s* ps, const unsigned int weaponIndex, const unsigned int weaponIndexToSkip)
   {
-    const auto result = Utils::Hook::Call<int(Game::playerState_s*, unsigned int, unsigned int)>(0x4A5560)(ps, weaponIndex, weaponIndexToSkip);
+    const int result = Utils::Hook::Call<int(Game::playerState_s*, unsigned int, unsigned int)>(0x14009B3C0)(ps, weaponIndex, weaponIndexToSkip);
 
     if (result || !HasGiveAll(ps) || weaponIndex == weaponIndexToSkip)
       return result;
@@ -1321,12 +1127,28 @@ namespace Components
     AssertOffset(Game::playerState_s, stats, 0x150);
 
     // Hook call to ClientCommand in SV_ExecuteClientCommand so we may add custom commands
-    Utils::Hook(0x6259FA, ClientCommandStub, HOOK_CALL).install()->quick();
+    Utils::Hook(0x140235672, ClientCommandStub, HOOK_CALL).install()->quick();
 
     CheatsEnabled = false;
 
     PatchGiveAll();
     AddCheatCommands();
+
+    // IW4x-32: the Suicide guard (upstream PR-463) and its report command. The dvar lands on
+    // OnDvarInit - the dvar system is not initialised yet here (the same note as in HookMap).
+    SuicideSkippedEnts.fill(false);
+    SuicideSkipCount = 0;
+    Events::OnDvarInit([]
+    {
+      SuicideGuardDvar = Dvar::Register<bool>("iw4x32_suicide_guard", true, Game::DVAR_NONE,
+        "0 = stock: Suicide zeroes the health of noclip/ufo players instead of skipping them");
+    });
+    Events::OnVMShutdown([]
+    {
+      SuicideSkippedEnts.fill(false);
+      SuicideSkipCount = 0;
+    });
+    Command::Add("suicidestat", SuicideStat); // console-only, like snapstat and buildstat
 
     if (Dedicated::IsEnabled())
     {
@@ -1339,4 +1161,9 @@ namespace Components
     AddDevelopmentCommands();
 #endif
   }
+}
+
+void ClientCommand_GiveAll_Hk(std::uintptr_t* frame)
+{
+  Components::ClientCommand::GiveAll_Hk(frame);
 }

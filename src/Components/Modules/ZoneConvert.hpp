@@ -9,5 +9,43 @@ namespace Components
 
     static std::string
     SearchPath (std::string_view group);
+
+    // Bring the user fastfile's x64 copy up to date, converting the fastfile
+    // if it is in the x86 layout. A user fastfile is one that a mod brings
+    // (mods/<name>/mod.ff), and so are a user map's two. Return nullopt if
+    // IW4 can then read the fastfile, be it from the copy, be it as it is.
+    // Otherwise, return what went wrong.
+    //
+    // Note that a conversion takes a few seconds, and the caller waits for
+    // it.
+    //
+    static std::optional<std::string>
+    UpdateUserZone (const std::filesystem::path& file);
+
+    // Return the directory that holds the fastfile's current x64 copy, with
+    // the trailing backslash that IW4 puts the file name after. Return nullopt
+    // if there is no current copy. Note that this only looks at the file
+    // times, so it's cheap enough to call wherever IW4 looks for a zone.
+    //
+    static std::optional<std::string>
+    UserZoneSearchPath (const std::filesystem::path& file);
+
+    // The "ffstat" command: what the conversion above decided, read back from
+    // a running game. Without an argument it gives the revision the copies
+    // under converted_root were made with and one line per group - how many
+    // fastfiles it found there and how many of each reason it left alone. With
+    // a name it says where that fastfile stands, place by place, in the order
+    // the game reads it, and what each copy is.
+    //
+    // This is a read-only report: the walk itself logs what it did and never
+    // what it refused, and "why does the game read the old copy" is a question
+    // about the refusals.
+    //
+    static void Stat (const Command::Params* params);
+
+  private:
+    // iw4x32_ffstat_all: the long form, one line per fastfile. Off.
+    //
+    static Dvar::Var IW4x32FfStatAll;
   };
 }

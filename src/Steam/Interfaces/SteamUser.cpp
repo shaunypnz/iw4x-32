@@ -2,25 +2,21 @@
 
 #include "Components/Modules/Auth.hpp"
 
-STEAM_IGNORE_WARNINGS_START
-
 namespace Steam
 {
   int User::GetHSteamUser()
   {
-    return NULL;
+    return 0;
   }
 
-  bool User::LoggedOn()
+  bool User::BLoggedOn()
   {
     return true;
   }
 
-  SteamID User::GetSteamID()
+  SteamID* User::GetSteamID(SteamID* result)
   {
     static unsigned __int64 idBits = 0;
-
-    SteamID id;
 
     if (!idBits)
     {
@@ -34,24 +30,24 @@ namespace Steam
       }
     }
 
-    id.bits = idBits;
-    return id;
+    result->bits = idBits;
+    return result;
   }
 
-  int User::InitiateGameConnection(void *pAuthBlob, int cbMaxAuthBlob, SteamID steamIDGameServer, unsigned int unIPServer, unsigned short usPortServer, bool bSecure)
+  int User::InitiateGameConnection(void* /*pAuthBlob*/, int /*cbMaxAuthBlob*/, SteamID /*steamIDGameServer*/, unsigned int /*unIPServer*/, unsigned short /*usPortServer*/, bool /*bSecure*/)
   {
     return 0;
   }
 
-  void User::TerminateGameConnection(unsigned int unIPServer, unsigned short usPortServer)
+  void User::TerminateGameConnection(unsigned int /*unIPServer*/, unsigned short /*usPortServer*/)
   {
   }
 
-  void User::TrackAppUsageEvent(SteamID gameID, int eAppUsageEvent, const char *pchExtraInfo)
+  void User::TrackAppUsageEvent(SteamID /*gameID*/, int /*eAppUsageEvent*/, const char* /*pchExtraInfo*/)
   {
   }
 
-  bool User::GetUserDataFolder(char *pchBuffer, int cubBuffer)
+  bool User::GetUserDataFolder(char* /*pchBuffer*/, int /*cubBuffer*/)
   {
     return false;
   }
@@ -64,38 +60,103 @@ namespace Steam
   {
   }
 
-  int User::GetCompressedVoice(void *pDestBuffer, unsigned int cbDestBufferSize, unsigned int *nBytesWritten)
+  int User::GetAvailableVoice(unsigned int* pcbCompressed, unsigned int* pcbUncompressed, unsigned int /*nUncompressedVoiceDesiredSampleRate*/)
+  {
+    if (pcbCompressed)
+    {
+      *pcbCompressed = 0;
+    }
+
+    if (pcbUncompressed)
+    {
+      *pcbUncompressed = 0;
+    }
+
+    return 0;
+  }
+
+  int User::GetVoice(bool /*bWantCompressed*/, void* /*pDestBuffer*/, unsigned int /*cbDestBufferSize*/, unsigned int* nBytesWritten, bool /*bWantUncompressed*/, void* /*pUncompressedDestBuffer*/, unsigned int /*cbUncompressedDestBufferSize*/, unsigned int* nUncompressBytesWritten, unsigned int /*nUncompressedVoiceDesiredSampleRate*/)
+  {
+    if (nBytesWritten)
+    {
+      *nBytesWritten = 0;
+    }
+
+    if (nUncompressBytesWritten)
+    {
+      *nUncompressBytesWritten = 0;
+    }
+
+    return 0;
+  }
+
+  int User::DecompressVoice(const void* /*pCompressed*/, unsigned int /*cbCompressed*/, void* /*pDestBuffer*/, unsigned int /*cbDestBufferSize*/, unsigned int* /*nBytesWritten*/, unsigned int /*nDesiredSampleRate*/)
   {
     return 0;
   }
 
-  int User::DecompressVoice(void *pCompressed, unsigned int cbCompressed, void *pDestBuffer, unsigned int cbDestBufferSize, unsigned int *nBytesWritten)
+  unsigned int User::GetVoiceOptimalSampleRate()
   {
     return 0;
   }
 
-  unsigned int User::GetAuthSessionTicket(void *pTicket, int cbMaxTicket, unsigned int *pcbTicket)
+  unsigned int User::GetAuthSessionTicket(void* /*pTicket*/, int /*cbMaxTicket*/, unsigned int* /*pcbTicket*/)
   {
     return 0;
   }
 
-  int User::BeginAuthSession(const void *pAuthTicket, int cbAuthTicket, SteamID steamID)
+  int User::BeginAuthSession(const void* /*pAuthTicket*/, int /*cbAuthTicket*/, SteamID /*steamID*/)
   {
     return 0;
   }
 
-  void User::EndAuthSession(SteamID steamID)
+  void User::EndAuthSession(SteamID /*steamID*/)
   {
   }
 
-  void User::CancelAuthTicket(unsigned int hAuthTicket)
+  void User::CancelAuthTicket(unsigned int /*hAuthTicket*/)
   {
   }
 
-  unsigned int User::UserHasLicenseForApp(SteamID steamID, unsigned int appID)
+  unsigned int User::UserHasLicenseForApp(SteamID /*steamID*/, unsigned int /*appID*/)
   {
     return 0;
+  }
+
+  bool User::BIsBehindNAT()
+  {
+    return false;
+  }
+
+  void User::AdvertiseGame(SteamID /*steamIDGameServer*/, unsigned int /*unIPServer*/, unsigned short /*usPortServer*/)
+  {
+  }
+
+  uint64_t User::RequestEncryptedAppTicket(void* /*pDataToInclude*/, int /*cbDataToInclude*/)
+  {
+    return 0;
+  }
+
+  bool User::GetEncryptedAppTicket(void* /*pTicket*/, int /*cbMaxTicket*/, unsigned int* /*pcbTicket*/)
+  {
+    return false;
+  }
+
+  void User::LogOn(bool /*bInteractive*/)
+  {
+  }
+
+  void User::LogOnAndLinkSteamAccountToPSN(bool /*bInteractive*/, const char* /*pchUserName*/, const char* /*pchPassword*/)
+  {
+  }
+
+  void User::LogOnAndCreateNewSteamAccountIfNeeded(bool /*bInteractive*/)
+  {
+  }
+
+  SteamID* User::GetConsoleSteamID(SteamID* result)
+  {
+    *result = {};
+    return result;
   }
 }
-
-STEAM_IGNORE_WARNINGS_END

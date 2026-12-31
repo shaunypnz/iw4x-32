@@ -4,12 +4,14 @@ on:
   push:
     branches:
       - "main"
-      - "iw4x-32"  # IW4x-32: our fork's branch
   pull_request:
 
 concurrency:
   group: ${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -32,9 +34,6 @@ jobs:
       - name: Add msbuild to PATH
         uses: microsoft/setup-msbuild@v2
 
-      - name: Install pinned Vulkan headers (verified public dependency)
-        run: python iw4x32/tools/fetch_vulkan_headers.py
-
       - name: Generate project files
         run: tools/premake5 vs2022
 
@@ -42,16 +41,76 @@ jobs:
         uses: ammaraskar/msvc-problem-matcher@master
 
       - name: Build ${{matrix.configuration}} binaries
-        run: msbuild /m /v:minimal /p:Configuration=${{matrix.configuration}} /p:Platform=Win32 build/iw4x.sln
+        run: msbuild /m /v:minimal /p:Configuration=${{matrix.configuration}} /p:Platform=x64 build/iw4x.sln
 
       - name: Upload ${{matrix.configuration}} binaries
         uses: actions/upload-artifact@v4
         with:
           name: ${{matrix.configuration}} binaries
           path: |
-            build/bin/Win32/${{matrix.configuration}}/iw4x.dll
-            build/bin/Win32/${{matrix.configuration}}/iw4x.pdb
-            build/bin/Win32/${{matrix.configuration}}/sentry-crash.exe
-            build/bin/Win32/${{matrix.configuration}}/sentry-crash.pdb
-            build/bin/Win32/${{matrix.configuration}}/sentry-wer.dll
-            build/bin/Win32/${{matrix.configuration}}/sentry-wer.pdb
+            build/bin/x64/${{matrix.configuration}}/iw4x.dll
+            build/bin/x64/${{matrix.configuration}}/iw4x.pdb
+            build/bin/x64/${{matrix.configuration}}/sentry-crash.exe
+            build/bin/x64/${{matrix.configuration}}/sentry-crash.pdb
+            build/bin/x64/${{matrix.configuration}}/sentry-wer.dll
+            build/bin/x64/${{matrix.configuration}}/sentry-wer.pdb
+
+  build-mingw:
+    name: Build MinGW ${{ matrix.configuration }} binaries
+    runs-on: ubuntu-24.04
+    container: fedora:44
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      matrix:
+        include:
+          - configuration: Debug
+            make_config: debug_x64
+          - configuration: Release
+            make_config: release_x64
+    steps:
+      - name: Install build dependencies
+        run: |
+          dnf install -y git libuuid make \
+            mingw64-binutils mingw64-gcc-c++ mingw64-winpthreads-static
+
+      - name: Check out files
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build MinGW binaries
+        env:
+          MAKE_CONFIG: ${{ matrix.make_config }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          tools/linux/premake5 --mingw gmake
+          make -C build/mingw -j"$(nproc)" config="$MAKE_CONFIG"
+
+      - name: Upload MinGW binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: MinGW ${{ matrix.configuration }} binaries
+          if-no-files-found: error
+          path: |
+            build/mingw/bin/x64/${{ matrix.configuration }}/iw4x.dll
+            build/mingw/bin/x64/${{ matrix.configuration }}/sentry-crash.exe
+            build/mingw/bin/x64/${{ matrix.configuration }}/sentry-wer.dll
+
+  publish:
+    name: Publish to the CDN
+    if: github.event_name == 'push'
+    needs: build
+    concurrency:
+      group: cdn-client-devel
+      cancel-in-progress: false
+    uses: ./.github/workflows/cdn-publish.yml
+    with:
+      artifact: Release binaries
+      build: ${{ github.sha }}
+      channel: devel
+    secrets:
+      CDN_SSH_KEY: ${{ secrets.CDN_SSH_KEY }}

@@ -1,5 +1,18 @@
 #pragma once
 
+extern "C"
+{
+  extern int Maps_RotateConnectionState;
+
+  void Maps_GetWorldDataStub();
+  void Maps_SetConnectedStub();
+  void Maps_RequestStatsStub();
+  void Maps_RotateCheckStub();
+
+  Game::G_GlassData* Maps_GetWorldData();
+  int Maps_TriggerReconnectForMap(Game::msg_t* msg, const char* mapname);
+}
+
 namespace Components
 {
   class Maps : public Component
@@ -16,11 +29,11 @@ namespace Components
         Maps::ForceRefreshArenas();
       }
 
-      ~UserMapContainer()
-      {
-        this->freeIwd();
-        this->clear();
-      }
+      // Note that there is no destructor that frees the iwd. Our user map is
+      // static and so is destroyed after IW4's C runtime has shut down, when
+      // we can no longer call IW4. So call freeIwd() and clear() explicitly
+      // when unloading a map.
+      //
 
       unsigned int getHash() { return this->hash; }
       std::string getName() { return this->mapname; }
@@ -78,6 +91,9 @@ namespace Components
     static std::unordered_map<std::string, std::string> ParseCustomMapArena(const std::string& singleMapArena);
 
   private:
+    friend Game::G_GlassData* (::Maps_GetWorldData)();
+    friend int (::Maps_TriggerReconnectForMap)(Game::msg_t* msg, const char* mapname);
+
     class DLC
     {
     public:
@@ -100,9 +116,10 @@ namespace Components
     static std::vector<std::pair<std::string, std::string>> DependencyList;
     static std::vector<std::string> CurrentDependencies;
     static std::vector<std::string> FoundCustomMaps;
-    static int RotateConnectionState;
 
     static Dvar::Var RListSModels;
+    // IW4x-32: log what the .ents override did on map load, off by default
+    static Dvar::Var IW4x32EntsLog;
 
     static void ForceRefreshArenas();
 
@@ -117,7 +134,6 @@ namespace Components
     static int IgnoreEntityStub(const char* entity);
 
     static Game::G_GlassData* GetWorldData();
-    static void GetWorldDataStub();
 
     static void LoadRawSun();
 
@@ -125,13 +141,29 @@ namespace Components
     static void UpdateDlcStatus();
 
     static void PrepareUsermap(const char* mapname);
-    static void SpawnServerStub();
-    static void LoadMapLoadscreenStub();
+
+    static void (*SV_SpawnServer_Original)(const char* server, int mapIsPreloaded, int savegame, int devmap, int migrate);
+    static void SV_SpawnServer_Hk(const char* server, int mapIsPreloaded, int savegame, int devmap, int migrate);
+    static void LoadMapLoadscreenStub(Game::XZoneInfo* zoneInfo, unsigned int zoneCount, int sync);
+    static void SV_SpawnServer_SetCheats();
+
+    // gsc: map (<map>[, <savepersist>])
+    //
+    // Queue the map command for the map, the same as x86. This is x86's
+    // builtin, which x64 compiles out along with the command (see the
+    // constructor).
+    //
+    static void
+    GScr_Map ();
+
+    // Return Game::SV_MapExists() as an int. This replaces x64's
+    // SV_MapExists(), which doesn't know about the user maps (see
+    // Game::SV_MapExists()).
+    //
+    static int
+    SV_MapExists_Hk (const char* map);
 
     static int TriggerReconnectForMap(Game::msg_t* msg, const char* mapname);
-    static void RotateCheckStub();
-    static void SetConnectedStub();
-    static void RequestStatsStub();
     static void DownloadsComplete(int localClientNum);
     static void StartMatch(void* party, int localControllerIndex);
     static void LoadNewMapCommand(char* buffer, size_t size, const char* format, const char* mapname, const char* gametype);
@@ -139,9 +171,9 @@ namespace Components
     static const char* LoadArenaFileStub(const char* name, char* buffer, int size);
 
     static void HideModel();
-    static void HideModelStub();
+    static void HideModelStub(void* viewInfo);
 
-    static void G_SpawnTurretHook(Game::gentity_s* ent, int unk, int unk2);
+    static void G_SpawnTurretHook(Game::gentity_s* ent, const char* weaponName, int unk);
     static bool SV_SetTriggerModelHook(Game::gentity_s* ent);
     static unsigned short CM_TriggerModelBounds_Hk(unsigned int brushModelPointer, Game::Bounds* bounds);
 

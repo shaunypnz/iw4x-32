@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """next_version.py - the version the next IW4x-32 release gets, and the one place the version format is decided.
-Owner's rules: releases go v2.1, v2.2, v2.3, ... - the major stays 2, the minor counts up by one (v2.9 -> v2.10,
-never v3.0) (2026-10-16); from v2.6 on the version names the official IW4x release the kit is built for:
+Owner's rules: the minor counts up by one (v2.9 -> v2.10, never v3.0 by arithmetic) (2026-10-16); the major changes
+only when the owner says so - the release with SMAA and HDR is v3.0 (2026-12-25), so v2.N -> v3.0 once, then v3.1, ...; from v2.6 on the version names the official IW4x release the kit is built for:
 v2.6-r5278, v2.7-r5280, ... (2026-10-23). Every release tool asks this script instead of doing its own arithmetic
 (a "+ 0.1" turns v2.9 into v3.0).
 
@@ -14,7 +14,7 @@ for counting. The updaters compare only vMAJOR.MINOR, so v2.10-r5300 > v2.9-r527
 version newer."""
 import json, os, re, sys
 
-MAJOR = 2
+MAJOR = 3                              # what the next release is; v2.x are the released ones before it
 FIRST_SUFFIXED = 6                      # v2.6 is the first release with -rNNNN
 VERSION = re.compile(r"v(\d+)\.(\d+)(?:-(r\d+))?")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -34,12 +34,12 @@ def key(v):
 
 
 def check(v, iw4x=None):
-    """a version a release may carry: v2.N-rNNNN (v2.N alone only before v2.6), its rNNNN = the kit's IW4x"""
+    """a version a release may carry: vN.N-rNNNN (without -rNNNN only before v2.6), its rNNNN = the kit's IW4x"""
     major, minor, tag = parse(v)
-    if major != MAJOR:
-        raise ValueError(f"{v}: IW4x-32 releases stay on v{MAJOR}.x")
-    if minor >= FIRST_SUFFIXED and not tag:
-        raise ValueError(f"{v}: from v{MAJOR}.{FIRST_SUFFIXED} on a version names its IW4x release (v{MAJOR}.{minor}-rNNNN)")
+    if not 2 <= major <= MAJOR:
+        raise ValueError(f"{v}: IW4x-32 releases are v2.x to v{MAJOR}.x")
+    if (major, minor) >= (2, FIRST_SUFFIXED) and not tag:
+        raise ValueError(f"{v}: from v2.{FIRST_SUFFIXED} on a version names its IW4x release (v{major}.{minor}-rNNNN)")
     if tag and iw4x and tag != iw4x:
         raise ValueError(f"{v}: says IW4x {tag}, but the kit is built for IW4x {iw4x}")
     return v
@@ -49,35 +49,35 @@ def next_version(v, iw4x):
     if not re.fullmatch(r"r\d+", iw4x or ""):
         raise ValueError(f"the official IW4x release this kit is built for is needed (rNNNN), got {iw4x!r}")
     major, minor, _ = parse(v)
-    if major != MAJOR:
-        raise ValueError(f"{v}: IW4x-32 releases stay on v{MAJOR}.x")
-    return f"v{MAJOR}.{minor + 1}-{iw4x}"
+    if not 2 <= major <= MAJOR:
+        raise ValueError(f"{v}: IW4x-32 releases are v2.x to v{MAJOR}.x")
+    return f"v{MAJOR}.{minor + 1 if major == MAJOR else 0}-{iw4x}"
 
 
 def self_test():
-    cases = {("v2.0", "r5168"): "v2.1-r5168", ("v2.5", "r5278"): "v2.6-r5278", ("v2.6-r5278", "r5280"): "v2.7-r5280",
-             ("v2.9-r5278", "r5278"): "v2.10-r5278", ("v2.10-r5300", "r5301"): "v2.11-r5301"}
+    cases = {("v2.61-r5562", "r5562"): "v3.0-r5562", ("v3.0-r5562", "r5562"): "v3.1-r5562",
+             ("v3.9-r5562", "r5570"): "v3.10-r5570", ("v3.10-r5570", "r5571"): "v3.11-r5571"}
     bad = [f"{a} -> {next_version(*a)} (want {b})" for a, b in cases.items() if next_version(*a) != b]
-    for v in ("2.1", "v2", "v3.0", "v2.1.1", "", "v2.6-5278", "v2.6-r", "v2.6r5278"):
+    for v in ("2.1", "v2", "v4.0-r5562", "v2.1.1", "", "v2.6-5278", "v2.6-r", "v2.6r5278"):
         try:
             parse(v)
-            if v == "v3.0":
+            if v == "v4.0-r5562":
                 check(v)
             bad.append(f"{v!r} was accepted")
         except ValueError:
             pass
-    for v, iw4x in (("v2.6", None), ("v2.6-r5278", "r5280"), ("v3.1-r5278", None)):
+    for v, iw4x in (("v2.6", None), ("v2.6-r5278", "r5280"), ("v3.0", None), ("v4.1-r5278", None)):
         try:
             check(v, iw4x)
             bad.append(f"check({v!r}, {iw4x!r}) passed")
         except ValueError:
             pass
-    for v, iw4x in (("v2.5", None), ("v2.6-r5278", "r5278"), ("v2.10-r5300", None)):
+    for v, iw4x in (("v2.5", None), ("v2.6-r5278", "r5278"), ("v2.10-r5300", None), ("v3.0-r5562", "r5562")):
         try:
             check(v, iw4x)
         except ValueError as e:
             bad.append(f"check({v!r}) refused: {e}")
-    if not key("v2.10-r5000") > key("v2.9-r9999") or key("v2.6-r5278") != key("v2.6"):
+    if not key("v3.0-r5562") > key("v2.61-r5562") or not key("v2.10-r5000") > key("v2.9-r9999") or key("v2.6-r5278") != key("v2.6"):
         bad.append("key() does not order by vMAJOR.MINOR only")
     try:
         next_version("v2.6-r5278", None)

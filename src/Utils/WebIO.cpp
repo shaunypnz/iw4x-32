@@ -1,7 +1,5 @@
-#include <Shlwapi.h>
+#include <shlwapi.h>
 #include <ws2tcpip.h>
-
-#pragma comment(lib, "ws2_32.lib")
 
 #include "WebIO.hpp"
 
@@ -239,7 +237,7 @@ namespace Utils
       wPort = static_cast<WORD>(atoi(this->url_.port.data()));
     }
 
-    this->hConnect_ = InternetConnectA(this->hSession_, this->url_.server.data(), wPort, this->username_.data(), this->password_.data(), dwService, dwFlag, NULL);
+    this->hConnect_ = InternetConnectA(this->hSession_, this->url_.server.data(), wPort, this->username_.data(), this->password_.data(), dwService, dwFlag, 0);
 
     return (this->hConnect_ && this->hConnect_ != INVALID_HANDLE_VALUE);
   }
@@ -353,7 +351,7 @@ namespace Utils
     InternetSetOptionA(this->hConnect_, INTERNET_OPTION_RECEIVE_TIMEOUT, &this->timeout_, sizeof(this->timeout_));
     InternetSetOptionA(this->hConnect_, INTERNET_OPTION_SEND_TIMEOUT, &this->timeout_, sizeof(this->timeout_));
 
-    this->hFile_ = HttpOpenRequestA(this->hConnect_, command, this->url_.document.data(), nullptr, nullptr, acceptTypes, dwFlag, NULL);
+    this->hFile_ = HttpOpenRequestA(this->hConnect_, command, this->url_.document.data(), nullptr, nullptr, acceptTypes, dwFlag, 0);
 
     if (!this->hFile_ || this->hFile_ == INVALID_HANDLE_VALUE)
     {
@@ -377,7 +375,12 @@ namespace Utils
       finalHeaders.append("\r\n");
     }
 
-    if (HttpSendRequestA(this->hFile_, finalHeaders.data(), finalHeaders.size(), const_cast<char*>(body.data()), body.size()) == FALSE)
+    if (finalHeaders.size() > MAXDWORD || body.size() > MAXDWORD)
+    {
+      return {};
+    }
+
+    if (HttpSendRequestA(this->hFile_, finalHeaders.data(), static_cast<DWORD>(finalHeaders.size()), const_cast<char*>(body.data()), static_cast<DWORD>(body.size())) == FALSE)
     {
       return {};
     }
@@ -568,7 +571,7 @@ namespace Utils
     this->getDirectory(&tempDir);
     this->setRelativeDirectory(directory);
 
-    this->hFile_ = FtpFindFirstFileA(this->hConnect_, "*", &findFileData, INTERNET_FLAG_RELOAD, NULL);
+    this->hFile_ = FtpFindFirstFileA(this->hConnect_, "*", &findFileData, INTERNET_FLAG_RELOAD, 0);
 
     if (this->hFile_ && this->hFile_ != INVALID_HANDLE_VALUE)
     {
@@ -614,23 +617,29 @@ namespace Utils
 
   bool WebIO::downloadFile(const std::string& file, const std::string& localFile) const
   {
-    return (FtpGetFileA(this->hConnect_, file.data(), localFile.data(), FALSE, NULL, FTP_TRANSFER_TYPE_BINARY, NULL) == TRUE);
+    return (FtpGetFileA(this->hConnect_, file.data(), localFile.data(), FALSE, 0, FTP_TRANSFER_TYPE_BINARY, 0) == TRUE);
   }
 
   bool WebIO::uploadFile(const std::string& file, const std::string& localFile) const
   {
-    return (FtpPutFileA(this->hConnect_, localFile.data(), file.data(), FTP_TRANSFER_TYPE_BINARY, NULL) == TRUE);
+    return (FtpPutFileA(this->hConnect_, localFile.data(), file.data(), FTP_TRANSFER_TYPE_BINARY, 0) == TRUE);
   }
 
   bool WebIO::uploadFileData(const std::string& file, const std::string& data)
   {
     bool result = false;
-    this->hFile_ = FtpOpenFileA(this->hConnect_, file.data(), GENERIC_WRITE, INTERNET_FLAG_TRANSFER_BINARY | INTERNET_FLAG_DONT_CACHE | INTERNET_FLAG_RELOAD, NULL);
+
+    if (data.size() > MAXDWORD)
+    {
+      return result;
+    }
+
+    this->hFile_ = FtpOpenFileA(this->hConnect_, file.data(), GENERIC_WRITE, INTERNET_FLAG_TRANSFER_BINARY | INTERNET_FLAG_DONT_CACHE | INTERNET_FLAG_RELOAD, 0);
 
     if (this->hFile_)
     {
       DWORD size = 0;
-      if (InternetWriteFile(this->hFile_, data.data(), data.size(), &size) == TRUE)
+      if (InternetWriteFile(this->hFile_, data.data(), static_cast<DWORD>(data.size()), &size) == TRUE)
       {
         result = (size == data.size());
       }
@@ -645,7 +654,7 @@ namespace Utils
   {
     data.clear();
 
-    this->hFile_ = FtpOpenFileA(this->hConnect_, file.data(), GENERIC_READ, INTERNET_FLAG_TRANSFER_BINARY | INTERNET_FLAG_DONT_CACHE | INTERNET_FLAG_RELOAD, NULL);
+    this->hFile_ = FtpOpenFileA(this->hConnect_, file.data(), GENERIC_READ, INTERNET_FLAG_TRANSFER_BINARY | INTERNET_FLAG_DONT_CACHE | INTERNET_FLAG_RELOAD, 0);
 
     if (this->hFile_)
     {

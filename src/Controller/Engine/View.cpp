@@ -110,6 +110,7 @@ namespace Controller
           static_cast<float> (read (d.accel_enabled, true)),
           static_cast<float> (read (d.graph_enabled, true)),
           static_cast<float> (read (d.graph_index, 3)),
+          static_cast<float> (read (d.curve, 0)),
         };
 
         size_t h (0);
@@ -229,7 +230,8 @@ namespace Controller
         const deadzone_params p {
           magnitude {read (d.stick_deadzone_min, 0.2f)},
           magnitude {read (d.stick_deadzone_max, 0.01f)},
-          magnitude {read (d.stick_anti_deadzone, 0.0f)}};
+          magnitude {read (d.stick_anti_deadzone, 0.0f)},
+          stick_deadzone_mode (d)};
 
         std::string why;
 
@@ -238,7 +240,8 @@ namespace Controller
 
         return deadzone_params {magnitude {0.2f},
                                 magnitude {0.01f},
-                                magnitude {0.0f}};
+                                magnitude {0.0f},
+                                p.mode};
       }
     }
 
@@ -279,6 +282,7 @@ namespace Controller
         s.graph_knots = read_engine_graph (read (dvars_.graph_index, 3));
 
       s.graph_monotonic = false;
+      s.curve = aim_curve (dvars_);
 
       std::string why;
       std::optional<aim_calibration> cal (aim_calibration::make (s, why));
@@ -476,7 +480,11 @@ namespace Controller
           !read (dvars_.gpad_lockon_enabled, true))
         return;
 
-      if (using_offhand (aa.ps) || aa.autoAimActive ||
+      // Note that on x86 we also leave the target alone while auto aim is
+      // active. x64 compiles auto aim out, so there is nothing to wait for
+      // here.
+      //
+      if (using_offhand (aa.ps) ||
           aa.autoMeleeState == Game::AIM_MELEE_STATE_UPDATING)
         return;
 

@@ -6,11 +6,11 @@
 
 #include "../../Components/Modules/Dedicated.hpp"
 #include "../../Components/Modules/Dvar.hpp"
+#include "../../Components/Modules/FileSystem.hpp"
 #include "../../Components/Modules/Maps.hpp"
 #include "../../Components/Modules/Network.hpp"
 #include "../../Components/Modules/Party.hpp"
 #include "../../Components/Modules/TextRenderer.hpp"
-#include "../../Components/Modules/ZoneBuilder.hpp"
 
 #include <version.hpp>
 
@@ -74,21 +74,6 @@ namespace Sentry
           r = i;
 
         return r;
-      }
-
-      // Return true if this is one of the IWDs that the game (including its
-      // DLC) or IW4x ships, such as iw_00, iw_dlc5_01, localized_english_iw00,
-      // or iw4x_00.
-      //
-      bool
-      stock (const std::string& n)
-      {
-        static const std::regex r (
-          "iw_[0-9]{2}|iw_dlc[0-9]+_[0-9]{2}|iw4x_[0-9]{2}|"
-          "localized_[a-z_]+_iw[0-9]{2}",
-          std::regex::icase | std::regex::optimize);
-
-        return std::regex_match (n, r);
       }
 
       std::string
@@ -261,8 +246,7 @@ namespace Sentry
       using version_function = const char* (CDECL*) ();
       using host_function = void (CDECL*) (const char**, const char**);
 
-      auto v (reinterpret_cast<version_function> (
-                GetProcAddress (m, "wine_get_version")));
+      auto v (Utils::GetProc<version_function> (m, "wine_get_version"));
 
       if (v == nullptr)
         return {};
@@ -271,8 +255,7 @@ namespace Sentry
 
       // The host is what Wine runs on, such as Linux with its kernel version.
       //
-      auto h (reinterpret_cast<host_function> (
-                GetProcAddress (m, "wine_get_host_version")));
+      auto h (Utils::GetProc<host_function> (m, "wine_get_host_version"));
 
       if (h != nullptr)
       {
@@ -353,9 +336,6 @@ namespace Sentry
     std::string
     role ()
     {
-      if (Components::ZoneBuilder::IsEnabled ())
-        return "zonebuilder";
-
       if (Components::Dedicated::IsEnabled ())
         return "dedicated";
 
@@ -439,7 +419,7 @@ namespace Sentry
            s != nullptr;
            s = s->next)
       {
-        if (s->iwd == nullptr || stock (s->iwd->iwdBasename))
+        if (s->iwd == nullptr || Components::FileSystem::IsShippedIwd (s->iwd->iwdBasename))
           continue;
 
         if (!r.empty ())

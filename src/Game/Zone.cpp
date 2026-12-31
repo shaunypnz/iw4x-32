@@ -2,14 +2,14 @@
 
 namespace Game
 {
-  Z_VirtualAlloc_t Z_VirtualAlloc = Z_VirtualAlloc_t(0x4CFBA0);
-  Z_Malloc_t Z_Malloc = Z_Malloc_t(0x4F3680);
-  Z_Free_t Z_Free = Z_Free_t(0x4291A0);
+  Z_VirtualAlloc_t Z_VirtualAlloc = Z_VirtualAlloc_t(0x14027DD80);
+  Z_Malloc_t Z_Malloc = Z_Malloc_t(0x14027DD20);
+  Z_Free_t Z_Free = Z_Free_t(0x14027DD10);
 
-  Hunk_AllocateTempMemoryHigh_t Hunk_AllocateTempMemoryHigh = Hunk_AllocateTempMemoryHigh_t(0x475B30);
-  Hunk_UserAlloc_t Hunk_UserAlloc = Hunk_UserAlloc_t(0x45D1C0);
+  Hunk_AllocateTempMemoryHigh_t Hunk_AllocateTempMemoryHigh = Hunk_AllocateTempMemoryHigh_t(0x14027D900);
+  Hunk_UserAlloc_t Hunk_UserAlloc = Hunk_UserAlloc_t(0x14027D1E0);
 
-  TempMalloc_t TempMalloc = TempMalloc_t(0x4613A0);
+  TempMalloc_t TempMalloc = TempMalloc_t(0x140220BC0);
 
   int Z_TryVirtualCommitInternal(void* ptr, int size)
   {
@@ -21,10 +21,14 @@ namespace Game
   void Z_VirtualDecommitInternal(void* ptr, int size)
   {
     assert((size >= 0));
+#ifdef _MSC_VER
 #pragma warning(push)
 #pragma warning(disable: 6250)
+#endif
     VirtualFree(ptr, size, MEM_DECOMMIT);
+#ifdef _MSC_VER
 #pragma warning(pop)
+#endif
   }
 
   void Z_VirtualCommitInternal(void* ptr, int size)

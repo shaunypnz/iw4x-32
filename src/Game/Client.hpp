@@ -44,9 +44,6 @@ namespace Game
   typedef void(*CL_GetRankIcon_t)(int level, int prestige, Material** material);
   extern CL_GetRankIcon_t CL_GetRankIcon;
 
-  typedef void(*CL_HandleRelayPacket_t)(Game::msg_t* msg, int client);
-  extern CL_HandleRelayPacket_t CL_HandleRelayPacket;
-
   typedef void(*CL_ResetViewport_t)();
   extern CL_ResetViewport_t CL_ResetViewport;
 
@@ -59,9 +56,6 @@ namespace Game
   typedef void(*CL_ConsoleFixPosition_t)();
   extern CL_ConsoleFixPosition_t CL_ConsoleFixPosition;
 
-  typedef int(*CL_GetLocalClientActiveCount_t)();
-  extern CL_GetLocalClientActiveCount_t CL_GetLocalClientActiveCount;
-
   typedef int(*CL_ControllerIndexFromClientNum_t)(int localActiveClientNum);
   extern CL_ControllerIndexFromClientNum_t CL_ControllerIndexFromClientNum;
 
@@ -71,11 +65,8 @@ namespace Game
   typedef void(*CL_WriteDemoClientArchive_t)(void (*write)(const void*, int, int), const playerState_s* ps, const float* viewangles, const float* selectedLocation, float selectedLocationAngle, int localClientNum, int index);
   extern CL_WriteDemoClientArchive_t CL_WriteDemoClientArchive;
 
-  typedef void(*CL_WriteDemoMessage_t)(void (*write)(const void*, int, int), int serverMessageSequence, unsigned char* data, int len, int localClientNum);
-  extern CL_WriteDemoMessage_t CL_WriteDemoMessage;
-
-  typedef void(*CL_AddDebugStarWithText_t)(const float* point, const float* starColor, const float* textColor, const char* string, float fontsize, int duration, int fromServer);
-  extern CL_AddDebugStarWithText_t CL_AddDebugStarWithText;
+  typedef void(*CL_MouseMove_t)(int localClientNum, usercmd_s* cmd, float frametime_base);
+  extern CL_MouseMove_t CL_MouseMove;
 
   typedef void(*Key_ClearStates_t)(int localClientNum);
   extern Key_ClearStates_t Key_ClearStates;
@@ -97,25 +88,28 @@ namespace Game
 
   extern GfxConfiguration* gfxCfg;
 
-  extern [[nodiscard]] int CL_GetMaxXP();
-  extern [[nodiscard]] clientConnection_t* CL_GetLocalClientConnection(int localClientNum);
-  extern [[nodiscard]] connstate_t CL_GetLocalClientConnectionState(int localClientNum);
-  extern [[nodiscard]] voiceCommunication_t* CL_GetLocalClientVoiceCommunication(int localClientNum);
-  extern [[nodiscard]] clientUIActive_t* CL_GetLocalClientUIGlobals(int localClientNum);
-  extern [[nodiscard]] cg_s* CL_GetLocalClientGlobals(int localClientNum);
-  extern [[nodiscard]] centity_s* CG_GetEntity(int localClientNum, int entityIndex);
+  [[nodiscard]] extern int CL_GetMaxXP();
+  [[nodiscard]] extern clientConnection_t* CL_GetLocalClientConnection(int localClientNum);
+  [[nodiscard]] extern connstate_t CL_GetLocalClientConnectionState(int localClientNum);
+  [[nodiscard]] extern voiceCommunication_t* CL_GetLocalClientVoiceCommunication(int localClientNum);
+  [[nodiscard]] extern clientUIActive_t* CL_GetLocalClientUIGlobals(int localClientNum);
+  [[nodiscard]] extern cg_s* CL_GetLocalClientGlobals(int localClientNum);
+  [[nodiscard]] extern centity_s* CG_GetEntity(int localClientNum, int entityIndex);
 
   extern cg_s* cgArray;
   extern cgs_t* cgsArray;
   extern cgEntity_s* cg_entitiesArray;
+
+  // The client info the cgame keeps, one per client.
+  //
+  extern clientInfo_t* cgClientInfo;
+
+  // The player card data the cgame caches, MAX_CLIENTS cards per local
+  // client.
+  //
+  extern PlayerCardData* playerCardCache;
+
   extern CompassActor* s_compassActors;
   extern CompassVehicle* s_compassVehicles;
   extern dvar_t** cl_paused;
-
-  extern void CL_AddDebugStar(const float* point, const float* color, int duration, int fromServer);
-
-  extern void CL_MouseMove(int localClientNum, Game::usercmd_s* cmd, float frametime_base);
-
-  extern void AdjustViewanglesForKeyboard(int localClientNum);
-
 }

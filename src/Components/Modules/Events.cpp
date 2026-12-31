@@ -1,4 +1,5 @@
 #include "Events.hpp"
+#include "FileSystem.hpp"
 
 namespace Components
 {
@@ -13,9 +14,13 @@ namespace Components
   Utils::Concurrency::Container<Events::Callback> Events::NetworkInitTasks_;
   Utils::Concurrency::Container<Events::Callback> Events::CGameInitTasks_;
   Utils::Concurrency::Container<Events::Callback> Events::UIInitTasks_;
+  Utils::Concurrency::Container<Events::Callback> Events::DatabaseLoadedTasks_;
 
   Events::ClientCmdCallback Events::ClientCmdButtonsTasks_;
   Events::ClientCmdCallback Events::ClientKeyMoveTasks_;
+
+  void (*Events::CL_Disconnect_Original)(int localClientNum);
+  void (*Events::NET_Config_Original)(int enableNetworking);
 
   void Events::OnClientDisconnect(const std::function<void(int clientNum)>& callback)
   {
@@ -68,6 +73,14 @@ namespace Components
   void Events::AfterUIInit(const std::function<void()>& callback)
   {
     UIInitTasks_.access([&callback](Callback& tasks)
+    {
+      tasks.emplace_back(callback);
+    });
+  }
+
+  void Events::AfterDatabaseLoaded(const std::function<void()>& callback)
+  {
+    DatabaseLoadedTasks_.access([&callback](Callback& tasks)
     {
       tasks.emplace_back(callback);
     });
@@ -129,7 +142,7 @@ namespace Components
       }
     });
 
-    Utils::Hook::Call<void(int)>(0x4AA430)(clientNum); // ClientDisconnect
+    Utils::Hook::Call<void(int)>(0x1401961A0)(clientNum); // ClientDisconnect
   }
 
   void Events::SV_UserinfoChanged_Hk(Game::client_s* cl)
@@ -142,7 +155,7 @@ namespace Components
       }
     });
 
-    Utils::Hook::Call<void(Game::client_s*)>(0x401950)(cl); // SV_UserinfoChanged
+    Utils::Hook::Call<void(Game::client_s*)>(0x140237DE0)(cl); // SV_UserinfoChanged
   }
 
   void Events::SteamDisconnect_Hk()
@@ -155,10 +168,8 @@ namespace Components
       }
     });
 
-    Utils::Hook::Call<void()>(0x467CC0)(); // LiveSteam_Client_SteamDisconnect
+    Utils::Hook::Call<void()>(0x14024A220)(); // LiveSteam_Client_SteamDisconnect
   }
-
-
 
   void Events::Scr_ShutdownSystem_Hk(unsigned char sys)
   {
@@ -170,7 +181,7 @@ namespace Components
       }
     });
 
-    Utils::Hook::Call<void(unsigned char)>(0x421EE0)(sys); // Scr_ShutdownSystem
+    Utils::Hook::Call<void(unsigned char)>(0x140229310)(sys); // Scr_ShutdownSystem
   }
 
   void Events::CL_InitOnceForAllClients_HK()
@@ -185,63 +196,36 @@ namespace Components
       tasks = {}; // Only called once. Clear
     });
 
-    Utils::Hook::Call<void()>(0x404CA0)(); // CL_InitOnceForAllClients
+    Utils::Hook::Call<void()>(0x1400FAEE0)(); // CL_InitOnceForAllClients
   }
 
-  void Events::CL_CmdButtons(Game::usercmd_s* cmd)
+  void Events::CL_CmdButtons_Hk(int localClientNum, Game::usercmd_s* cmd)
   {
+    Utils::Hook::Call<void(int, Game::usercmd_s*)>(0x1400F5B70)(localClientNum, cmd); // CL_CmdButtons
+
     for (const auto& func : ClientCmdButtonsTasks_)
     {
       func(cmd);
     }
   }
 
-  void __declspec(naked) Events::CL_CmdButtons_Stub()
+  void Events::CL_Disconnect_Hk(int localClientNum)
   {
-    static const DWORD CL_CmdButtons_t = 0x5A6510;
+    // Since we hook the start of CL_Disconnect() (see below), we have to work
+    // out beforehand what it's going to do. It does nothing unless the client
+    // is running, and it resets the connection state on the way out, so we
+    // take both now.
+    //
+    const bool running(Game::clientUIActives[0].isRunning);
+    const bool wasConnected(Game::clientUIActives[0].connectionState >= Game::CA_CONNECTED);
 
-    __asm
+    CL_Disconnect_Original(localClientNum);
+
+    if (!running)
     {
-      call CL_CmdButtons_t
-
-      pushad
-
-      push esi
-      call CL_CmdButtons
-      add esp, 0x4
-
-      popad
-      ret
+      return;
     }
-  }
 
-  void __declspec(naked) Events::CL_Disconnect_Stub()
-  {
-    static const DWORD original = 0x40354D;
-
-    __asm
-    {
-      // original code first
-      je end
-
-      push [esp + 4]
-      call original
-      add esp, 4
-
-      // Once all is done, call our hook
-      pushad
-      push ebx
-      call CL_Disconnect_Hk
-      add esp, 0x4
-      popad
-
-      end:
-        retn
-    }
-  }
-
-  void Events::CL_Disconnect_Hk(bool wasConnected)
-  {
     CL_DisconnectedTask_.access([&](CLDisconnectCallback& tasks)
     {
       for (const auto& func : tasks)
@@ -251,30 +235,13 @@ namespace Components
     });
   }
 
-  void Events::CL_KeyMove(Game::usercmd_s* cmd)
+  void Events::CL_KeyMove_Hk(int localClientNum, Game::usercmd_s* cmd)
   {
+    Utils::Hook::Call<void(int, Game::usercmd_s*)>(0x1400F6DE0)(localClientNum, cmd); // CL_KeyMove
+
     for (const auto& func : ClientKeyMoveTasks_)
     {
       func(cmd);
-    }
-  }
-
-  void __declspec(naked) Events::CL_KeyMove_Stub()
-  {
-    static const DWORD CL_KeyMove_t = 0x5A5F40;
-
-    __asm
-    {
-      call CL_KeyMove_t
-
-      pushad
-
-      push esi
-      call CL_KeyMove
-      add esp, 0x4
-
-      popad
-      ret
     }
   }
 
@@ -290,11 +257,17 @@ namespace Components
       tasks = {}; // Only called once. Clear
     });
 
-    Utils::Hook::Call<void()>(0x474320)(); // SV_InitGameMode
+    Utils::Hook::Call<void()>(0x1402319F0)(); // SV_InitGameMode
   }
 
   void Events::Com_InitDvars_Hk()
   {
+    // Run the command line's dvars before we register ours, the way x86 runs
+    // them before it gets to this call (see FileSystem::Com_Init_Live_Init_Hk()
+    // for the details).
+    //
+    FileSystem::Com_StartupVariable(nullptr);
+
     DvarInitTasks_.access([](Callback& tasks)
     {
       for (const auto& func : tasks)
@@ -305,7 +278,7 @@ namespace Components
       tasks = {}; // Only called once. Clear
     });
 
-    Utils::Hook::Call<void()>(0x60AD10)(); // Com_InitDvars
+    Utils::Hook::Call<void()>(0x1401F48C0)(); // Com_InitDvars
   }
 
   int Events::CL_InitCGame_Hk()
@@ -321,8 +294,19 @@ namespace Components
     return Game::Sys_Milliseconds();
   }
 
-  void Events::NetworkStart()
+  void Events::NET_Config_Hk(int enableNetworking)
   {
+    NET_Config_Original(enableNetworking);
+
+    // On x86 we run these right after NET_OpenIP() opens the sockets. x64
+    // inlines NET_OpenIP() into NET_Config(), so we run them after the whole
+    // of NET_Config() instead, and only if it actually got us an IP socket.
+    //
+    if (*Game::ip_socket == 0)
+    {
+      return;
+    }
+
     NetworkInitTasks_.access([](Callback& tasks)
     {
       for (const auto& func : tasks)
@@ -336,7 +320,7 @@ namespace Components
 
   void Events::UI_Init_Hk(int localClientNum)
   {
-    Utils::Hook::Call<void(int)>(0x4A57D0)(localClientNum); // CAll UI_INIT
+    Utils::Hook::Call<void(int)>(0x14026D960)(localClientNum); // UI_Init
 
     UIInitTasks_.access([](Callback& tasks)
     {
@@ -347,43 +331,68 @@ namespace Components
     });
   }
 
-  __declspec(naked) void Events::NET_OpenSocks_Hk()
+  // DB_PostLoadXZone() calls this once it has linked the assets of the zones
+  // the database thread finished loading, which is when FastFiles::Ready()
+  // turns true.
+  //
+  void Events::Sys_DatabaseCompleted2_Hk()
   {
-    __asm
+    Utils::Hook::Call<void()>(0x140208A10)(); // Sys_DatabaseCompleted2
+
+    DatabaseLoadedTasks_.access([](Callback& tasks)
     {
-      mov eax, 64D900h
-      call eax
-      jmp NetworkStart
-    }
+      for (const auto& func : tasks)
+      {
+        func();
+      }
+    });
   }
 
   Events::Events()
   {
-    Utils::Hook(0x625235, ClientDisconnect_Hk, HOOK_CALL).install()->quick(); // SV_FreeClient
+    // Note that x64 also inlines SV_FreeClient() into one of its callers, so
+    // there are two calls to hook where x86 has one.
+    //
+    Utils::Hook(0x140236926, ClientDisconnect_Hk, HOOK_CALL).install()->quick(); // SV_FreeClient
+    Utils::Hook(0x140236A4B, ClientDisconnect_Hk, HOOK_CALL).install()->quick(); // SV_FreeClient
 
-    Utils::Hook(0x4612BD, SV_UserinfoChanged_Hk, HOOK_CALL).install()->quick(); // SV_DirectConnect
+    Utils::Hook(0x14023639E, SV_UserinfoChanged_Hk, HOOK_CALL).install()->quick(); // SV_DirectConnect
 
-    Utils::Hook(0x403582, SteamDisconnect_Hk, HOOK_CALL).install()->quick(); // CL_Disconnect
+    Utils::Hook(0x1400F8E3F, SteamDisconnect_Hk, HOOK_CALL).install()->quick(); // CL_Disconnect
 
-    Utils::Hook(0x47548B, Scr_ShutdownSystem_Hk, HOOK_CALL).install()->quick(); // G_LoadGame
-    Utils::Hook(0x4D06BA, Scr_ShutdownSystem_Hk, HOOK_CALL).install()->quick(); // G_ShutdownGame
+    Utils::Hook(0x1401A0EE6, Scr_ShutdownSystem_Hk, HOOK_CALL).install()->quick(); // G_LoadGame
+    Utils::Hook(0x14019F41E, Scr_ShutdownSystem_Hk, HOOK_CALL).install()->quick(); // G_ShutdownGame
 
-    Utils::Hook(0x60BE5B, CL_InitOnceForAllClients_HK, HOOK_CALL).install()->quick(); // Com_Init_Try_Block_Function
+    Utils::Hook(0x1401F55FA, CL_InitOnceForAllClients_HK, HOOK_CALL).install()->quick(); // Com_Init_Try_Block_Function
 
-    Utils::Hook(0x5A6D84, CL_CmdButtons_Stub, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1400F7BA0, CL_CmdButtons_Hk, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1400F7BAA, CL_KeyMove_Hk, HOOK_CALL).install()->quick();
 
-    Utils::Hook(0x5A6D8B, CL_KeyMove_Stub, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1400F4D5D, CL_InitCGame_Hk, HOOK_CALL).install()->quick(); // CL_InitCGame
 
-    Utils::Hook(0x4236A5, CL_InitCGame_Hk, HOOK_CALL).install()->quick(); // CL_InitCGame
+    Utils::Hook(0x1401F50A5, Com_InitDvars_Hk, HOOK_CALL).install()->quick(); // Com_Init_Try_Block_Function
 
-    Utils::Hook(0x60BB3A, Com_InitDvars_Hk, HOOK_CALL).install()->quick(); // Com_Init_Try_Block_Function
+    Utils::Hook(0x1402387DB, SV_Init_Hk, HOOK_CALL).install()->quick(); // SV_Init
 
-    Utils::Hook(0x4D3665, SV_Init_Hk, HOOK_CALL).install()->quick(); // SV_Init
+    // DB_PostLoadXZone() completes in one of two places: after it has linked
+    // the assets the database thread copied over, and (as a tail call) when
+    // there was nothing to link.
+    //
+    Utils::Hook(0x14012F337, Sys_DatabaseCompleted2_Hk, HOOK_CALL).install()->quick(); // DB_PostLoadXZone
+    Utils::Hook(0x14012F1D1, Sys_DatabaseCompleted2_Hk, HOOK_JUMP).install()->quick(); // DB_PostLoadXZone
 
-    Utils::Hook(0x4FD4D4, NET_OpenSocks_Hk, HOOK_JUMP).install()->quick(); // NET_OpenIP
+    NET_Config_Original = Utils::Hook::Detour(0x1402A5C50, 5, &NET_Config_Hk); // NET_OpenIP
 
-    Utils::Hook(0x4B5422, UI_Init_Hk, HOOK_CALL).install()->quick();
+    Utils::Hook(0x140101F06, UI_Init_Hk, HOOK_CALL).install()->quick();
 
-    Utils::Hook(0x403547, CL_Disconnect_Stub, HOOK_JUMP).install()->quick(); // CL_Disconnect but at the very end, whether we were connected or not
+    // CL_Disconnect but at the very end, whether we were connected or not
+    //
+    // On x86 we hook its end. x64 has no single place there that we could get
+    // at, so we detour the whole function (it starts with 'push rdi; sub rsp,
+    // 20h', six bytes) and run our tasks after it returns. This is a bit
+    // roundabout, since we then have to guess what it did (see
+    // CL_Disconnect_Hk()), but it seems to be the simplest option.
+    //
+    CL_Disconnect_Original = Utils::Hook::Detour(0x1400F8E00, 6, &CL_Disconnect_Hk);
   }
 }

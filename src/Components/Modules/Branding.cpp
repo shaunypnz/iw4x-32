@@ -2,6 +2,19 @@
 
 #include <version.hpp>
 
+// IW4x-32: our own build name "IW4x-32 r<rev>-<build>" in every text a player reads (owner 2026-12-11, text
+// chosen 2026-12-12). The build step that wrote the included version.hpp carries it: make_version_h.py for
+// the Wine build (src/version.hpp -> src/version.h) and revision.lua for a premake buildinfo (build/src);
+// an upstream-only tree (no IW4x-32 build step) keeps the upstream texts and still compiles.
+#if !defined(IW4X32_VERSION_STR) && defined(__has_include) && __has_include(<version.h>)
+#include <version.h>
+#endif
+#if defined(IW4X32_VERSION_STR)
+#define IW4X32_NAME IW4X32_VERSION_STR
+#else
+#define IW4X32_NAME REVISION_STR
+#endif
+
 namespace Components
 {
   Dvar::Var Branding::CGDrawVersion;
@@ -35,11 +48,12 @@ namespace Components
       (0.0f - static_cast<float>(height)) - CGDrawVersionY.get<float>(), 3, 3, fontScale, color, 0);
   }
 
-  void Branding::CG_DrawVersion_Hk(int localClientNum)
+  void Branding::CL_DrawDebugOverlays_Hk(int localClientNum)
   {
-    Utils::Hook::Call<void(int)>(0x4EFF80)(localClientNum);
+    Game::CL_DrawDebugOverlays(localClientNum);
 
-    if (CGDrawVersion.get<bool>())
+    if (Game::CL_GetLocalClientConnectionState(localClientNum) == Game::CA_ACTIVE &&
+        CGDrawVersion.get<bool>())
     {
       CG_DrawVersion();
     }
@@ -48,9 +62,9 @@ namespace Components
   const char* Branding::GetBuildNumber()
   {
 #ifdef EXPERIMENTAL_BUILD
-    return REVISION_STR "-develop latest " __DATE__ " " __TIME__;
+    return IW4X32_NAME "-develop latest " __DATE__ " " __TIME__;
 #else
-    return REVISION_STR " latest " __DATE__ " " __TIME__;
+    return IW4X32_NAME " latest " __DATE__ " " __TIME__;
 #endif
   }
 
@@ -58,20 +72,18 @@ namespace Components
   {
     // IW4x is technically a beta
     return Utils::String::VA("%s %s build %s %s",
-      BUILD_TYPE, "(Beta)", GetBuildNumber(), reinterpret_cast<const char*>(0x7170A0));
+      BUILD_TYPE, "(Beta)", GetBuildNumber(), reinterpret_cast<const char*>(0x140389578));
   }
 
   void Branding::Dvar_SetVersionString(const Game::dvar_t* dvar, [[maybe_unused]] const char* value)
   {
-    const auto* result = GetVersionString();
-    Utils::Hook::Call<void(const Game::dvar_t*, const char*)>(0x4A9580)(dvar, result);
+    Game::Dvar_SetString(dvar, GetVersionString());
   }
 
   // Branding this might be a good idea in case this LSP logging ever gets turned on for some reason
   void Branding::MSG_WriteVersionStringHeader(Game::msg_t* msg, [[maybe_unused]] const char* string)
   {
-    const auto* result = GetVersionString();
-    Utils::Hook::Call<void(Game::msg_t*, const char*)>(0x463820)(msg, result);
+    Game::MSG_WriteString(msg, GetVersionString());
   }
 
   Game::dvar_t* Branding::Dvar_RegisterUIBuildLocation(const char* dvarName, [[maybe_unused]] float x,
@@ -100,55 +112,71 @@ namespace Components
     RegisterBrandingDvars();
 
     // UI version string
-    Utils::Hook::Set<const char*>(0x43F73B, "IW4x " REVISION_STR);
+    //
+    // Note that on x64 this is the "%s.%i" format that the UI builds its
+    // version from, reached through a 'lea'. So we place our string in its
+    // stead, which the format then leaves as is since it has no conversions.
+    //
+    Utils::Hook::PlaceString(0x14026F26E, 7, 0x1403A290C, IW4X32_NAME);
 
     // Short version dvar
-    Utils::Hook::Set<const char*>(0x60BD91, REVISION_STR);
+    //
+    Utils::Hook::PlaceString(0x1401F54FF, 7, 0x140389580, REVISION_STR);
 
     // Com_Init_Try_Block_Function
-    Utils::Hook::Set<const char*>(0x60BAF4, BUILD_TYPE);
+    //
+    // Note that on x86 we also replace the date in this version line. x64
+    // doesn't print one there, it prints the platform ("win64") instead,
+    // which seems fine to keep. The build number comes from GetBuildNumber()
+    // below.
+    //
+    Utils::Hook::PlaceString(0x1401F54A5, 7, 0x140387AA8, BUILD_TYPE);
 #ifdef EXPERIMENTAL_BUILD
-    Utils::Hook::Set<const char*>(0x60BAEf, REVISION_STR "-develop");
+    Utils::Hook::PlaceString(0x1401F5497, 7, 0x140389580, IW4X32_NAME "-develop");
 #else
-    Utils::Hook::Set<const char*>(0x60BAEf, REVISION_STR);
+    Utils::Hook::PlaceString(0x1401F5497, 7, 0x140389580, IW4X32_NAME);
 #endif
-    Utils::Hook::Set<const char*>(0x60BAE5, __DATE__);
 
-    // G_InitGame
-    Utils::Hook::Set<const char*>(0x48EBA1, __DATE__);
-
-    Utils::Hook(0x4B12B0, GetBuildNumber, HOOK_JUMP).install()->quick();
+    Utils::Hook(0x1401E6960, GetBuildNumber, HOOK_JUMP).install()->quick();
 
     // Version string color
-    static Game::vec4_t buildLocColor = {1.0f, 1.0f, 1.0f, 0.8f};
-    Utils::Hook::Set<float*>(0x43F710, buildLocColor);
+    //
+    constexpr Game::vec4_t buildLocColor = {1.0f, 1.0f, 1.0f, 0.8f};
+    Utils::Hook::PlaceData(0x14026F28C, 7, 0x1403A4E30, buildLocColor, sizeof(buildLocColor));
 
     // Place ui version string to bottom right corner (ui_buildlocation)
-    Utils::Hook(0x6310A0, Dvar_RegisterUIBuildLocation, HOOK_CALL).install()->quick(); // Dvar_RegisterVec2
+    //
+    Utils::Hook(0x14026FA90, Dvar_RegisterUIBuildLocation, HOOK_CALL).install()->quick();
 
-    Utils::Hook(0x60BD81, Dvar_SetVersionString, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1401F54ED, Dvar_SetVersionString, HOOK_CALL).install()->quick();
 
-    Utils::Hook(0x4DA842, MSG_WriteVersionStringHeader, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1401B15BE, MSG_WriteVersionStringHeader, HOOK_CALL).install()->quick();
 
-    // Hook CG_DrawFullScreenDebugOverlays so we may render the version when it's appropriate
-    Utils::Hook(0x5AC975, CG_DrawVersion_Hk, HOOK_CALL).install()->quick();
+    // Draw the version after the debug overlays while connected, which is
+    // where x86 draws it (from CG_DrawFullScreenDebugOverlays()).
+    //
+    // Note that on x64 this is the very UI_PaintMenus() call that Dvar
+    // already turns into a call of our Game::CL_DrawDebugOverlays(), and so
+    // our hook calls that in turn. This only works because Branding registers
+    // after Dvar and so installs last, which is a bit fragile. But the
+    // alternative, one hook for both, would tie Dvar's debug info and our
+    // version together, which feels worse.
+    //
+    Utils::Hook(0x140101D0C, CL_DrawDebugOverlays_Hk, HOOK_CALL).install()->quick();
 
-    // Console title
-    if (ZoneBuilder::IsEnabled())
-    {
-      Utils::Hook::Set<const char*>(0x4289E8, "IW4x (" REVISION_STR "): ZoneBuilder");
-    }
-    else if (Dedicated::IsEnabled())
+    // Console title - IW4x-32: our name here too (these carried REVISION_STR; task 2026-12-11)
+    //
+    if (Dedicated::IsEnabled())
     {
 #ifdef EXPERIMENTAL_BUILD
-      Utils::Hook::Set<const char*>(0x4289E8, "IW4x " REVISION_STR "-develop: Dedicated");
+      Utils::Hook::PlaceString(0x1402A7BD6, 7, 0x1403A8A20, IW4X32_NAME "-develop: Dedicated");
 #else
-      Utils::Hook::Set<const char*>(0x4289E8, "IW4x " REVISION_STR ": Dedicated");
+      Utils::Hook::PlaceString(0x1402A7BD6, 7, 0x1403A8A20, IW4X32_NAME ": Dedicated");
 #endif
     }
     else
     {
-      Utils::Hook::Set<const char*>(0x4289E8, "IW4x (" REVISION_STR "): Console");
+      Utils::Hook::PlaceString(0x1402A7BD6, 7, 0x1403A8A20, IW4X32_NAME ": Console");
     }
   }
 }

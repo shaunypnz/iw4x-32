@@ -1,8 +1,64 @@
 #include "D3D9Ex.hpp"
 
+#include <utility>
+#include <vector>
+
 namespace Components
 {
   Dvar::Var D3D9Ex::RUseD3D9Ex;
+
+  namespace
+  {
+    // IW4x-32: every device our wrapper wraps, next to the extended interface of the
+    // device behind it. The renderer creates a device, presents with it and destroys it
+    // on one thread, and the swap boundary is the only reader, so this needs no lock -
+    // but it is a list rather than a pair because a vid_restart can have the old device
+    // and the new one in it at the same moment.
+    //
+    std::vector<std::pair<IDirect3DDevice9*, IDirect3DDevice9Ex*>> WrappedDevices;
+  }
+
+  // IW4x-32: see the note on the declaration. The extended pointer was taken with a
+  // QueryInterface whose reference we dropped at once, which makes it good for exactly
+  // as long as the wrapper is: the wrapper holds the one reference the driver handed
+  // out, so the object it points to cannot outlive it.
+  //
+  IDirect3DDevice9Ex* D3D9Ex::ExtendedDevice(IDirect3DDevice9* device)
+  {
+    if (device == nullptr)
+      return nullptr;
+
+    for (const auto& wrapped : WrappedDevices)
+    {
+      if (wrapped.first == device)
+        return wrapped.second;
+    }
+
+    // Not one of ours, so this is the device itself and may be asked directly - which a
+    // plain Direct3D 9 device refuses, and that answer is the honest one.
+    //
+    IDirect3DDevice9Ex* latency = nullptr;
+    if (FAILED(device->QueryInterface(__uuidof(IDirect3DDevice9Ex), reinterpret_cast<void**>(&latency))))
+      return nullptr;
+
+    latency->Release();
+    return latency;
+  }
+
+  // IW4x-32: a device of ours is gone - forget its extended interface, whatever the
+  // driver's own reference count still says about it.
+  //
+  D3D9Ex::D3D9Device::~D3D9Device()
+  {
+    for (auto it = WrappedDevices.begin(); it != WrappedDevices.end(); ++it)
+    {
+      if (it->first == this)
+      {
+        WrappedDevices.erase(it);
+        break;
+      }
+    }
+  }
 
 #pragma region D3D9Device
 
@@ -730,7 +786,25 @@ namespace Components
     // around nothing (and leak it), while the caller expects null.
     //
     if (SUCCEEDED(hres))
-      *ppReturnedDeviceInterface = new D3D9Ex::D3D9Device(*ppReturnedDeviceInterface);
+    {
+      IDirect3DDevice9* const real = *ppReturnedDeviceInterface;
+      D3D9Ex::D3D9Device* const wrapper = new D3D9Ex::D3D9Device(real);
+
+      // IW4x-32: take the extended interface off the real device while it is still in
+      // hand. Nobody can ask for it through the wrapper later: it answers a
+      // QueryInterface with its own pointer, and the extended vtable is longer than the
+      // wrapper's.
+      //
+      IDirect3DDevice9Ex* latency = nullptr;
+      if (SUCCEEDED(real->QueryInterface(__uuidof(IDirect3DDevice9Ex), reinterpret_cast<void**>(&latency))))
+        latency->Release();
+      else
+        latency = nullptr;
+
+      WrappedDevices.emplace_back(wrapper, latency);
+
+      *ppReturnedDeviceInterface = wrapper;
+    }
 
     return hres;
   }
@@ -756,15 +830,21 @@ namespace Components
   // and the device with the interface it doesn't have, crashing on the null
   // pointer. Under Wine this typically means DXVK couldn't initialize Vulkan.
   //
-  bool D3D9Ex::R_InitDirect3D_Hk ()
+  // Note that x64 inlines R_InitDirect3D() into its caller (presumably
+  // R_InitGraphicsApi(), the one that goes on to create the window). So
+  // there is no R_InitDirect3D() call to hook as on x86 and we hook the
+  // Direct3DCreate9() call itself, which is why we take the SDK version and
+  // return the interface.
+  //
+  IDirect3D9* D3D9Ex::R_InitDirect3D_Hk (UINT sdk)
   {
-    if (Utils::Hook::Call<bool ()> (0x5073F0) ())
-      return true;
+    if (IDirect3D9* const d3d9 = Direct3DCreate9Stub (sdk))
+      return d3d9;
 
     Game::Sys_Error (Utils::IsWineEnvironment ()
                      ? "Couldn't initialize Direct3D 9. Make sure your graphics drivers support Vulkan, which Wine DXVK needs to run the game."
                      : "Couldn't initialize Direct3D 9. Make sure your graphics drivers are up to date.");
-    return false;
+    return nullptr;
   }
 
   D3D9Ex::D3D9Ex()
@@ -774,8 +854,8 @@ namespace Components
     RUseD3D9Ex = Dvar::Register<bool>("r_useD3D9Ex", false, Game::DVAR_ARCHIVE, "Use extended d3d9 interface!");
 
     // Hook Interface creation
-    Utils::Hook::Set(0x6D74D0, Direct3DCreate9Stub);
+    Utils::Hook::Set(0x1403619C8, Direct3DCreate9Stub);
 
-    Utils::Hook (0x5078DD, R_InitDirect3D_Hk, HOOK_CALL).install ()->quick (); // R_InitGraphicsApi: R_InitDirect3D().
+    Utils::Hook (0x140032646, R_InitDirect3D_Hk, HOOK_CALL).install ()->quick (); // R_InitGraphicsApi
   }
 }

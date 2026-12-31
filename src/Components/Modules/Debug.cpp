@@ -1,6 +1,8 @@
 #include "Debug.hpp"
 #include "Events.hpp"
+#include "NetStats.hpp"
 #include "TextRenderer.hpp"
+#include "Vote.hpp"
 
 #include "Game/Engine/ScopedCriticalSection.hpp"
 
@@ -241,8 +243,14 @@ namespace Components
     Game::UI_DrawText(scrPlace, strFinal, std::numeric_limits<int>::max(), font6, MY_X, 110.0f, 1, 1, 0.4f, TextRenderer::WHITE_COLOR, 3);
   }
 
+  // On x86 we draw our debug overlays at the end of CG_DrawDebugOverlays(),
+  // which x64 compiles out. So instead we draw them after the call that
+  // comes right before where it would have been in CG_Draw2D().
+  //
   void Debug::CG_DrawDebugOverlays_Hk(const int localClientNum)
   {
+    Utils::Hook::Call<void(int)>(0x1400A8750)(localClientNum);
+
     assert(DebugOverlay);
     if (!DebugOverlay)
     {
@@ -279,7 +287,7 @@ namespace Components
     char from_ospath[MAX_OSPATH]{};
     const char* bug;
 
-    if (!*Game::logfile)
+    if (!Game::logfile)
     {
       Logger::PrintError(Game::CON_CHANNEL_ERROR, "CopyFile failed: logfile wasn't opened\n");
     }
@@ -298,10 +306,10 @@ namespace Components
 
     Game::Engine::ScopedCriticalSection _(Game::CRITSECT_CONSOLE, Game::Engine::SCOPED_CRITSECT_NORMAL);
 
-    if (*Game::logfile)
+    if (Game::logfile)
     {
-      Game::FS_FCloseFile(*Game::logfile);
-      *Game::logfile = 0;
+      Game::FS_FCloseFile(Game::logfile);
+      Game::logfile = 0;
     }
 
     Game::FS_BuildOSPath(Game::Sys_DefaultInstallPath(), "", "logs/console_mp.log", from_ospath);
@@ -359,16 +367,322 @@ namespace Components
     return PlayerDebugHealth;
   }
 
+  namespace
+  {
+    struct trDebugLine_t
+    {
+      float start[3];
+      float end[3];
+      float color[4];
+      int depthTest;
+    };
+
+    struct trDebugString_t
+    {
+      float xyz[3];
+      float color[4];
+      float scale;
+      char text[96];
+    };
+
+    static_assert(sizeof(trDebugLine_t) == 0x2C);
+    static_assert(sizeof(trDebugString_t) == 0x80);
+    static_assert(offsetof(Game::GfxCmdBufSourceState, viewParms) == 0x13C0);
+    static_assert(offsetof(Game::GfxCmdBufSourceState, viewParms3D) == 0x16B0);
+
+    template <typename T, int N>
+    struct DebugList
+    {
+      std::array<T, N> entries;
+      std::array<int, N> durations;
+      int num = 0;
+
+      void Add(const T& e, const int duration)
+      {
+        if (num + 1 > N)
+          return;
+
+        entries[num] = e;
+        durations[num] = duration;
+        ++num;
+      }
+
+      void Age()
+      {
+        for (int i (0); i < num;)
+        {
+          if (--durations[i] > 0)
+          {
+            ++i;
+            continue;
+          }
+
+          --num;
+          durations[i] = durations[num];
+          entries[i] = entries[num];
+        }
+      }
+    };
+
+    DebugList<trDebugLine_t, 2048> serverLines;
+    DebugList<trDebugString_t, 128> serverStrings;
+
+    std::mutex debugCopyMutex;
+    std::vector<trDebugLine_t> debugLinesCopy;
+    std::vector<trDebugString_t> debugStringsCopy;
+
+    unsigned int R_ConvertColorToBytes(const float* color)
+    {
+      const auto b ([] (const float f) -> unsigned char
+      {
+        const int i (static_cast<int>(f * 255.0f + 9.313225746154785e-10f));
+        return static_cast<unsigned char>(std::clamp(i, 0, 255));
+      });
+
+      Game::GfxColor r;
+      r.array[0] = b(color[2]);
+      r.array[1] = b(color[1]);
+      r.array[2] = b(color[0]);
+      r.array[3] = b(color[3]);
+      return r.packed;
+    }
+
+    // Like x86, we age the lists right before the server runs the part of
+    // its frame that this function starts and copy them once G_RunFrame()
+    // returns. So whatever the scripts add in a frame stays for that frame
+    // and the copy never holds a partial frame.
+    //
+    // Note that x64 inlines x86's SV_RunFrame() into its callers (and we run
+    // a copy of it in Threading), so we hook the two functions that every
+    // copy calls.
+    //
+    void(*SV_FrameAging_Original)();
+    void(*G_RunFrame_Original)(int);
+
+    void SV_FrameAging_Hk()
+    {
+      if (Game::cls->rendererStarted)
+      {
+        serverStrings.Age();
+        serverLines.Age();
+      }
+
+      SV_FrameAging_Original();
+    }
+
+    void G_RunFrame_Hk(const int levelTime)
+    {
+      G_RunFrame_Original(levelTime);
+
+      if (!Game::cls->rendererStarted)
+        return;
+
+      const std::lock_guard l (debugCopyMutex);
+      debugLinesCopy.assign(serverLines.entries.begin(), serverLines.entries.begin() + serverLines.num);
+      debugStringsCopy.assign(serverStrings.entries.begin(), serverStrings.entries.begin() + serverStrings.num);
+    }
+
+    constexpr int maxDebugLineVerts (0xAA5);
+
+    void RB_DrawDebugLines(const std::vector<trDebugLine_t>& lines)
+    {
+      if (lines.empty())
+        return;
+
+      const auto draw ([] (const Game::GfxPointVertex* verts, const int n, const bool depthTest)
+      {
+        if (n == 0)
+          return;
+
+        auto* const material (*Game::rgp_lineMaterial);
+
+        if (!depthTest)
+          *Game::rgp_lineMaterial = *Game::rgp_lineMaterialNoDepth;
+
+        Game::RB_DrawLines3D(n / 2, 1, verts);
+        *Game::rgp_lineMaterial = material;
+      });
+
+      std::array<Game::GfxPointVertex, maxDebugLineVerts + 1> verts;
+      int n (0);
+      bool depthTest (lines.front().depthTest != 0);
+
+      for (const auto& l: lines)
+      {
+        if ((l.depthTest != 0) != depthTest || n + 2 > maxDebugLineVerts)
+        {
+          draw(verts.data(), n, depthTest);
+          depthTest = l.depthTest != 0;
+          n = 0;
+        }
+
+        const auto c (R_ConvertColorToBytes(l.color));
+        verts[n] = {{l.start[0], l.start[1], l.start[2]}, {c}};
+        verts[n + 1] = {{l.end[0], l.end[1], l.end[2]}, {c}};
+        n += 2;
+      }
+
+      draw(verts.data(), n, depthTest);
+    }
+
+    void RB_DrawDebugStrings(Game::GfxCmdBufSourceState* source, const std::vector<trDebugString_t>& strings)
+    {
+      if (strings.empty())
+        return;
+
+      if (*Game::tessVertexCount != 0)
+        Game::RB_EndTessSurface();
+
+      Game::R_Set3D(source);
+
+      const auto& axis (source->viewParms.camera.axis);
+
+      for (const auto& s: strings)
+      {
+        const float x[3] {axis[1][0] * -s.scale, axis[1][1] * -s.scale, axis[1][2] * -s.scale};
+        const float y[3] {axis[2][0] * -s.scale, axis[2][1] * -s.scale, axis[2][2] * -s.scale};
+
+        Game::RB_DrawTextInSpace(s.text, *Game::backEnd_debugFont, s.xyz, x, y, R_ConvertColorToBytes(s.color));
+      }
+    }
+
+    void RB_DrawDebug(Game::GfxCmdBufSourceState* source)
+    {
+      Game::R_Set3D(source);
+
+      std::vector<trDebugLine_t> lines;
+      std::vector<trDebugString_t> strings;
+      {
+        const std::lock_guard l (debugCopyMutex);
+        lines = debugLinesCopy;
+        strings = debugStringsCopy;
+      }
+
+      RB_DrawDebugLines(lines);
+      RB_DrawDebugStrings(source, strings);
+
+      if (*Game::tessVertexCount != 0)
+        Game::RB_EndTessSurface();
+    }
+  }
+
+  void Debug::G_DebugLine(const float* start, const float* end, const float* color, const bool depthTest, const int duration)
+  {
+    if (!Game::cls->rendererStarted)
+      return;
+
+    trDebugLine_t l {};
+    std::memcpy(l.start, start, sizeof(l.start));
+    std::memcpy(l.end, end, sizeof(l.end));
+    std::memcpy(l.color, color, sizeof(l.color));
+    l.depthTest = depthTest;
+
+    serverLines.Add(l, duration);
+  }
+
+  void Debug::G_AddDebugString(const float* xyz, const float* color, const float scale, const char* text, const int duration)
+  {
+    if (!Game::cls->rendererStarted)
+      return;
+
+    trDebugString_t s {};
+    std::memcpy(s.xyz, xyz, sizeof(s.xyz));
+    std::memcpy(s.color, color, sizeof(s.color));
+    s.scale = scale;
+    strncpy_s(s.text, text, _TRUNCATE);
+
+    serverStrings.Add(s, duration);
+  }
+
+  bool Debug::ScoreboardDrawn;
+
+  // On x86 CG_Draw2D() keeps what CG_DrawScoreboard() returns so that it can
+  // leave out the mini console and the errors while the scoreboard is up.
+  // x64 drops that (it has neither of those to leave out), so we keep it
+  // ourselves for our copies of them.
+  //
+  int Debug::CG_DrawScoreboard_Hk(const int localClientNum)
+  {
+    const auto r = Utils::Hook::Call<int(int)>(0x1400E3F20)(localClientNum);
+    ScoreboardDrawn = r != 0;
+    return r;
+  }
+
+  // x64 also compiles out what x86 draws in CG_Draw2D() between
+  // CG_DrawDebugOverlays() and the say field (the vote, the lagometer, and
+  // so on), so we draw all of that right before Con_DrawSay().
+  //
+  void Debug::CG_Draw2D_Hk(const int localClientNum, const int x, const int y)
+  {
+    Vote::CG_DrawVote(localClientNum);
+    Game::CG_DrawLagometer(localClientNum);
+    Game::CG_DrawEntityCount(localClientNum);
+    Game::CG_DrawServerBandwidth(localClientNum);
+    Game::CG_DrawServerKillcamData(localClientNum);
+
+    // IW4x-32: the connection numbers of cl_netStats, down the upper left corner.
+    // This is the one place this build draws 2D text the engine compiled out of
+    // x64, so this is where the overlay hangs too.
+    //
+    NetStats::Draw(localClientNum);
+
+    if (const auto drawMaterialType = (*Game::cg_drawMaterial)->current.integer)
+    {
+      Game::CG_DrawMaterial(localClientNum, drawMaterialType);
+    }
+    else
+    {
+      Game::AimAssist_DrawDebugOverlay(localClientNum);
+    }
+
+    if (!ScoreboardDrawn)
+    {
+      if (Game::con_minicon->current.enabled)
+      {
+        Game::Con_DrawMiniConsole(localClientNum, 2, 4, 1.0f);
+      }
+
+      Game::Con_DrawErrors(localClientNum, 2, 300, 1.0f);
+    }
+
+    Utils::Hook::Call<void(int, int, int)>(0x1400ECEF0)(localClientNum, x, y); // Con_DrawSay
+  }
+
+  // And then CG_AddLagometerFrameInfo(), which x86 calls in
+  // CG_DrawActiveFrame() once it has set the time. We call it a little
+  // before the call we hook, which seems close enough for the lagometer.
+  //
+  void Debug::CG_DrawActiveFrame_Hk(const int localClientNum)
+  {
+    Game::CG_AddLagometerFrameInfo(&Game::cgArray[localClientNum]);
+
+    Utils::Hook::Call<void(int)>(0x1400E2A30)(localClientNum);
+  }
+
   Debug::Debug()
   {
     Events::OnDvarInit(CL_InitDebugDvars);
 
-    // Hook end of CG_DrawDebugOverlays (This is to ensure some checks are done before our hook is executed).
-    Utils::Hook(0x49CB0A, CG_DrawDebugOverlays_Hk, HOOK_JUMP).install()->quick();
+    Utils::Hook(0x1400D0FC9, CG_DrawDebugOverlays_Hk, HOOK_CALL).install()->quick(); // CG_Draw2D
+    Utils::Hook(0x1400D0F84, CG_DrawScoreboard_Hk, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1400D0FE6, CG_Draw2D_Hk, HOOK_CALL).install()->quick();
+    Utils::Hook(0x1400B82A4, CG_DrawActiveFrame_Hk, HOOK_CALL).install()->quick();
 
-    Utils::Hook::Set<void(*)()>(0x60BCEA, Com_Assert_f);
+    // Replace the assert command, which on x64 is an empty function, with
+    // ours. The game loads the function with a lea whose 32-bit displacement
+    // can't reach our module, so we point it at a relay to ours instead.
+    //
+    Utils::Hook::Displace(0x1401F547C, 7, 0x140080E30, reinterpret_cast<uintptr_t>(Utils::Hook::Relay(0x1401F5483, reinterpret_cast<void*>(Com_Assert_f))));
 
-    Utils::Hook(0x4487F7, Dvar_Register_PlayerDebugHealth, HOOK_CALL).install()->quick();
+    Utils::Hook(0x14008BF72, Dvar_Register_PlayerDebugHealth, HOOK_CALL).install()->quick();
+
+    if (!Dedicated::IsEnabled())
+    {
+      SV_FrameAging_Original = Utils::Hook::Detour(0x14023BB30, 9, &SV_FrameAging_Hk);
+      G_RunFrame_Original = Utils::Hook::Detour(0x14019EA50, 7, &G_RunFrame_Hk);
+
+      Utils::Hook(0x140072C70, RB_DrawDebug, HOOK_CALL).install()->quick();
+    }
 
 #ifdef _DEBUG
     Command::Add("bug", Com_Bug_f);

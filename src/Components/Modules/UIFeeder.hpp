@@ -1,5 +1,15 @@
 #pragma once
 
+extern "C"
+{
+  void UIFeeder_MouseEnterStub();
+  void UIFeeder_PlaySoundStub();
+  void UIFeeder_CheckSelectionStub();
+
+  bool UIFeeder_CheckFeeder();
+  int UIFeeder_CheckSelection(int feeder);
+}
+
 namespace Components
 {
   class UIFeeder : public Component
@@ -22,7 +32,6 @@ namespace Components
     static void Add(float feeder, GetItemCount_t itemCountCb, GetItemText_t itemTextCb, Select_t selectCb);
     static void Select(float feeder, unsigned int index);
 
-  private:
     struct Container
     {
       float feeder;
@@ -30,30 +39,34 @@ namespace Components
       int column;
     };
 
-    static Container Current;
+  private:
+    friend bool (::UIFeeder_CheckFeeder)();
+    friend int (::UIFeeder_CheckSelection)(int feeder);
 
     static Dvar::Var UIMapLong;
     static Dvar::Var UIMapName;
     static Dvar::Var UIMapDesc;
 
-    static void GetItemCountStub();
     static unsigned int GetItemCount();
 
-    static void GetItemTextStub();
     static const char* GetItemText();
 
-    static void SetItemSelectionStub();
     static bool SetItemSelection();
 
     static bool CheckFeeder();
     static int CheckSelection(int feeder);
-    static void CheckSelectionStub();
 
-    static void MouseEnterStub();
-    static void MouseSelectStub();
     static bool HandleClick(Game::itemDef_s* item);
-    static void HandleKeyStub();
-    static void PlaySoundStub();
+
+    static int (*UI_FeederCount_Original)(int localClientNum, float feeder);
+    static const char* (*UI_FeederItemText_Original)(int localClientNum, Game::itemDef_s* item, float feeder, int index, int column, float* s0, float* t0, float* s1, float* t1, Game::Material** handle);
+    static void (*UI_FeederSelection_Original)(int localClientNum, float feeder, int index);
+
+    static int UI_FeederCount_Hk(int localClientNum, float feeder);
+    static const char* UI_FeederItemText_Hk(int localClientNum, Game::itemDef_s* item, float feeder, int index, int column, float* s0, float* t0, float* s1, float* t1, Game::Material** handle);
+    static void UI_FeederSelection_Hk(int localClientNum, float feeder, int index);
+    static void MouseSelect_Hk(int localClientNum, float feeder, int index);
+    static void HandleKey_Hk(void* dc, Game::itemDef_s* item, Game::MenuEventHandlerSet* handler);
 
     static std::unordered_map<float, Callbacks> Feeders;
 
@@ -63,4 +76,9 @@ namespace Components
     static void ApplyMap([[maybe_unused]] const UIScript::Token& token, [[maybe_unused]] const Game::uiInfo_s* info);
     static void ApplyInitialMap([[maybe_unused]] const UIScript::Token& token, [[maybe_unused]] const Game::uiInfo_s* info);
   };
+}
+
+extern "C"
+{
+  extern Components::UIFeeder::Container UIFeeder_Current;
 }
