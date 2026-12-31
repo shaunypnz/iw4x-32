@@ -1,0 +1,24 @@
+IW4x-32 - who did what
+======================
+
+This mod was built by one person with the help of AI coding assistants. Nothing an assistant produced was used
+unchecked: every address, patch site and claim was verified against the engine and in live tests before it went
+into a build, and the build aborts if any expected address or original byte does not match.
+
+PROJECT OWNER (human)
+  - Idea, goals and decisions; play-testing on real PCs; hosting; release.
+
+AI CODING ASSISTANTS
+  - Reverse engineering of MW2 / IW4x: the 18-player limits in iw4x.exe and iw4x.dll (per-player arrays, loop
+    bounds, "entity number < 18 = player" checks, snapshot and voice limits, minimap, scoreboard).
+  - The IW4x-32 component in the IW4x source: the engine tables, the in-memory patcher, the 18/32 layout switch
+    and the lag-compensation rewrite (src/Components/Modules/IW4x32.cpp).
+  - The player kit, its auto-updater and the release workflow; the automated test rig (dedicated server + bots
+    + a real client) that every release passes before it is published.
+  - Drafts of the readme, compatibility notes and hosting guide, checked and rewritten where needed.
+
+OFFICIAL SOFTWARE THIS IS BASED ON
+  - Call of Duty: Modern Warfare 2 (Activision / Infinity Ward).
+  - IW4x (https://github.com/iw4x/iw4x-client, GPL-3.0). The iw4x.dll in this kit is built from a fork of
+    that source with the IW4x-32 commits on top; the fork is the complete source of the changes.
+  This project is not affiliated with Activision, Infinity Ward or the IW4x team.

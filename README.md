@@ -1,3 +1,95 @@
+# IW4x-32
+
+Modern Warfare 2 (2009) multiplayer with up to <!--iw4x32:slots-->128<!--/iw4x32:slots--> players on a server instead of 18.
+
+It's a modified version of [IW4x](https://github.com/iw4x/iw4x-client) for the 64-bit Steam game. The maps, guns and killstreaks are the ones you know, and
+you can still join normal IW4x servers with it.
+
+Current version: <!--iw4x32:version-->v3.14-r5562<!--/iw4x32:version-->, built on IW4x <!--iw4x32:iw4x-->r5562<!--/iw4x32:iw4x-->. [Release notes](https://github.com/shaunypnz/iw4x-32/releases/latest)
+
+## Install
+
+You need Call of Duty: Modern Warfare 2 (2009) from Steam. The Microsoft Store version doesn't work.
+
+- **Windows:** download [IW4x-32.bat](https://github.com/shaunypnz/iw4x-32/releases/latest/download/IW4x-32.bat) and double-click it. If Windows says it protected your PC, click
+  "More info" and then "Run anyway".
+- **Linux and Steam Deck:** download [IW4x-32.sh](https://github.com/shaunypnz/iw4x-32/releases/latest/download/IW4x-32.sh) and run `sh IW4x-32.sh` in a terminal.
+
+The first time, it finds your game, installs IW4x with the [official launcher](https://github.com/iw4x/launcher), adds
+IW4x-32 and makes a shortcut. After that, use the shortcut. It checks for updates every time you start it.
+
+The shortcut first looks for updates to IW4x and IW4x-32, then opens a small menu where you can play IW4x-32, play normal IW4x, change the renderer or uninstall. If you don't
+press anything it starts IW4x-32 after 5 seconds.
+
+## Graphics
+
+The game starts with Direct3D 9, which looks the way Modern Warfare 2 always has. The graphics upgrades come with our
+Vulkan renderer. Pick it under Options > IW4X-32 GRAPHICS and press "Apply now", or choose it in the start menu. With
+Vulkan you get:
+
+- sharper ground, grass and metal textures, starting with Rust and Estate (made by us, on by default)
+- a Detail setting for cleaner textures at an angle, and grass and props that keep their shape further away
+- ray traced shadows, ambient light and reflections, if your graphics card supports it
+- FSR 1 for more frames, or a higher render scale for a sharper picture
+- SMAA for smooth edges, and HDR if your screen has it
+- sharper sun shadows, and moving shadows, where the sun drifts slowly and the shadows move with it
+
+Blood and gore can be changed or turned off with either renderer. Bullet wounds on bodies need Vulkan.
+
+Vulkan and ray tracing are new. If something looks wrong, switch back to Direct3D 9 and
+[tell us about it](https://github.com/shaunypnz/iw4x-32/issues).
+
+## Host a server
+
+Run `IW4x-32.bat --server` (on Linux `./IW4x-32.sh --server`) and choose how many players: 32, 64, 96 or <!--iw4x32:slots-->128<!--/iw4x32:slots-->. The first start creates `userraw\server_iw4x32.cfg` in your game folder. Set
+the server name, rcon password and maps there, then restart the server.
+
+Forward UDP port 28960 on your router so other people can join. To add bots, type `spawnBot 10` in the server console.
+
+Everyone who joins needs v3.7 or newer. 32 is what you get if you don't choose.
+
+## What we're working on
+
+- a native Linux version, without Proton or Wine
+- map voting, squads and better match stats
+
+## What we changed
+
+<!--iw4x32:patches-->
+IW4x-32 is official IW4x r5562 with these changes:
+
+- The player limit goes from 18 to 128.
+- The game's per-player tables are made bigger in memory when it starts. The game's own exe is not modified.
+- Networking, the server browser and server status can count past 18 players.
+- Voice, votes, UAV and the game scripts work for the extra players too.
+- Bot aiming and pathfinding can run in the DLL instead of in scripts, which leaves room for more bots.
+- There is a graphics menu, with our own Vulkan renderer as an option.
+- Blood and wounds were redone, and can be turned off.
+- Updates come from this repo, and only signed ones are installed. Crash reports are switched off.
+
+Every change in the source has a comment starting with `IW4x-32:`, so `git grep "IW4x-32:"` finds them all.
+When IW4x puts out a new version we merge it, rebuild, and test on a 128-slot server with bots and a real client before releasing.
+<!--/iw4x32:patches-->
+
+## Is it safe?
+
+The source is all here, under GPL-3.0. IW4x-32 replaces one file in your game folder, `iw4x.dll`, and keeps a
+backup of the official one. It also makes a shortcut. It doesn't touch the registry or install any services, and it doesn't send crash reports.
+
+Updates have to be signed, and every file is checked before anything gets replaced. The checksums are in `files\SHA256SUMS.txt`.
+
+Most of our testing is on Linux with Proton and Wine. If you hit a problem on Windows, please
+[open an issue](https://github.com/shaunypnz/iw4x-32/issues).
+
+## Credits
+
+Thanks to the IW4x team, whose work this is built on. IW4x-32 is by shaunypnz. It isn't affiliated with Activision, Infinity Ward or the IW4x team.
+
+---
+
+<details>
+<summary>IW4x's own readme, for building from source</summary>
+
 ![license](https://img.shields.io/github/license/iw4x/iw4x-client.svg)
 [![build](https://github.com/iw4x/iw4x-client/actions/workflows/build.yml/badge.svg?branch=develop)](https://github.com/iw4x/iw4x-client/actions)
 
@@ -185,3 +277,5 @@ This software has been created purely for the purposes of
 academic research. It is not intended to be used to attack
 other systems. Project maintainers are not responsible or
 liable for misuse of the software. Use responsibly.
+
+</details>

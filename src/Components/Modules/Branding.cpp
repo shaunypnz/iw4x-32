@@ -2,6 +2,19 @@
 
 #include <version.hpp>
 
+// IW4x-32: our own build name "IW4x-32 r<rev>-<build>" in every text a player reads (owner 2026-12-11, text
+// chosen 2026-12-12). The build step that wrote the included version.hpp carries it: make_version_h.py for
+// the Wine build (src/version.hpp -> src/version.h) and revision.lua for a premake buildinfo (build/src);
+// an upstream-only tree (no IW4x-32 build step) keeps the upstream texts and still compiles.
+#if !defined(IW4X32_VERSION_STR) && defined(__has_include) && __has_include(<version.h>)
+#include <version.h>
+#endif
+#if defined(IW4X32_VERSION_STR)
+#define IW4X32_NAME IW4X32_VERSION_STR
+#else
+#define IW4X32_NAME REVISION_STR
+#endif
+
 namespace Components
 {
   Dvar::Var Branding::CGDrawVersion;
@@ -49,9 +62,9 @@ namespace Components
   const char* Branding::GetBuildNumber()
   {
 #ifdef EXPERIMENTAL_BUILD
-    return REVISION_STR "-develop latest " __DATE__ " " __TIME__;
+    return IW4X32_NAME "-develop latest " __DATE__ " " __TIME__;
 #else
-    return REVISION_STR " latest " __DATE__ " " __TIME__;
+    return IW4X32_NAME " latest " __DATE__ " " __TIME__;
 #endif
   }
 
@@ -104,7 +117,7 @@ namespace Components
     // version from, reached through a 'lea'. So we place our string in its
     // stead, which the format then leaves as is since it has no conversions.
     //
-    Utils::Hook::PlaceString(0x14026F26E, 7, 0x1403A290C, "IW4x " REVISION_STR);
+    Utils::Hook::PlaceString(0x14026F26E, 7, 0x1403A290C, IW4X32_NAME);
 
     // Short version dvar
     //
@@ -119,9 +132,9 @@ namespace Components
     //
     Utils::Hook::PlaceString(0x1401F54A5, 7, 0x140387AA8, BUILD_TYPE);
 #ifdef EXPERIMENTAL_BUILD
-    Utils::Hook::PlaceString(0x1401F5497, 7, 0x140389580, REVISION_STR "-develop");
+    Utils::Hook::PlaceString(0x1401F5497, 7, 0x140389580, IW4X32_NAME "-develop");
 #else
-    Utils::Hook::PlaceString(0x1401F5497, 7, 0x140389580, REVISION_STR);
+    Utils::Hook::PlaceString(0x1401F5497, 7, 0x140389580, IW4X32_NAME);
 #endif
 
     Utils::Hook(0x1401E6960, GetBuildNumber, HOOK_JUMP).install()->quick();
@@ -151,19 +164,19 @@ namespace Components
     //
     Utils::Hook(0x140101D0C, CL_DrawDebugOverlays_Hk, HOOK_CALL).install()->quick();
 
-    // Console title
+    // Console title - IW4x-32: our name here too (these carried REVISION_STR; task 2026-12-11)
     //
     if (Dedicated::IsEnabled())
     {
 #ifdef EXPERIMENTAL_BUILD
-      Utils::Hook::PlaceString(0x1402A7BD6, 7, 0x1403A8A20, "IW4x " REVISION_STR "-develop: Dedicated");
+      Utils::Hook::PlaceString(0x1402A7BD6, 7, 0x1403A8A20, IW4X32_NAME "-develop: Dedicated");
 #else
-      Utils::Hook::PlaceString(0x1402A7BD6, 7, 0x1403A8A20, "IW4x " REVISION_STR ": Dedicated");
+      Utils::Hook::PlaceString(0x1402A7BD6, 7, 0x1403A8A20, IW4X32_NAME ": Dedicated");
 #endif
     }
     else
     {
-      Utils::Hook::PlaceString(0x1402A7BD6, 7, 0x1403A8A20, "IW4x (" REVISION_STR "): Console");
+      Utils::Hook::PlaceString(0x1402A7BD6, 7, 0x1403A8A20, IW4X32_NAME ": Console");
     }
   }
 }
