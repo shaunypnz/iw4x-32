@@ -11,7 +11,7 @@
 #include <atomic>
 #include <filesystem>
 #include <mutex>
-#include <unordered_set>
+#include <unordered_map>
 
 namespace Components
 {
@@ -21,7 +21,7 @@ namespace Components
 
     std::once_flag                  listed;
     std::atomic<int>                loaded {-1}; // what this start read: -1 = nothing yet
-    std::unordered_set<std::string> pack; // names, lower case; not written after `listed`
+    std::unordered_map<std::string, std::string> pack; // name -> folder; not written after `listed`
 
     std::string
     lower (std::string s)
@@ -33,8 +33,12 @@ namespace Components
       return s;
     }
 
-    // List the pack once, so that a picture that isn't in it costs a set
+    // List the packs once, so that a picture that isn't in them costs a set
     // lookup and not a search through every folder and archive.
+    //
+    // images_hd is the kit's own pack; images_hd_full is the optional full
+    // pack the owner's art tasks add to. The kit folder wins where a name is
+    // in both, so a kit picture is never shadowed by one from the full pack.
     //
     void
     list_pack ()
@@ -45,21 +49,36 @@ namespace Components
       if (!wanted || !IW4x32Vk::Vulkan ())
         return;
 
-      const std::filesystem::path d (
-        std::filesystem::path ((*Game::fs_basepath)->current.string) / "IW4x-32" / "files" / "images_hd");
+      const std::filesystem::path base (
+        (*Game::fs_basepath)->current.string);
 
-      std::error_code ec;
-      for (std::filesystem::directory_iterator i (d, ec), e; !ec && i != e; i.increment (ec))
+      const std::filesystem::path dirs[] = {
+        base / "IW4x-32" / "files" / "images_hd",
+        base / "IW4x-32" / "files" / "images_hd_full", // IW4x-32: the optional full pack; kit folder wins
+      };
+
+      for (const std::filesystem::path& d : dirs)
       {
-        // u8string: string() throws on a name this system's own character set can't hold
-        const auto u (i->path ().filename ().u8string ());
-        const std::string f (lower (std::string (u.begin (), u.end ())));
+        const std::string folder (d.filename ().string ());
+        std::error_code ec; // fresh per folder: a missing images_hd_full must not stop the scan
 
-        if (f.size () > 4 && f.ends_with (".iwi"))
-          pack.insert (f.substr (0, f.size () - 4));
+        for (std::filesystem::directory_iterator i (d, ec), e; !ec && i != e; i.increment (ec))
+        {
+          // u8string: string() throws on a name this system's own character set can't hold
+          const auto u (i->path ().filename ().u8string ());
+          const std::string f (lower (std::string (u.begin (), u.end ())));
+
+          if (f.size () > 4 && f.ends_with (".iwi"))
+            pack.emplace (f.substr (0, f.size () - 4), folder); // emplace keeps the first: images_hd is listed first
+        }
       }
 
-      Logger::Print ("IW4X32_HD;on=1;pictures={}\n", pack.size ());
+      // The `iw4x32: ` prefix is not decoration: a live test reads a console
+      // as its last 400 KB plus the `iw4x32: ` lines of everything before
+      // that, and a client logs megabytes of renderer lines after this one.
+      // Without the prefix this line is before the window and out of the
+      // fetch, and the run's gate reads a console that never said it.
+      Logger::Print ("iw4x32: IW4X32_HD;on=1;pictures={}\n", pack.size ()); // IW4x-32: the prefix is the harness's keep-filter on early console lines
     }
   }
 
@@ -89,8 +108,8 @@ namespace Components
   {
     std::call_once (listed, list_pack);
 
-    const bool hd (!pack.empty () && pack.contains (lower (name)));
+    const auto it (pack.find (lower (name)));
 
-    return std::string (hd ? "images_hd/" : "images/") + name + ".iwi";
+    return std::string (it != pack.end () ? (it->second + "/") : "images/") + name + ".iwi";
   }
 }

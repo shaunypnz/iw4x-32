@@ -166,7 +166,7 @@ namespace Components::GSC
     // and it cannot be a trampoline this hooking system produces (relay pages are 64 KiB
     // aligned, a trampoline sits at base+used with used < 4096, so its low 16 bits are < 0x1000;
     // 0x4340 is not). The stub/slot zip, the table's position-independence, the copied prologues
-    // and the fork's engine patch were each ruled out as the cause (QWEN_REPORT.md).
+    // and the fork's engine patch were each ruled out as the cause.
     //
     // Skipping only the offending entry is not safe either: the clobber provably reached slot 12
     // and nothing bounds it to one slot - only slot 12 faulted because its entry was called
@@ -177,8 +177,8 @@ namespace Components::GSC
     // reconnect included); the counting and the detours return with the clobber fixed, and the
     // slots will then live outside the clobbered region. The new engine still initialises and
     // still prints its stats line, and script_engine still gates it.
-    Logger::Print("IW4x-32: gsc: script_engine 1 - detours held back (trampoline fault, see "
-      "QWEN_REPORT.md): every old entry runs untouched, the new engine answers none of them yet\n");
+    Logger::Print("IW4x-32: gsc: script_engine 1 - detours held back (trampoline fault): "
+      "every old entry runs untouched, the new engine answers none of them yet\n");
 
     installed = true;
   }
