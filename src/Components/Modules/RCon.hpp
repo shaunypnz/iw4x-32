@@ -7,6 +7,12 @@ namespace Components
   public:
     RCon();
 
+    // IW4x-32: whether this source is on the RconWhitelistAdd list. The out-of-band query
+    // limiter (Oob.cpp) exempts exactly these addresses; reading the list beats registering a
+    // second RconWhitelistAdd, whose name the command map would hand to whoever ran last.
+    //
+    static bool IsAddressWhitelisted(const Network::Address& address);
+
   private:
     class Container
     {

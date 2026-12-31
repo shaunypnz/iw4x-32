@@ -44,6 +44,7 @@
 #include "Modules/IW4x32ScriptPool.hpp"
 #include "Modules/IW4x32Endon.hpp"
 #include "Modules/IW4x32Scoreboard.hpp"
+#include "Modules/IW4x32Squads.hpp"
 #include "Modules/IW4x32X64.hpp"
 #include "Modules/ForceUAV.hpp"
 #include "Modules/Gamma.hpp"
@@ -54,6 +55,9 @@
 #include "Modules/MapDump.hpp"
 #include "Modules/MapRotation.hpp"
 #include "Modules/Maps.hpp"
+// IW4x-32: per-match JSON records on the server, written at intermission - the data
+// iw4x32/tools/matchstats_html.py turns into a stats page.
+#include "Modules/MatchStats.hpp"
 #include "Modules/Materials.hpp"
 #include "Modules/Missile.hpp"
 #include "Modules/ModList.hpp"
@@ -63,7 +67,13 @@
 #include "Modules/News.hpp"
 #include "Modules/Node.hpp"
 #include "Modules/Operator.hpp"
+// IW4x-32: the out-of-band query limiter (Oob.cpp) - the dvars exist before the first packet
+#include "Modules/Oob.hpp"
+// IW4x-32: the edge relay route - the typed name, the route probe, the peer introductions. Its
+// dvars land on OnDvarInit and its hooks sit on the connect path Party.cpp marks.
+#include "Modules/GatewayRoute.hpp"
 #include "Modules/Party.hpp"
+#include "Modules/PerfGovernor.hpp"
 #include "Modules/PlayerCommands.hpp"
 #include "Modules/PlayerMovement.hpp"
 #include "Modules/PlayerName.hpp"
@@ -85,6 +95,7 @@
 #include "Modules/Compatibility/IW3/World.hpp"
 #include "Modules/Compatibility/IW3/MaterialSort.hpp"
 #include "Modules/Compatibility/IW3/Script.hpp"
+#include "Modules/StatusApi.hpp"
 #include "Modules/SlowMotion.hpp"
 #include "Modules/StartupMessages.hpp"
 #include "Modules/Stats.hpp"
@@ -103,6 +114,7 @@
 #include "Modules/Vote.hpp"
 #include "Modules/Weapon.hpp"
 #include "Modules/Window.hpp"
+#include "Modules/Iw4x32Ident.hpp"
 #include "Modules/Renderer.hpp"
 #include "Modules/Sound.hpp"
 
@@ -131,6 +143,7 @@ namespace Components
     Register(new IW4x32ScriptPool()); // IW4x-32: before anything runs a script
     Register(new IW4x32Endon());
     Register(new IW4x32Scoreboard());
+    Register(new IW4x32Squads()); // IW4x-32: sv_squads - squads of four above 18 slots, off by default
 
     // High priority
     //
@@ -205,6 +218,21 @@ namespace Components
     Register(new News());
     Register(new Node());
     Register(new Operator());
+    // IW4x-32: the out-of-band query limiter for getStatus/getInfo/getPlaylist. Nothing to hook:
+    // the handlers these three components register ask Oob::Allow before they answer (see
+    // Oob.cpp); the component itself is only the dvars and the decision core's state.
+    Register(new Oob());
+    // IW4x-32: server identity - answers "iw4x32Ident <nonce>" when a certificate is loaded
+    // (Iw4x32Ident.cpp). It asks Oob::AllowIdent first, so it comes after the limiter.
+    Register(new Iw4x32Ident());
+    // IW4x-32: before Party - the component only registers dvars, verbs and the retry clock, and
+    // Party's marked lines (connect / reconnect / infoResponse) call into it from the first
+    // connect on.
+    Register(new GatewayRoute());
+    // IW4x-32: the server performance governor. Nothing to hook - it reads the
+    // frame clock on the scheduler's server pipeline and drives two stock
+    // server dvars (see PerfGovernor.cpp).
+    Register(new PerfGovernor());
     Register(new Party());
     Register(new player_commands());
     Register(new PlayerMovement());
@@ -221,6 +249,7 @@ namespace Components
     Register(new Security());
     Register(new ServerCommands());
     Register(new ServerDemo());
+    Register(new MatchStats());
     Register(new ServerInfo());
     Register(new ServerList());
     Register(new Session());
@@ -228,6 +257,10 @@ namespace Components
     Register(new IW3::World());
     Register(new IW3::MaterialSort());
     Register(new IW3::Script());
+    // IW4x-32: sv_statusApi - the read-only JSON status for sites and bots. After Scheduler()
+    // because everything it does hangs on the SERVER pipeline, and nothing about a client run is
+    // touched (its constructor returns before the first dvar on a non-dedicated start).
+    Register(new StatusApi());
     Register(new SlowMotion());
     Register(new Sound());
     Register(new StartupMessages());

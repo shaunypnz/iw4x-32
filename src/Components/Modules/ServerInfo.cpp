@@ -2,6 +2,7 @@
 
 #include "ServerInfo.hpp"
 #include "Controller.hpp"
+#include "Oob.hpp"
 #include "Party.hpp"
 #include "ServerList.hpp"
 #include "UIFeeder.hpp"
@@ -141,7 +142,8 @@ namespace Components
 
     if (!maxClientCount)
     {
-      maxClientCount = *Game::party_maxplayers ? (*Game::party_maxplayers)->current.integer : 18;
+      // IW4x-32: with no party to ask, advertise our slot count.
+      maxClientCount = *Game::party_maxplayers ? (*Game::party_maxplayers)->current.integer : static_cast<int>(Game::MAX_CLIENTS);
     }
 
     Utils::InfoString info(Game::Dvar_InfoString_Big(Game::DVAR_SERVERINFO));
@@ -201,6 +203,15 @@ namespace Components
 
     Network::OnClientPacket("getStatus", [](const Network::Address& address, [[maybe_unused]] const std::string& data)
     {
+      // IW4x-32: the answer is a full info string plus a line per player, the source is UDP and
+      // the source in a UDP header is the sender's to choose - ask the limiter before answering
+      // anyone (Oob.cpp). A dropped ask sends nothing back.
+      //
+      if (!Oob::Allow(address, Oob::STATUS))
+      {
+        return;
+      }
+
       std::string playerList;
 
       Utils::InfoString info = GetInfo();

@@ -316,7 +316,7 @@ namespace Components
     {
       if (params->size() < 2)
       {
-        Logger::Print("Usage: %s <ip-address>\n", params->get(0));
+        Logger::Print("Usage: {} <ip-address>\n", params->get(0));
         return;
       }
 
@@ -338,6 +338,18 @@ namespace Components
       flag.emplace(Flags::HasFlag("disable-rate-limit-check"));
     }
     return flag.value();
+  }
+
+  // IW4x-32: see RCon.hpp. The hash is the one RconWhitelistAdd itself stores.
+  //
+  bool RCon::IsAddressWhitelisted(const Network::Address& address)
+  {
+    if (RConAddresses.empty())
+    {
+      return false;
+    }
+    const auto hash = std::hash<std::uint32_t>()(*reinterpret_cast<const std::uint32_t*>(address.getIP().bytes));
+    return std::ranges::find(RConAddresses, hash) != RConAddresses.end();
   }
 
   void RCon::RConExecutor(const Network::Address& address, std::string data)
