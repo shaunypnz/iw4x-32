@@ -1,4 +1,8 @@
 v3.15-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+v3.16-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+    - The scoreboard (Tab) lists everyone again on servers with more than about 40 players. The server needs v3.16.
+    - The heartbeat sensor no longer crashes your game on servers with about 70 players or more.
+
 
 v3.14-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
     - Mod and map downloads from a server no longer hang forever: one that stops moving for a minute is ended

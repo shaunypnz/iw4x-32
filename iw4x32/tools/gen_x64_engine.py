@@ -87,6 +87,7 @@ SCORE = 0x38
 COMPASS_ACTOR = 0x3C
 COMPASS_STOCK = STOCK + CLONES          # 26 actors: players + corpses
 COMPASS_ACTORS = PLAYERS + CLONES       # 40
+TRACKER_PING = 0x14                     # { int time; float yaw; float yawMin; float yawMax; int } of the heartbeat sensor
 OVERHEAD_FADE = 12                      # { int lastSeenTime; int firstSeenTime; bool visible; }
 
 # ---- regions ---------------------------------------------------------------------------------------------------
@@ -100,6 +101,11 @@ REGIONS = [
      "cg_s: its bgs.clientinfo[18] grows to 128 rows in place, the tail after it moves up by 110 rows (SPLITS)"),
     ("compass_actors", 0x140467D90, COMPASS_STOCK * COMPASS_ACTOR, COMPASS_ACTORS * COMPASS_ACTOR, 24,
      "s_compassActors[26] = 18 players + 8 corpses -> 128 players + 8 corpses"),
+    ("tracker_pings", 0x140460590, COMPASS_STOCK * TRACKER_PING, COMPASS_ACTORS * TRACKER_PING, 4,
+     "the heartbeat sensor's last sweep over each compass actor [26]: its loops run over all actors (compass_loop_all_1), "
+     "so actor 96 of a full 128-slot server wrote over the cg_cullBullet dvars and the next shot crashed the client"),
+    ("tracker_pings_old", 0x1404607A0, COMPASS_STOCK * TRACKER_PING, COMPASS_ACTORS * TRACKER_PING, 4,
+     "the sweep before it, still fading [26]: written beside tracker_pings, past its end from actor 26 on"),
     ("overhead_name_fade", 0x140469120, STOCK * OVERHEAD_FADE, PLAYERS * OVERHEAD_FADE, 8,
      "when each teammate's overhead name was last/first seen [18] (0x1400D1730, by client number, unchecked): clients "
      "18+ wrote over the head icon materials that follow it, and drawing one of those icons crashed the client"),
@@ -445,10 +451,14 @@ PATCHES += [
     ("compass_memset", 0x1400CCDAD, "imm", COMPASS_STOCK * COMPASS_ACTOR, COMPASS_ACTORS * COMPASS_ACTOR, False, "compass: memset(actors)"),
     ("compass_loop_all_1", 0x1400B3EC4, "imm", COMPASS_STOCK, COMPASS_ACTORS, False, "compass: for each of 26 actors"),
     ("compass_loop_all_2", 0x1400B4B7B, "imm", COMPASS_STOCK, COMPASS_ACTORS, False, "compass: for each of 26 actors"),
+    ("tracker_loop", 0x1400B4A52, "raw", "8d7b0d4803c84803f0", "8d7b%02x4803c84803f0" % (COMPASS_ACTORS // 2), False,
+     "heartbeat sensor: for each of 26 actors, two a turn (rbx is 0)"),
     ("compass_loop_players_1", 0x1400CD16A, "imm", STOCK, PLAYERS, False, "compass: for each of 18 player actors"),
     ("compass_loop_players_2", 0x1400CDB57, "raw", "4183ff120f8ccffaffff", "4183ff7f0f8ecffaffff", False,
      "compass: for each of 18 players (actor + clientinfo)"),
-] + [("compass_stride_%x" % va, va, "imm", COMPASS_STOCK * COMPASS_ACTOR, COMPASS_ACTORS * COMPASS_ACTOR, False,
+] + [("tracker_size_%x" % va, va, "imm", COMPASS_STOCK * TRACKER_PING, COMPASS_ACTORS * TRACKER_PING, False,
+      "heartbeat sensor: memset(pings[26]) or localClientNum * sizeof(pings[26])")
+     for va in (0x1400B3EDE, 0x1400B429A, 0x1400B42B5, 0x1400B463D, 0x1400B4662, 0x1400B4A4B)] + [("compass_stride_%x" % va, va, "imm", COMPASS_STOCK * COMPASS_ACTOR, COMPASS_ACTORS * COMPASS_ACTOR, False,
       "compass: localClientNum * sizeof(actors[26])")
      for va in (0x1400B3EB1, 0x1400B4B6D, 0x1400B5330, 0x1400CD153, 0x1400CD604, 0x1400CE991, 0x1400D004B)] + [
 

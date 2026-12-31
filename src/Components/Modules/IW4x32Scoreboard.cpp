@@ -71,6 +71,27 @@ namespace Components
       Game::SV_GameSendServerCommand(clientNum, type, part.data());
     }
 
+    // The server keeps one unsent score command per client: a new one takes the place of whichever starts with the
+    // same letter. Of a list in parts only the last part would ever leave, and the client would show no scoreboard.
+    // So a part only takes the place of the same part of an older list. client: the reliable commands, 0x408 bytes each
+    // (the text, then its type at 0x404) from 0xA70, the last one written at 0x20E70, the last one sent at 0x20E78.
+    int ReplaceableCommand(const char* const client, const char* const text)
+    {
+      if (text[0] != SCORES || text[1] != ' ' || text[2] != '@')
+      {
+        return Utils::Hook::Call<int(const char*, const char*)>(0x14023A530)(client, text);
+      }
+
+      const auto word = std::string_view(text).substr(0, std::string_view(text).find('/') + 1); // "b @<first row>/"
+      const auto at = reinterpret_cast<std::uintptr_t>(client);
+      for (int i = Int(at + 0x20E78) + 1; i <= Int(at + 0x20E70); ++i)
+      {
+        const auto* const command = client + 0xA70 + static_cast<std::size_t>(i & 0x7F) * 0x408;
+        if (Int(reinterpret_cast<std::uintptr_t>(command) + 0x404) != 0 && std::strncmp(command, word.data(), word.size()) == 0) return i;
+      }
+      return -1;
+    }
+
     // The client: CG_ParseScores reads the words of the current command.
     void ParseScores()
     {
@@ -128,6 +149,7 @@ namespace Components
   {
     Call(0x14019934F, 0x140231910, SendScores); // the client's "score" command
     Call(0x140199B06, 0x140231910, SendScores); // the same list, sent from elsewhere
+    Call(0x14023A0FA, 0x14023A530, ReplaceableCommand); // SV_AddServerCommand: which unsent command does this one replace
     Call(0x1400E658E, 0x1400E82E0, ParseScores);
   }
 }
