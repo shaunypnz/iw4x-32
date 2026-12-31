@@ -33,7 +33,8 @@ namespace Components
 
   long Security::AtolAdjustPlayerLimit(const char* string)
   {
-    return std::min<long>(std::atol(string), 18);
+    // IW4x-32: a party host may join up to our slot count, not the stock 18.
+    return std::min<long>(std::atol(string), static_cast<long>(Game::MAX_CLIENTS));
   }
 
   void Security::SelectStringTableEntryInDvar_Stub()
@@ -186,7 +187,11 @@ namespace Components
 
     // Note that on x86 we also fix the call of G_LogPrintf() in
     // GScr_LogPrint(), which passes the script's text as the format. On x64
-    // logprint does nothing at all, so there is nothing to fix.
+    // logprint does nothing at all, so there is nothing to fix here.
+    //
+    // IW4x-32: "does nothing" was the engine's answer, not ours to keep - x64's builtin is
+    // a `ret` where x86 has a printer, so a script could not write the game log at all. Logger
+    // answers the name with a builtin of our own (Logger::GScr_LogPrint).
     //
 
     // Fix packets causing buffer overflow

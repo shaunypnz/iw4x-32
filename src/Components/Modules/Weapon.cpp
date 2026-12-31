@@ -1,6 +1,11 @@
 #include "Weapon.hpp"
 
+#include "Command.hpp"
+#include "Dvar.hpp"
 #include "GSC/Script.hpp"
+#include "IW4x32X64.hpp"
+#include "Logger.hpp"
+#include "Game/IW4x32X64Engine.hpp"
 
 extern "C"
 {
@@ -12,23 +17,61 @@ namespace Components
   const Game::dvar_t* Weapon::CGRecoilMultiplier;
   const Game::dvar_t* Weapon::BGDisableDoubleTaps;
 
+  // IW4x-32: makes iw4x32_altmodestat print the weapons with any alternate
+  // mode state one per line as well
+  //
+  static Dvar::Var IW4x32AltModeStatAll;
+
   std::unordered_map<std::string, Weapon::RawWeapon> Weapon::RawWeapons;
   std::unordered_map<std::string, OAT::WeaponFile> Weapon::RawWeaponFiles;
   std::uint16_t* Weapon::AltModePrimaries;
-  std::uint32_t* Weapon::AltModeBits;
+  std::uint32_t* Weapon::AltModeBits; // IW4x-32
 
   namespace
   {
     constexpr uintptr_t ImageBase = 0x140000000;
 
+    // IW4x-32: where the weapon complete defs live for reading. The stock array is the
+    // image's own until PatchLimit() moves it, and after that it is the copy the patched
+    // instructions reach, so this starts at the image and is retargeted with them.
+    //
+    const void* const* CompleteDefs (
+        reinterpret_cast<const void* const*>(0x14043F1B0));
+
     // The cg_s that the cgame reaches the primaries of the alternate mode
     // weapons from, and the alternate mode bits of the weapons.
     //
-    constexpr uintptr_t ClientGame = 0x140474820;
+    // IW4x-32: IW4x32X64 moves cg_s (its clientinfo[] grows) before this
+    // component patches anything, so the cg-relative instructions rebase on
+    // where cg_s is now, not on the image's stock cgArray.
+    //
+    uintptr_t
+    ClientGame()
+    {
+      return reinterpret_cast<uintptr_t>(Game::cgArray);
+    }
 
     // The words of the alternate mode bits, one bit per weapon.
     //
     constexpr size_t AltModeWords = (Weapon::WEAPON_LIMIT + 31) / 32;
+
+    // The alternate mode bits inside the stock cg_s. The game gives them 44
+    // words, which is its own limit and not ours.
+    //
+    constexpr size_t StockAltModeBits (0x110A84);
+
+    // Where our moved cg_s holds the field the stock image keeps at
+    // stockOffset. IW4x32X64 puts the grown bytes of the region at its split,
+    // so everything from there on moved up by them - the rule the mover
+    // applied to its own three sites before this component patched anything.
+    //
+    constexpr size_t
+    MovedCgOffset(const size_t stockOffset)
+    {
+      const auto& cg (::IW4x32X64::REGIONS[::IW4x32X64::REGION_CG]);
+
+      return stockOffset >= cg.split ? stockOffset + cg.size - cg.stockSize : stockOffset;
+    }
 
     // An instruction at place, length bytes long.
     //
@@ -361,8 +404,31 @@ namespace Components
   void* Weapon::CG_ClearState(void* cg, int value, std::size_t size)
   {
     std::fill_n(AltModePrimaries, WEAPON_LIMIT, static_cast<std::uint16_t>(0));
+    // IW4x-32: PatchLimit() has filled AltModeBits long before the cgame clears
+    // its state (the two hooks are cgame call sites, reached on a connect and a
+    // level change).
+    //
     std::fill_n(AltModeBits, AltModeWords, static_cast<std::uint32_t>(0));
     return std::memset(cg, value, size);
+  }
+
+  const Game::WeaponCompleteDef* Weapon::CompleteDefAt(const int index)
+  {
+    if (index < 0 || index >= WEAPON_LIMIT)
+    {
+      return nullptr;
+    }
+    // A slot the game never loaded holds nothing, and the game itself only ever reads a
+    // slot it has filled - which is why its own name lookup is not safe for an index that
+    // came off the wire.
+    //
+    return static_cast<const Game::WeaponCompleteDef*>(CompleteDefs[index]);
+  }
+
+  const char* Weapon::NameAt(const int index)
+  {
+    const auto* complete = CompleteDefAt(index);
+    return complete == nullptr ? "" : complete->szInternalName;
   }
 
   void Weapon::PatchLimit()
@@ -376,6 +442,9 @@ namespace Components
     //
     {
       static const Array completeDefs (0x14043F1B0, sizeof(void*));
+      // Reading a weapon by index has to follow the move (see CompleteDefs / Weapon::CompleteDefAt).
+      //
+      CompleteDefs = reinterpret_cast<const void* const*>(completeDefs.to);
       static const Array weaponDefs (0x140441D70, sizeof(void*));
       static const Array ammoTypes (0x140444B30, sizeof(void*));
       static const Array sharedAmmoCaps (0x140447700, sizeof(void*));
@@ -600,7 +669,7 @@ namespace Components
     // it.
     //
     {
-      static const Array primaries (ClientGame + 0x7592C, sizeof(uint16_t));
+      static const Array primaries (0x140474820 + 0x7592C, sizeof(uint16_t)); // IW4x-32: the stock address, which the three rip-relative references below still hold
       static const Array saved (0x1406CC068, sizeof(uint16_t));
 
       AltModePrimaries = reinterpret_cast<uint16_t*>(primaries.to);
@@ -612,7 +681,7 @@ namespace Components
         {0x1400C536F, 9}, {0x1400C53F2, 9}, {0x1400C8744, 9}, {0x1400C877A, 8}
       })
       {
-        Utils::Hook::Rebase(i.place, i.length, ClientGame, primaries.from, primaries.to);
+        Utils::Hook::Rebase(i.place, i.length, ClientGame(), ClientGame() + 0x7592C, primaries.to); // IW4x-32: on the moved cg_s
       }
 
       Retarget({&primaries, &saved},
@@ -642,29 +711,42 @@ namespace Components
     // weapon cycling selects the alternate weapon of a weapon whose bit is
     // set.
     //
-    // The game keeps 44 words of them, enough for its own limit, with other
-    // fields of cg_s right after. So for a weapon past index 1407 the cycling
-    // tests whatever those fields hold and, if the bit happens to be set,
-    // selects the alternate weapon of a weapon that has none, which is no
-    // weapon at all: every now and then the player can't switch to the weapon.
-    // And selecting such a weapon in its alternate mode would write over
-    // those fields.
+    // The game keeps 44 words of them, enough for its own limit, with the rest
+    // of cg_s right after. So for a weapon past index 1407 the cycling tests
+    // whatever those words hold and, if the bit happens to be set, selects the
+    // alternate weapon of a weapon that has none, which is no weapon at all:
+    // every now and then the player can't switch to the weapon. And selecting
+    // such a weapon in its alternate mode writes over those words.
     //
-    // So we move the bits out as well and clear them along with cg_s. Note
-    // that, unlike the primaries, the cgame keeps no copy of them across a
-    // renderer restart, so there is nothing more to move.
+    // So we move the bits out as well and clear them along with cg_s, as
+    // upstream does. Note that, unlike the primaries, the cgame keeps no copy
+    // of them across a renderer restart, so there is nothing more to move.
+    //
+    // IW4x-32: our x64 tables moved cg_s and their growth landed below these
+    // bits, so the mover rewrote the displacement of all three sites to the
+    // offset they have now (cg + 0x110A84 -> cg + 0x115474) - rebase on where
+    // they are, not on the offset the stock image gave them. The words past the
+    // game's 44 reach past the end of our moved cg region: it ends 0x28 before
+    // the compass actor array of the same block, so a weapon from index 2144 up
+    // had its bit in that array's first row - a live player's on a wide server.
     //
     {
-      const uintptr_t bits (ClientGame + 0x110A84);
+      const uintptr_t bits (ClientGame() + MovedCgOffset(StockAltModeBits)); // IW4x-32
 
-      AltModeBits = static_cast<uint32_t*>(Utils::Hook::AllocateNear(ClientGame, AltModeWords * sizeof(uint32_t)));
+      AltModeBits = static_cast<uint32_t*>(Utils::Hook::AllocateNear(ImageBase, AltModeWords * sizeof(uint32_t)));
 
       for (const Instruction& i: std::initializer_list<Instruction>
       {
         {0x1400C5339, 7}, {0x1400C53A8, 6}, {0x1400C88E6, 8}
       })
       {
-        Utils::Hook::Rebase(i.place, i.length, ClientGame, bits, reinterpret_cast<uintptr_t>(AltModeBits));
+        Utils::Hook::Rebase(i.place, i.length, ClientGame(), bits, reinterpret_cast<uintptr_t>(AltModeBits)); // IW4x-32: on the moved cg_s
+
+        // IW4x-32: unlike the primaries, all three of these are operands of
+        // the x64 tables, so the tables would hold it against us after load
+        // that they no longer reach cg_s.
+        //
+        IW4x32X64::RetargetedOperand(i.place, reinterpret_cast<std::uint64_t>(AltModeBits));
       }
     }
 
@@ -725,6 +807,148 @@ namespace Components
     // its index less one is within the limit.
     //
     Utils::Hook::Replace32(0x1400AD429, 5, base - 2, limit - 2);
+  }
+
+  // iw4x32_altmodestat: this client's alternate mode state, read back.
+  //
+  // The two arrays PatchLimit() moved out of cg_s are all the client keeps of
+  // the alternate mode weapons, and nothing else can read them. A player who
+  // can't switch to a weapon says nothing about which of the things that can
+  // have gone wrong it was: a weapon past the game's 44 words of bits, an
+  // alternate weapon that was never registered, or a bit left over from the
+  // last level. The counts ask for a mod with more weapons than the game.
+  //
+  void Weapon::PrintAltModeStat()
+  {
+    // The game's own room for the bits, inside cg_s: 44 words, 1,408 weapons.
+    //
+    constexpr size_t GameBitWeapons (44 * 32);
+
+    if (AltModeBits == nullptr || AltModePrimaries == nullptr)
+    {
+      // The demo flags leave PatchLimit() alone, so there is nothing moved to
+      // read and the game's 44 words are all there is.
+      //
+      Logger::Print("altmodestat: this client keeps the game's weapon limit, so the bits are still inside cg_s\n");
+      return;
+    }
+
+    const auto listAll (IW4x32AltModeStatAll.get<bool>());
+
+    int registered = 0;
+    int pastGameBits = 0;
+    int alternates = 0, danglingAlternates = 0;
+    int primaries = 0, unregisteredPrimaries = 0;
+    int stuck = 0;
+
+    // A weapon this client has a def for. Note that BG_GetWeaponDef() is a bare
+    // array read, so an index a mod's weapon file made up would read outside it
+    // rather than answer "no": anything that is not an index of this client
+    // counts as not registered, and the print says which.
+    //
+    const auto hasWeapon = [](const unsigned int index)
+    {
+      return index < static_cast<unsigned int>(WEAPON_LIMIT) && Game::BG_GetWeaponDef(index) != nullptr;
+    };
+
+    for (unsigned int weapon = 0; weapon < static_cast<unsigned int>(WEAPON_LIMIT); ++weapon)
+    {
+      auto* def (Game::BG_GetWeaponDef(weapon));
+      if (def == nullptr)
+      {
+        continue;
+      }
+
+      ++registered;
+      pastGameBits += weapon >= GameBitWeapons ? 1 : 0;
+
+      const auto* complete (Game::BG_GetWeaponCompleteDef(weapon));
+      const auto alternate (complete == nullptr ? 0u : complete->altWeaponIndex);
+      const auto primary (AltModePrimaries[weapon]);
+      const bool bit (((AltModeBits[weapon / 32] >> (weapon % 32)) & 1u) != 0);
+
+      if (alternate != 0)
+      {
+        ++alternates;
+        danglingAlternates += hasWeapon(alternate) ? 0 : 1;
+      }
+
+      if (primary != 0)
+      {
+        ++primaries;
+        unregisteredPrimaries += hasWeapon(primary) ? 0 : 1;
+      }
+
+      // What the cycling does with a set bit: take this weapon's alternate
+      // (XWeaponCompleteDef + 0x58) and select it - the block at 0x1400C88E6,
+      // which ends in CG_SelectWeaponIndex() (0x1400C5230). With no alternate
+      // to take that is no weapon at all, so the switch does nothing - the
+      // symptom this is about.
+      //
+      if (bit && alternate == 0)
+      {
+        ++stuck;
+      }
+
+      if (listAll && (alternate != 0 || primary != 0 || bit))
+      {
+        Logger::Print("altmodestat: {:>4} {}{} alt {}{} primary {}{} bit {}{}\n",
+                      weapon,
+                      complete == nullptr || complete->szInternalName == nullptr ? "(no complete def)" : complete->szInternalName,
+                      def->altModeSameWeapon ? " (same weapon)" : "",
+                      alternate,
+                      alternate != 0 && !hasWeapon(alternate) ? " NOT A WEAPON OF THIS CLIENT" : "",
+                      primary,
+                      primary != 0 && !hasWeapon(primary) ? " NOT A WEAPON OF THIS CLIENT" : "",
+                      bit ? "set" : "clear",
+                      bit && alternate == 0 ? " - the cycling would switch to no weapon" : "");
+      }
+    }
+
+    Logger::Print("altmodestat: the bits we hold are {} words for {} weapons - the game's cg_s had 44 words, "
+                  "which is {} weapons\n",
+                  AltModeWords, WEAPON_LIMIT, GameBitWeapons);
+
+    Logger::Print("altmodestat: {} of the {} weapons this client registers sit past those {} bits\n",
+                  pastGameBits, registered, GameBitWeapons);
+
+    Logger::Print("altmodestat: {} weapons name an alternate ({} of them not a weapon of this client) and {} carry a "
+                  "primary ({} of them not a weapon of this client)\n",
+                  alternates, danglingAlternates, primaries, unregisteredPrimaries);
+
+    Logger::Print("altmodestat: {} weapons have their bit set with no alternate to switch to\n", stuck);
+
+    // The local player: what each hand holds and the bit of that weapon, as the
+    // cycling reads it (x64 has one local client, as the rest of this file
+    // takes it).
+    //
+    const auto& common (Game::cgArray->predictedPlayerState.weapCommon);
+
+    const auto printHand = [](const char* hand, const unsigned int index)
+    {
+      if (index >= static_cast<unsigned int>(WEAPON_LIMIT))
+      {
+        Logger::Print("altmodestat: {} holds {} - not a weapon index of this client\n", hand, index);
+        return;
+      }
+
+      const auto* complete (Game::BG_GetWeaponCompleteDef(index));
+      const bool bit (((Weapon::AltModeBits[index / 32] >> (index % 32)) & 1u) != 0);
+
+      Logger::Print("altmodestat: {} holds {} ({}), which the cycling reads as {}\n",
+                    hand,
+                    index,
+                    complete == nullptr || complete->szInternalName == nullptr ? "no complete def" : complete->szInternalName,
+                    bit ? "its alternate mode" : "itself");
+    };
+
+    printHand("the player", static_cast<unsigned int>(common.weapon));
+    printHand("the off hand", static_cast<unsigned int>(common.offHandIndex));
+
+    if (!listAll)
+    {
+      Logger::Print("altmodestat: iw4x32_altmodestat_all 1 prints one line per weapon with any alternate mode state\n");
+    }
   }
 
   void* Weapon::LoadNoneWeaponHook()
@@ -1004,12 +1228,24 @@ namespace Components
     CGRecoilMultiplier = Game::Dvar_RegisterFloat("cg_recoilMultiplier",
       1.0f, 0.0f, 1000.0f, Game::DVAR_CHEAT,
       "The scale applied to the player recoil when firing");
+
     Utils::Hook(0x1400C32E1, BG_WeaponFireRecoil_Stub, HOOK_CALL).install()->quick();
     Utils::Hook(0x14019420C, BG_WeaponFireRecoil_Stub, HOOK_CALL).install()->quick();
 
     // Don't drop a weapon with no world model (see Drop_Weapon_Hk() for details).
     AssertOffset(Game::WeaponDef, worldModel, 0x2E0);
     Utils::Hook(0x1401974FC, Drop_Weapon_Hk, HOOK_CALL).install()->quick(); // PlayerCmd_dropItem
+
+    // IW4x-32: the alternate mode state, read back. The command is the feature
+    // - nothing here runs unless someone types it - and the dvar only decides
+    // how much of it it prints.
+    //
+    IW4x32AltModeStatAll = Dvar::Register<bool>("iw4x32_altmodestat_all", false, Game::DVAR_NONE,
+      "Makes iw4x32_altmodestat print one line per weapon with any alternate mode state");
+    Command::Add("iw4x32_altmodestat", []
+    {
+      Weapon::PrintAltModeStat();
+    });
 
     AddScriptMethods();
   }

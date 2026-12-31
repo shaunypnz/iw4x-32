@@ -1,7 +1,11 @@
 #include "Operator.hpp"
 #include "Events.hpp"
+#include "IW4x32ScriptPool.hpp"
+#include "IW4x32Endon.hpp"
 
 #include "GSC/ScriptError.hpp"
+
+#include <Game/IW4x32X64ScriptPool.hpp>
 
 namespace Components
 {
@@ -234,6 +238,10 @@ namespace Components
 
       if (cl->header.state == Game::CS_FREE)
       {
+        // IW4x-32: the lobby party keeps the stock 18 members; a slot above that was never a member.
+        if (clientNum >= static_cast<int> (Game::STOCK_CLIENTS))
+          return false;
+
         Game::Com_Printf (Game::CON_CHANNEL_SERVER, "Unregistering client %i from session because they are CS_FREE in SV_DropClientIfInactive.\n", clientNum);
         PartyHost_RemoveMember (Game::g_lobbyData, clientNum, false, "");
         return true;
@@ -533,9 +541,10 @@ namespace Components
     static_assert (offsetof (VariableValueInternal, status) == 0x10);
     static_assert (offsetof (VariableValueInternal, nextSibling) == 0x16);
 
-    const auto variableList = reinterpret_cast<const VariableValueInternal*> (0x141F4B800);
+    // IW4x-32: the block is moved and has four child banks, see IW4x32ScriptPool.
+    const VariableValueInternal* variableList (nullptr);
 
-    constexpr unsigned int VARIABLELIST_COUNT = 0x22002;
+    constexpr unsigned int VARIABLELIST_COUNT = IW4x32X64ScriptPool::ENTRIES - 1;
     constexpr unsigned int VAR_STAT_MASK = 0x60;
     constexpr unsigned int VAR_MASK = 0x1F;
     constexpr unsigned int VAR_NAME_HIGH_MASK = 0x10000;
@@ -563,7 +572,7 @@ namespace Components
 
     unsigned int ChildBase (unsigned int parentId)
     {
-      return (parentId & 1) * 0xC801 + 0x9002;
+      return (parentId & (IW4x32X64ScriptPool::BANKS - 1)) * IW4x32X64ScriptPool::BANK + IW4x32X64ScriptPool::CHILD0;
     }
 
     const VariableValueInternal& ObjectEntry (unsigned int id)
@@ -624,7 +633,7 @@ namespace Components
       const unsigned int id (Game::FindVariable (pauseArrayId, localId + VAR_NAME_HIGH_MASK));
       if (id == 0)
       {
-        return 0.0f;
+        return static_cast<float> (IW4x32Endon::Count (localId)); // IW4x-32: they are not in the pool
       }
 
       const unsigned int endonId (variableList[id + ChildBase (pauseArrayId)].u.pointerValue);
@@ -714,6 +723,7 @@ namespace Components
     void Scr_DumpScriptThreads ()
     {
       std::vector<ThreadDebugInfo> infos;
+      variableList = static_cast<const VariableValueInternal*> (IW4x32ScriptPool::Block ());
 
       for (unsigned int i (1); i <= VARIABLELIST_COUNT; ++i)
       {

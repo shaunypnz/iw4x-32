@@ -25,19 +25,36 @@ namespace Components
 
   void ClanTags::SendClanTagsToClients()
   {
+    // IW4x-32: in parts above 32 slots, see CardTitles::SendCustomTitlesToClients().
+    constexpr std::size_t PART = 64;
+    const auto slots = std::min<std::size_t>(std::max((*Game::sv_maxclients)->current.integer, 0), Game::MAX_CLIENTS);
+    const bool parts = slots > 32;
+    const auto count = parts ? slots : std::size_t{32};
     std::string list;
 
-    for (std::size_t i = 0; i < Game::MAX_CLIENTS; ++i)
+    for (std::size_t i = 0; i < count; ++i)
     {
       list.append(std::format("\\{}\\{}", i, ClientState[i]));
+
+      if (parts && ((i + 1) % PART == 0 || i + 1 == count))
+      {
+        const auto first = i / PART * PART;
+        Game::SV_GameSendServerCommand(-1, Game::SV_CMD_CAN_IGNORE, Utils::String::Format("{:c} clanNames \"{}\" {} {}", 22, list, first, i + 1 - first));
+        list.clear();
+      }
+    }
+
+    if (parts)
+    {
+      return;
     }
 
     Game::SV_GameSendServerCommand(-1, Game::SV_CMD_CAN_IGNORE, Utils::String::Format("{:c} clanNames \"{}\"", 22, list));
   }
 
-  void ClanTags::ParseClanTags(const char* infoString)
+  void ClanTags::ParseClanTags(const char* infoString, const std::size_t first, const std::size_t count)
   {
-    for (std::size_t i = 0; i < Game::MAX_CLIENTS; ++i)
+    for (std::size_t i = first; i < Game::MAX_CLIENTS && i - first < count; ++i)
     {
       const auto index = std::to_string(i);
       const auto* clanTag = Game::Info_ValueForKey(infoString, index.data());
@@ -195,7 +212,13 @@ namespace Components
       {
         if (params->size() == 3)
         {
-          ParseClanTags(params->get(2));
+          ParseClanTags(params->get(2), 0, Game::MAX_CLIENTS);
+          return true;
+        }
+
+        if (params->size() == 5) // IW4x-32: a part, from a server with more than 32 slots
+        {
+          ParseClanTags(params->get(2), std::strtoul(params->get(3), nullptr, 10), std::strtoul(params->get(4), nullptr, 10));
           return true;
         }
       }

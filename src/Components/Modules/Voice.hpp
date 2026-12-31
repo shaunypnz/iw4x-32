@@ -36,6 +36,8 @@ namespace Components
     static bool MuteList[Game::MAX_CLIENTS];
     static bool S_PlayerMute[Game::MAX_CLIENTS];
 
+    static Dvar::Var IW4x32MuteNotify; // IW4x-32: chat line when a mute is toggled from the mute menu
+
     static const Game::dvar_t* sv_voice;
     static const Game::dvar_t* sv_alltalk;
     static const Game::dvar_t* cl_showSend;
@@ -57,6 +59,7 @@ namespace Components
     static bool CL_IsPlayerTalking_Hk(Game::SessionData* session, int localClientNum, int talkingClientIndex);
     static bool CL_IsPlayerMuted_Hk(Game::SessionData* session, int localClientNum, int muteClientIndex);
     static void CL_MutePlayer_Hk(Game::SessionData* session, int muteClientIndex);
+    static void MuteNotifyChat(const int clientNum, const bool muted); // IW4x-32
     static void Voice_UnmuteMember_Hk(Game::SessionData* session, int clientNum);
     static void CL_TogglePlayerMute(int localClientNum, int muteClientIndex);
 

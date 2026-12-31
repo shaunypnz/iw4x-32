@@ -41,6 +41,10 @@
 #include "Modules/Events.hpp"
 #include "Modules/FastFiles.hpp"
 #include "Modules/Fonts.hpp"
+#include "Modules/IW4x32ScriptPool.hpp"
+#include "Modules/IW4x32Endon.hpp"
+#include "Modules/IW4x32Scoreboard.hpp"
+#include "Modules/IW4x32X64.hpp"
 #include "Modules/ForceUAV.hpp"
 #include "Modules/Gamma.hpp"
 #include "Modules/HudElemStrings.hpp"
@@ -54,6 +58,7 @@
 #include "Modules/Missile.hpp"
 #include "Modules/ModList.hpp"
 #include "Modules/ModelCache.hpp"
+#include "Modules/NetModelFields.hpp"
 #include "Modules/NetworkDebug.hpp"
 #include "Modules/News.hpp"
 #include "Modules/Node.hpp"
@@ -120,6 +125,13 @@ namespace Components
     //
     Register(new ZoneConvert());
 
+    // IW4x-32: the grown player arrays and the slot-count sites, while every site is still stock - before any
+    // other component hooks the image.
+    Register(new IW4x32X64());
+    Register(new IW4x32ScriptPool()); // IW4x-32: before anything runs a script
+    Register(new IW4x32Endon());
+    Register(new IW4x32Scoreboard());
+
     // High priority
     //
     Register(new Singleton());
@@ -185,6 +197,10 @@ namespace Components
     Register(new Missile());
     Register(new ModList());
     Register(new ModelCache());
+    // IW4x-32: the model-index netfields outside the clientState table, which ModelCache's own list
+    // never reached, plus the command that prints what every one of them sends. Off by default - the
+    // widths it can change are the wire format, so a server and a client both need the switch.
+    Register(new NetModelFields());
     Register(new NetworkDebug());
     Register(new News());
     Register(new Node());
@@ -234,6 +250,10 @@ namespace Components
 
     Register(new GSC::GSC());
     Register(new ViewModelFxSetup::Setup());
+
+    // IW4x-32: no component may have hooked over one of the engine-table sites.
+    IW4x32X64::VerifyAfterLoad();
+    IW4x32ScriptPool::VerifyAfterLoad();
 
     Pregame = false;
   }

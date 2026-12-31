@@ -195,6 +195,11 @@ namespace Components
     return false;
   }
 
+  void Chat::CL_AddChatLine(const char* text) // IW4x-32
+  {
+    CG_AddToTeamChat(0, text);
+  }
+
   void Chat::CG_AddToTeamChat([[maybe_unused]] int localClientNum, const char* text)
   {
     if (CL_IsMessageFromMutedUser(text))

@@ -15,6 +15,12 @@ namespace Components
   class Logger : public Component
   {
   public:
+    // IW4x-32: every game-log line (G_LogPrintf's formatted message, before the timestamp) goes to
+    // these listeners. Logger owns the engine's G_LogPrintf - a jump at its entry - so a second hook
+    // there would copy that relative jump into its trampoline and crash (MatchStats, 2026-12-19).
+    using GameLogListener = void(*)(const char* line);
+    static void AddGameLogListener(GameLogListener listener);
+
     Logger();
     ~Logger();
 
@@ -23,6 +29,7 @@ namespace Components
     static void Print_Stub(int channel, const char* message, ...);
 
     static void PipeOutput(void(*callback)(const std::string&));
+    static void MirrorOutput(void(*callback)(const char*)); // IW4x-32: a copy of each console line, not taking it
 
     static void PrintInternal(Game::conChannel_t channel, const std::string_view& fmt, std::format_args&& args);
     static void ErrorInternal(Game::errorParm_t error, const std::string_view& fmt, std::format_args&& args);
@@ -133,6 +140,7 @@ namespace Components
   private:
     friend void (::Logger_RedirectOSPath)(const char* file, char* folder);
 
+    static void (*MirrorCallback)(const char*); // IW4x-32
     static std::mutex MessageMutex;
     static std::vector<std::string> MessageQueue;
 
@@ -148,6 +156,7 @@ namespace Components
     static void Frame();
 
     static void G_LogPrintf_Hk(const char* fmt, ...);
+    static void GScr_LogPrint(); // IW4x-32 - the game-log line x64's own logprint never writes
     static void PrintMessagePipe(const char* data);
     static void PrintMessageSentry(const char* data);
     static void EnqueueMessage(const std::string& message);

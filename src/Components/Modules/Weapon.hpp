@@ -37,6 +37,18 @@ namespace Components
 
     static const Game::dvar_t* BGDisableDoubleTaps;
 
+    // IW4x-32: a weapon's complete def by index out of the array PatchLimit() moved out
+    // with room for our limit. The game's own BG_GetWeaponName reads the same slots but
+    // never looks at a slot that holds nothing, so it cannot be called with an index that
+    // came off the wire. Null for an index the array does not cover and for a weapon that
+    // was never loaded.
+    //
+    static const Game::WeaponCompleteDef* CompleteDefAt(int index);
+
+    // The name of a weapon by index, "" when its slot holds nothing (see CompleteDefAt).
+    //
+    static const char* NameAt(int index);
+
   private:
     static const Game::dvar_t* CGRecoilMultiplier;
 
@@ -54,6 +66,10 @@ namespace Components
     static std::unordered_map<std::string, OAT::WeaponFile> RawWeaponFiles;
 
     static std::uint16_t* AltModePrimaries;
+
+    // IW4x-32: the alternate mode bits, one per weapon, which cg_s holds as
+    // well and which we move out with room for our limit (see PatchLimit()).
+    //
     static std::uint32_t* AltModeBits;
 
     static Game::XAssetHeader LoadWeaponCompleteDef(Game::XAssetType type, const char* name);
@@ -63,6 +79,12 @@ namespace Components
     static void* LoadNoneWeaponHook();
 
     static void* CG_ClearState(void* cg, int value, std::size_t size);
+
+    // IW4x-32: iw4x32_altmodestat - what this client's alternate mode state
+    // actually holds: the moved arrays, the wiring of the weapons, and the bit
+    // the weapon cycling reads for the local player.
+    //
+    static void PrintAltModeStat();
 
     static void BG_WeaponFireRecoil_Stub(void* ps, float* recoilSpeed, float* kickAVel, unsigned int* holdrand, Game::PlayerHandIndex hand);
 

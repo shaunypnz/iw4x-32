@@ -29,7 +29,7 @@ namespace Components::GSC
     static std::string DescribeFrames ();
     static void ReportCorruptState (const std::string& logger, const std::string& details);
 
-    static unsigned int VM_ArchiveStack_Hk ();
+    static void* VM_ArchiveStack_Hk ();
 
     static void RemoveRefToObject_Bad (unsigned int id, uintptr_t caller);
 

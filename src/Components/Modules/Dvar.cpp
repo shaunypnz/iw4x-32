@@ -196,6 +196,13 @@ namespace Components
     return Game::Dvar_RegisterString(dvarName, value, flag, description);
   }
 
+  // IW4x-32: the same string dvar, spelled with a std::string default - the engine still takes the
+  // C string; callers that own a std::string (gateway secret, address list) read back with get<std::string>().
+  template<> Dvar::Var Dvar::Register(const char* dvarName, std::string value, std::uint16_t flag, const char* description)
+  {
+    return Game::Dvar_RegisterString(dvarName, value.c_str(), flag, description);
+  }
+
   template<> Dvar::Var Dvar::Register(const char* dvarName, int value, int min, int max, std::uint16_t flag, const char* description)
   {
     return Game::Dvar_RegisterInt(dvarName, value, min, max, flag, description);

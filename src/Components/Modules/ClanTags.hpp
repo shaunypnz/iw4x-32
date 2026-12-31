@@ -34,7 +34,7 @@ namespace Components
 
     static char ClientState[Game::MAX_CLIENTS][5];
 
-    static void ParseClanTags(const char* infoString);
+    static void ParseClanTags(const char* infoString, std::size_t first, std::size_t count);
 
     static int CL_FilterChar(unsigned char input);
 

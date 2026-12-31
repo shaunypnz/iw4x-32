@@ -1,7 +1,10 @@
 #include <Components/Modules/Sentry.hpp>
+#include <Components/Modules/IW4x32Endon.hpp>
 #include "ScriptPatches.hpp"
 #include "Script.hpp"
 #include "ScriptError.hpp"
+
+#include <Game/IW4x32X64ScriptPool.hpp>
 
 using namespace Utils::String;
 
@@ -150,7 +153,7 @@ namespace Components::GSC
   // Note that we don't try to recover: by now the stack can't be trusted and
   // carrying on would only move the crash somewhere else.
   //
-  unsigned int ScriptPatches::VM_ArchiveStack_Hk()
+  void* ScriptPatches::VM_ArchiveStack_Hk()
   {
     const auto& fs (*reinterpret_cast<Game::function_stack_t*> (0x142287F78));
 
@@ -167,7 +170,7 @@ namespace Components::GSC
       ReportCorruptState ("script_stack", details);
     }
 
-    return Utils::Hook::Call<unsigned int ()> (0x1402299C0) ();
+    return Utils::Hook::Call<void* ()> (0x1402299C0) (); // IW4x-32: an address, all 64 bits of it
   }
 
   // Report the id passed to RemoveRefToObject() that can't be an object and
@@ -275,11 +278,18 @@ namespace Components::GSC
 
     Utils::Hook (0x14022B80E, VM_ArchiveStack_Hk, HOOK_CALL).install ()->quick (); // VM_Execute: wait.
     Utils::Hook (0x14022B8AE, VM_ArchiveStack_Hk, HOOK_CALL).install ()->quick (); // VM_Execute: waittillframeend.
-    Utils::Hook (0x14022BE68, VM_ArchiveStack_Hk, HOOK_CALL).install ()->quick (); // VM_Execute: waittill.
+
+    // VM_Execute: waittill. IW4x-32: it also gets its place in the order of waits and endons.
+    //
+    Utils::Hook (0x14022BE68, +[] () -> void*
+    {
+      IW4x32Endon::WaitBegins ();
+      return VM_ArchiveStack_Hk ();
+    }, HOOK_CALL).install ()->quick ();
 
     // Make sure the id passed to RemoveRefToObject() is an object, that is,
-    // it is in the parent part of the variable list (child ids start at
-    // 0x9002). Otherwise the function decrements a reference count somewhere
+    // it is in the parent part of the variable list (ids below
+    // ScriptPatches_ObjectIds). Otherwise the function decrements a reference count somewhere
     // in memory and, if we are lucky, crashes. Should RemoveRefToObject_Bad()
     // return, the stub skips the call rather than crash.
     //
@@ -306,6 +316,9 @@ namespace Components::GSC
     });
   }
 }
+
+// The first id past the objects, for ScriptPatches_RemoveRefToObject_Stub.
+extern "C" const std::uint32_t ScriptPatches_ObjectIds = IW4x32X64ScriptPool::PARENTS;
 
 void ScriptPatches_RemoveRefToObject_Bad(unsigned int id, uintptr_t caller)
 {
