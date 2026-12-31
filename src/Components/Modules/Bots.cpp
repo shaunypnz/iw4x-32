@@ -1,4 +1,5 @@
 #include "Bots.hpp"
+#include "IW4x32NativeBots.hpp"
 #include "ClanTags.hpp"
 #include "Events.hpp"
 
@@ -406,6 +407,12 @@ namespace Components
     }
 
     auto clientNum = cl - Game::svs_clients;
+
+    // IW4x-32 (task 1014): bot_native 1 - the native brain drives the bot; nothing else here runs for it
+    if (IW4x32NativeBots::Think(cl))
+    {
+      return true;
+    }
 
     // Keep test client functionality
     //
