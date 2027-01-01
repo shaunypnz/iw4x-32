@@ -1,4 +1,6 @@
 v3.20-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+v3.21-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+
 
 v3.19-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
     - Fixed a memory bug on servers. It cleared a little too much memory many times a second, and it let normal IW4x join servers with more than 18 slots
