@@ -44,6 +44,7 @@
 
 #include "IW4x32PhotoMode.hpp"
 #include "Command.hpp"
+#include "Controller.hpp"
 #include "Dedicated.hpp"
 #include "Dvar.hpp"
 #include "Events.hpp"
@@ -51,6 +52,11 @@
 #include "Logger.hpp"
 #include "Renderer.hpp"
 #include "Scheduler.hpp"
+
+#include "../../Controller/Runtime.hpp"
+#include "../../Controller/Sample/Button.hpp"
+#include "../../Controller/Mapping/Glyph.hpp"
+#include "../../Controller/Engine/Hook.hpp"
 
 #include <d3d9.h>
 #include <cstring>
@@ -72,6 +78,7 @@ namespace Components
     Dvar::Var SelftestDvar;
     Dvar::Var ModeDvar;
     Dvar::Var TimeScaleDvar;
+    Dvar::Var PhotoModeDvar;
 
     enum class Stage
     {
@@ -375,8 +382,19 @@ namespace Components
         case Stage::Idle:
           if (SelftestDvar.get<int>() == 1)
           {
-            g_Stage = Stage::WaitIngame;
-            Logger::Print("IW4X32_PHOTO;selftest;armed\n");
+            if (!IW4x32PhotoMode::Enabled())
+            {
+              // The saved setting off makes photo mode completely inaccessible,
+              // the selftest included; say why once and stop (the default is on,
+              // so the shipped selftest run is unaffected).
+              Logger::Print("IW4X32_PHOTO;selftest;refused;setting-off\n");
+              g_Stage = Stage::Failed;
+            }
+            else
+            {
+              g_Stage = Stage::WaitIngame;
+              Logger::Print("IW4X32_PHOTO;selftest;armed\n");
+            }
           }
           break;
 
@@ -506,6 +524,12 @@ namespace Components
     int g_FrozenServerTime = 0;
     bool g_FrozenValid = false;
 
+    // Gamepad edge detection (part 3): the previous frame's button mask, so a
+    // held button fires one action and a tap fires one action. The sticks and
+    // triggers are analog (read live every frame), so they need no previous
+    // state. Only read/written by PollGamepad.
+    ::Controller::button_set g_PadPrevButtons;
+
     // The key map (part 2): letters and space arrive as their ASCII codes (the binding
     // table lower-cases config names to match, Bindings.cpp), F1 is the enum's K_F1.
     // P toggles photo mode, H the HUD, K the hints, F1 saves; WASD + space/X fly,
@@ -529,6 +553,41 @@ namespace Components
     constexpr int KEY_FOV_DOWN = 'z';
     constexpr int KEY_FOV_UP = 'c';
     constexpr int KEY_RESET = 'v';
+
+    // The gamepad map (part 3), onto the same actions the keys drive. The task
+    // names left stick = fly, right stick = look, triggers = roll and buttons =
+    // fov / save / hide-hud; the rest of the mode's actions get the buttons that
+    // are free. Controller::button is the runtime's enum (Button.hpp).
+    using PadButton = ::Controller::button;
+    constexpr PadButton PAD_SAVE = PadButton::face_south;      // A / cross
+    constexpr PadButton PAD_EXIT = PadButton::face_east;       // B / circle
+    constexpr PadButton PAD_HINTS = PadButton::face_west;      // X / square
+    constexpr PadButton PAD_HUD = PadButton::face_north;       // Y / triangle
+    constexpr PadButton PAD_FOV_DOWN = PadButton::l1;
+    constexpr PadButton PAD_FOV_UP = PadButton::r1;
+    constexpr PadButton PAD_RESET = PadButton::back;           // select
+    constexpr PadButton PAD_TIME_SLOWER = PadButton::dpad_left;
+    constexpr PadButton PAD_TIME_FASTER = PadButton::dpad_right;
+    // The triggers roll: left trigger rolls left, right trigger rolls right. The
+    // analog pull past this threshold rolls; the pull scales the roll rate.
+    constexpr float kPadTriggerRollThreshold = 0.30f;
+    // Stick deadzone and gains. The runtime's calibrated sticks already carry the
+    // controller's own deadzone; this is the photo-mode scale on top.
+    constexpr float kPadStickDeadzone = 0.15f;
+    constexpr float kPadLookDegreesPerSecond = 140.0f;
+    constexpr float kPadFlySpeed = 220.0f; // matches the keyboard fly speed
+    constexpr float kPadRollDegreesPerSecond = 60.0f;
+
+    // The button glyph the hint text draws for an engine key: the same icon string
+    // the controller's own prompts use (TextRenderer's DrawHudIcon path), for the
+    // glyph family the active controller asks for. Empty when the engine has no
+    // glyph for it, so a hint line degrades to plain text rather than garbage.
+    std::string PadGlyph(::Controller::mapping::engine_key key)
+    {
+      const char* g = ::Controller::mapping::glyph_for(
+          key, ::Controller::engine::active_glyph_family());
+      return g != nullptr ? std::string(g) : std::string();
+    }
 
     bool IsPhotoKey(int key)
     {
@@ -712,6 +771,31 @@ namespace Components
         Game::R_AddCmdDrawText(line, std::numeric_limits<int>::max(), font, x, y,
             kSize, kSize, 0, kColor, Game::ITEM_TEXTSTYLE_SHADOWED);
       }
+
+      // With a controller connected, show the gamepad map too, each button drawn
+      // as its glyph (the icon string the controller's own prompts use) rather
+      // than its name. The keyboard map stays above so both are visible.
+      if (Components::Controller::IsControllerInUse())
+      {
+        using EK = ::Controller::mapping::engine_key;
+        const std::string padLines[] = {
+            PadGlyph(EK::button_lstick) + " fly   " + PadGlyph(EK::dpad_up) + "/" +
+                PadGlyph(EK::dpad_down) + " up-down   " + PadGlyph(EK::button_rstick) + " look",
+            PadGlyph(EK::button_ltrig) + "/" + PadGlyph(EK::button_rtrig) + " roll   " +
+                PadGlyph(EK::button_lshldr) + "/" + PadGlyph(EK::button_rshldr) + " fov   " +
+                PadGlyph(EK::button_a) + " save   " + PadGlyph(EK::button_y) + " hud",
+            PadGlyph(EK::button_x) + " hints   " + PadGlyph(EK::button_b) + " exit   " +
+                PadGlyph(EK::button_back) + " reset   " + PadGlyph(EK::dpad_left) + "/" +
+                PadGlyph(EK::dpad_right) + " time",
+        };
+
+        for (const std::string& line : padLines)
+        {
+          y -= kLine;
+          Game::R_AddCmdDrawText(line.c_str(), std::numeric_limits<int>::max(), font, x, y,
+              kSize, kSize, 0, kColor, Game::ITEM_TEXTSTYLE_SHADOWED);
+        }
+      }
     }
 
     // The hooks. CL_KeyEvent funnels every key; photo keys are consumed while the
@@ -728,17 +812,22 @@ namespace Components
 
     void CL_KeyEvent_Hk(int localClientNum, int key, int down)
     {
-      // P enters the mode while a demo plays back (a live match refuses);
-      // while the mode is active P leaves it through OnKey below.
+      // P enters the mode while a demo plays back (a live match refuses, and the
+      // saved setting off refuses); while the mode is active P leaves it through
+      // OnKey below.
       if (localClientNum == 0 && key == KEY_PHOTO && down &&
           IW4x32PhotoMode::GetMode() == IW4x32PhotoMode::Mode::Inactive &&
-          IW4x32PhotoMode::CanActivate())
+          IW4x32PhotoMode::Enabled() && IW4x32PhotoMode::CanActivate())
       {
         IW4x32PhotoMode::Toggle();
         return; // consumed
       }
 
+      // While the mode is active and the setting is on, the photo keys are
+      // consumed here; with the setting off they fall through to the engine
+      // untouched, so the game behaves as if the feature were not here.
       if (IW4x32PhotoMode::GetMode() == IW4x32PhotoMode::Mode::Active &&
+          IW4x32PhotoMode::Enabled() &&
           localClientNum == 0 && IsPhotoKey(key))
       {
         IW4x32PhotoMode::OnKey(key, down);
@@ -793,6 +882,11 @@ namespace Components
           "1 enters photo mode on the next tick (a paused demo only)");
       TimeScaleDvar = Dvar::Register<float>("photo_timescale", 0.0f, 0.0f, 1.0f, Game::DVAR_NONE,
           "theater playback rate while photo mode is active, 0 (paused) to 1 (real time)");
+      // The saved setting (Options > IW4X-32 GRAPHICS). Archived so the player's
+      // choice survives a restart; read live by Enabled(), so turning it off drops
+      // an active session out and makes the whole feature inaccessible.
+      PhotoModeDvar = Dvar::Register<int>("iw4x32_photoMode", 1, 0, 1, Game::DVAR_ARCHIVE,
+          "photo mode in theater: 1 on (the P key, the photo command, the gamepad and the selftest work), 0 off (photo mode is inaccessible and the game behaves as if it were not here)");
       g_Registered = true;
 
       // The interactive hooks: the key funnel, the frame time/camera seam, the HUD.
@@ -805,14 +899,25 @@ namespace Components
       Scheduler::Loop(SelftestTick, Scheduler::Pipeline::CLIENT, 250ms);
       Scheduler::Loop([]
       {
+        // The saved setting off while the mode is active drops out of it at once:
+        // "completely inaccessible" means the moment it is turned off.
+        if (mode_ == Mode::Active && !Enabled())
+        {
+          Deactivate("setting-off");
+        }
+
         if (ModeDvar.get<int>() == 1 && mode_ == Mode::Inactive)
         {
           ModeDvar.set(0);
-          TryActivate();
+          if (Enabled())
+          {
+            TryActivate();
+          }
         }
         else if (mode_ == Mode::Active)
         {
           FlyCamera();
+          PollGamepad();
           TimeScaleDvar.set(timeScale_);
         }
       }, Scheduler::Pipeline::CLIENT, 16ms);
@@ -836,6 +941,146 @@ namespace Components
     });
   }
 
+  // The gamepad polling (part 3): reads the controller runtime's latest frame
+  // and folds it into the same camera state the keys drive. Left stick flies
+  // along the camera basis, right stick looks (analog, per second), the two
+  // triggers roll, and the face buttons / bumpers / d-pad fire one-shot
+  // actions. Called from the client tick; a no-op unless the mode is active,
+  // the saved setting is on and a controller is the active input.
+  void IW4x32PhotoMode::PollGamepad()
+  {
+    if (mode_ != Mode::Active || !Enabled())
+    {
+      return;
+    }
+
+    auto* runtime = Components::Controller::Runtime();
+    if (!runtime || !Components::Controller::IsControllerInUse())
+    {
+      return;
+    }
+
+    const auto& sample = runtime->latest().state;
+    const auto& buttons = sample.buttons;
+    const auto& leftStick =
+        sample.sticks[static_cast<size_t>(::Controller::stick::left)].calibrated;
+    const auto& rightStick =
+        sample.sticks[static_cast<size_t>(::Controller::stick::right)].calibrated;
+    const float lt =
+        sample.triggers[static_cast<size_t>(::Controller::trigger_side::left)].normalized;
+    const float rt =
+        sample.triggers[static_cast<size_t>(::Controller::trigger_side::right)].normalized;
+
+    // Per-second scaling from the frame's own time, so a slow machine flies no
+    // slower than a fast one (the same reason FlyCamera scales by frametime).
+    const float dt = static_cast<float>(Game::cls->frametime) * 0.001f;
+
+    // Right stick: look. Stick right looks right, stick up looks up. The
+    // runtime's sticks read up as POSITIVE y (the drivers: XInput passes
+    // sThumbLY straight through, the PS drivers decode (128 - byte), and the
+    // calibration keeps the sign), and the camera's pitch follows the engine
+    // convention (positive looks up), so up adds pitch. The calibrated sticks
+    // carry the controller's deadzone, so only the photo-mode scale goes on top.
+    {
+      float sx = rightStick.x;
+      float sy = rightStick.y;
+      if (sx * sx + sy * sy <= kPadStickDeadzone * kPadStickDeadzone)
+      {
+        sx = 0.0f;
+        sy = 0.0f;
+      }
+      SetCameraYaw(GetCameraYaw() - sx * kPadLookDegreesPerSecond * dt);
+      SetCameraPitch(GetCameraPitch() + sy * kPadLookDegreesPerSecond * dt);
+    }
+
+    // Left stick: fly along the camera basis, analog like the keys but scaled
+    // by the stick's own deflection.
+    float forward[3], left[3], up[3];
+    {
+      float axis[3][3];
+      BuildViewAxis(cameraAngles_, axis);
+      for (int i = 0; i < 3; ++i)
+      {
+        forward[i] = axis[0][i];
+        left[i] = axis[1][i];
+        up[i] = axis[2][i];
+      }
+    }
+
+    float move[3] = { 0.0f, 0.0f, 0.0f };
+    {
+      const float mx = leftStick.x;
+      const float my = leftStick.y;
+      if (mx * mx + my * my > kPadStickDeadzone * kPadStickDeadzone)
+      {
+        // Stick up (my, positive in the runtime's sticks) pushes forward,
+        // right (mx) pushes right - the same directions the keys take.
+        const float fwd = my;
+        const float side = mx;
+        move[0] = forward[0] * fwd + left[0] * side;
+        move[1] = forward[1] * fwd + left[1] * side;
+        move[2] = forward[2] * fwd + left[2] * side;
+      }
+    }
+
+    // D-pad up / down climb and descend along the camera's up axis, the same
+    // digital move the keyboard's space / X make (the d-pad has no analog pull,
+    // so it steps at full rate like the keys do).
+    if (buttons.down(::Controller::button::dpad_up))
+    {
+      move[0] += up[0]; move[1] += up[1]; move[2] += up[2];
+    }
+    if (buttons.down(::Controller::button::dpad_down))
+    {
+      move[0] -= up[0]; move[1] -= up[1]; move[2] -= up[2];
+    }
+
+    const float len = std::sqrt(move[0] * move[0] + move[1] * move[1] + move[2] * move[2]);
+    if (len > 0.0f)
+    {
+      // The deflection scales the speed, so a half-pushed stick flies half fast.
+      const float step = kPadFlySpeed * std::min(len, 1.0f) * dt;
+      cameraOrigin_[0] += move[0] / len * step;
+      cameraOrigin_[1] += move[1] / len * step;
+      cameraOrigin_[2] += move[2] / len * step;
+    }
+
+    // Triggers roll: left trigger rolls left, right trigger rolls right; the
+    // pull past the threshold scales the rate, so a feather rolls slowly.
+    if (lt > kPadTriggerRollThreshold)
+    {
+      SetCameraRoll(GetCameraRoll() +
+          kPadRollDegreesPerSecond *
+              ((lt - kPadTriggerRollThreshold) / (1.0f - kPadTriggerRollThreshold)) * dt);
+    }
+    if (rt > kPadTriggerRollThreshold)
+    {
+      SetCameraRoll(GetCameraRoll() -
+          kPadRollDegreesPerSecond *
+              ((rt - kPadTriggerRollThreshold) / (1.0f - kPadTriggerRollThreshold)) * dt);
+    }
+
+    // One-shot buttons: pressed this frame and not last frame.
+    const auto pressed = [&](::Controller::button b)
+    {
+      return buttons.down(b) && !g_PadPrevButtons.down(b);
+    };
+
+    if (pressed(PAD_SAVE)) { Save(nullptr); }
+    if (pressed(PAD_EXIT)) { Deactivate("gamepad"); }
+    if (pressed(PAD_HINTS)) { ToggleHints(); }
+    if (pressed(PAD_HUD)) { ToggleHud(); }
+    if (pressed(PAD_FOV_DOWN)) { NudgeFov(-5.0f); }
+    if (pressed(PAD_FOV_UP)) { NudgeFov(5.0f); }
+    if (pressed(PAD_RESET)) { ResetCamera(); }
+    if (pressed(PAD_TIME_SLOWER)) { NudgeTimeScale(-0.25f); }
+    if (pressed(PAD_TIME_FASTER)) { NudgeTimeScale(0.25f); }
+
+    g_PadPrevButtons = buttons;
+
+    NormalizeAngles(cameraAngles_);
+  }
+
   bool IW4x32PhotoMode::Active()
   {
     return mode_ == Mode::Active;
@@ -846,8 +1091,24 @@ namespace Components
     return mode_;
   }
 
+  bool IW4x32PhotoMode::Enabled()
+  {
+    // The saved setting. Before the dvar system is up there is nothing to read,
+    // so the feature's own default (on) applies; once registered the saved value
+    // decides, and it is read live so the Options page (or a config) can drop the
+    // mode out from under an active session.
+    return !g_Registered || PhotoModeDvar.get<int>() != 0;
+  }
+
   bool IW4x32PhotoMode::CanActivate()
   {
+    // The saved setting gates the whole feature: with it off photo mode is
+    // inaccessible and the game behaves as if it were not here.
+    if (!Enabled())
+    {
+      return false;
+    }
+
     // A live match always refuses: photo mode needs the theater's frozen clock.
     return Game::clientConnections && Game::clientConnections->demoplaying != 0;
   }
@@ -1035,6 +1296,12 @@ namespace Components
 
   bool IW4x32PhotoMode::TryActivate()
   {
+    if (!Enabled())
+    {
+      Logger::Print("IW4X32_PHOTO;refused;setting-off\n");
+      return false;
+    }
+
     if (!CanActivate())
     {
       Logger::Print("IW4X32_PHOTO;refused;{}\n",
@@ -1050,6 +1317,7 @@ namespace Components
     hintsVisible_ = true;
     SetTimeScale(0.0f); // activating pauses the playback
     std::memset(g_HeldKeys, 0, sizeof(g_HeldKeys));
+    g_PadPrevButtons = ::Controller::button_set{}; // a button held at activation does not fire
 
     // The FOV aspect of the window the refdef had, kept across FOV changes.
     auto* cg = Game::CL_GetLocalClientGlobals(0);

@@ -28,9 +28,16 @@ namespace Components
 
     static Mode GetMode();
 
-    // True while a theater demo is playing back. Photo mode activates on that
-    // state and nowhere else - activating pauses the playback - and a live
-    // match always refuses.
+    // The saved setting (iw4x32_photoMode, Options > IW4X-32 GRAPHICS). While it
+    // is off photo mode is completely inaccessible - the key funnel, the photo
+    // command, the photo_mode dvar, the gamepad controls and the selftest all
+    // refuse, and the game behaves as if the feature were not here. It is read
+    // live, so turning it off while the mode is active drops out of it.
+    static bool Enabled();
+
+    // True while a theater demo is playing back AND the saved setting is on.
+    // Photo mode activates on that state and nowhere else - activating pauses
+    // the playback - and a live match always refuses.
     static bool CanActivate();
 
     // Playback rate of the paused demo, 0.0 (frozen) .. 1.0 (real time).
@@ -72,6 +79,14 @@ namespace Components
     // while the mode is active; the client tick integrates movement and mouse
     // look (held keys and the mouse deltas stay inside the .cpp).
     static void OnKey(int key, bool down);
+
+    // Gamepad input: the client tick reads the controller runtime's latest
+    // frame (left stick flies, right stick looks, the triggers roll, the face
+    // buttons and bumpers drive fov / save / hide-hud and friends) and folds
+    // it into the same camera state the keys drive. Held-stick and trigger
+    // edges stay inside the .cpp; nothing here moves the camera behind the
+    // mode's back.
+    static void PollGamepad();
 
     // Writes the camera, FOV, DOF and time-scale overrides into the local
     // client's globals. Called from the CL_SetCGameTime detour after the

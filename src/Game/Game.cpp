@@ -17,6 +17,7 @@ namespace Game
 
   G_PointContents_t G_PointContents = G_PointContents_t(0x140232AA0);
   G_TraceCapsule_t G_TraceCapsule = G_TraceCapsule_t(0x14019F540);
+  SV_SightTrace_t SV_SightTrace = SV_SightTrace_t(0x140233930);
   G_RadiusDamage_t G_RadiusDamage = G_RadiusDamage_t(0x14019BB90);
 
   gentity_s* g_entities = reinterpret_cast<gentity_s*>(0x1418679C0);

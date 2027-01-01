@@ -62,6 +62,10 @@ namespace Game
   typedef void(*G_TraceCapsule_t)(trace_t* results, const float* start, const float* end, const Bounds* bounds, int passEntityNum, int contentMask);
   extern G_TraceCapsule_t G_TraceCapsule;
 
+  // 1 when nothing is in the way: stops at the first thing hit, so it is cheaper than a trace that has to find the nearest
+  typedef int(*SV_SightTrace_t)(const float* start, const float* end, const Bounds* bounds, int passEntityNum0, int passEntityNum1, int contentMask, int locational, const unsigned char* priorityMap, int staticModels);
+  extern SV_SightTrace_t SV_SightTrace;
+
   typedef void(*G_RadiusDamage_t)(const float* origin, gentity_s* inflictor, gentity_s* attacker, float damage, float minDamage, float radius, float coneDot, const float* coneDir, gentity_s* ignore, int meansOfDeath, int hitLoc);
   extern G_RadiusDamage_t G_RadiusDamage;
 
