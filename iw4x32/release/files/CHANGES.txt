@@ -1,4 +1,6 @@
 v3.22-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+v3.23-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+
 
 v3.20-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
 v3.21-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
