@@ -151,6 +151,8 @@
 #include "Modules/Iw4x32Ident.hpp"
 // IW4x-32: the Commander page (phase 1 shell: Host, Manage, Join) on the main menu.
 #include "Modules/IW4x32CommanderMenu.hpp"
+// IW4x-32: photo mode (part 1: the photo_selftest pipeline - record, play, one picture).
+#include "Modules/IW4x32PhotoMode.hpp"
 // IW4x-32: the Commander Host path (commander_host / commander_host_test): starts an x64 dedicated server.
 #include "Modules/CommanderHost.hpp"
 #include "Modules/Renderer.hpp"
@@ -390,6 +392,9 @@ namespace Components
     Register(new IW4x32CommanderMenu());
     // IW4x-32: the Host path the Commander page drives (and the live test, +commander_host_test).
     Register(new CommanderHost());
+    // IW4x-32: photo mode. After the menus it belongs to; the selftest only needs the
+    // scheduler, the dvars and the D3D9 device, all up by here.
+    Register(new IW4x32PhotoMode());
 
     Register(new GSC::GSC());
     Register(new ViewModelFxSetup::Setup());

@@ -10,6 +10,10 @@ You need Call of Duty: Modern Warfare 2 (2009) from Steam.
 
 That file downloads everything else and makes a shortcut. If you'd rather have a zip, take `IW4x-32-@VERSION@.zip`.
 
+### New in v3.18
+- If you installed IW4x with xi, its own new installer, IW4x-32 now finds that folder and works in it
+- The Textures setting has a new Ultra choice. Its pictures are a separate download that is not out yet, so for now it looks the same as HD
+
 ### New in v3.16
 - **The scoreboard works on full servers again.** With more than about 40 players on, holding Tab showed an empty scoreboard.
   It now lists everyone. This one is fixed on the server, so it works as soon as the server has v3.16.
@@ -120,8 +124,10 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 <summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v3.17-r5562
+### What's new in v3.18-r5562
 A kit / launcher update on the same official **IW4x r5562**, live-tested on a 128-slot server (127 bots + a real client), and 32 slots with 31 bots, 96 slots with 48 bots.
+- If you installed IW4x with xi, its own new installer, IW4x-32 now finds that folder and works in it
+- The Textures setting has a new Ultra choice. Its pictures are a separate download that is not out yet, so for now it looks the same as HD
 <!-- /whats-new -->
 
 </details>

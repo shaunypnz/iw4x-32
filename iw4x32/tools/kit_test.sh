@@ -21,7 +21,10 @@
 #   one): a newer y stays, an older y is updated by the official launcher (at most every 15 min); the official
 #   launcher gets the official dll and --skip-remote when it checked online recently; a v2.0 folder is migrated
 #   through its old entry point (iw4x32_update.py / .ps1); uninstall; --fix closes a crashed game's leftovers (py);
-#   only the launcher script downloaded (bootstrap).
+#   only the launcher script downloaded (bootstrap); xi: IW4x's own installer - a game folder xi made is found
+#   through xi's state.json record (and the default folders), listed beside a Steam copy, never touched by the
+#   old IW4x launcher, started with xi's own Proton (py) / directly (ps1), repaired and uninstalled like any
+#   other, and nothing under its .xi/ is written (KIT_XI block at the end of each launcher's cases).
 # Usage: bash iw4x32/tools/kit_test.sh [py|ps1]...      (default: both; test tree left under .scratch/)
 set -uo pipefail
 KIT_SRC=${KIT_SRC:-iw4x32/release}
@@ -597,7 +600,248 @@ for IMPL in "${IMPLS[@]}"; do
     else mkdir -p "$R/boot/IW4x-32/files"; cp "$KIT0/files/iw4x32.ps1" "$R/boot/IW4x-32/files/"
         run "$R/boot/IW4x-32" "$R/11.out" --setup "$G2"; fi
     [ -f "$G2/IW4x-32/files/iw4x.dll" ] && [ -f "$G2/IW4x-32/README.txt" ] && ok "bootstrap: the whole release was fetched and set up" || bad "bootstrap: kit missing"
-    same "$G2/iw4x.dll" "$KIT0/files/iw4x.dll" "bootstrap: IW4x-32 is installed"
+    same "$G2/IW4x-32/files/iw4x.dll" "$KIT0/files/iw4x.dll" "bootstrap: IW4x-32 is installed"
+
+    # ---- xi: IW4x's own installer - a game folder xi made (its state.json record, .xi/, its own Proton) --------------
+    # xi keeps IW4x in a folder of its own and a record of it in state.json inside its Electron userData. The test
+    # hooks stand in for both: IW4X32_XI_STATE (a dir whose state.json is xi's record) and IW4X32_XI_HOME (the home
+    # the default-folder candidates use). No real xi, no real userData, nothing outside this tree. Every case has
+    # the counterpart that must fail: the same run with the one thing under test broken or absent.
+    XI_CASE=0; XI_FAIL=0
+    xok() { XI_CASE=$((XI_CASE + 1)); ok "$*"; }
+    xbad() { XI_CASE=$((XI_CASE + 1)); bad "$*"; }
+    XIR=$R/xi-root; XIHOME=$R/xi-home; XIST=$R/xi-state; XDK=$R/xi-ded
+    mkdir -p "$XIR/.xi" "$XIHOME/Games" "$XIST" "$XDK/.xi"
+    cp "$FAKE_EXE" "$XIR/iw4x.exe"                    # xi installs the official IW4x: its x64 iw4x.exe is the pin
+    printf '%s' "$OFF" > "$XIR/iw4x.dll"              # the official dll xi put there
+    mkdir -p "$XIR/linux/proton" "$XIR/linux/runtime"
+    printf '#!/bin/sh\n' > "$XIR/linux/proton/proton"; chmod +x "$XIR/linux/proton/proton"
+    printf '#!/bin/sh\n' > "$XIR/linux/runtime/_v2-entry-point"; chmod +x "$XIR/linux/runtime/_v2-entry-point"
+    cp "$XIR/iw4x.exe" "$XDK/iw4x.exe"                # a second xi folder: no Proton (Wine fallback)
+    printf '%s' "$OFF" > "$XDK/iw4x.dll"              # the official dll xi put there
+    printf 'STEAM-OWN-IW4MP' > "$XDK/iw4mp.exe"       # a game folder as Steam leaves it (is_game looks for this)
+    xi_state() {   # xi_state <root> <phase>: xi's record for <root>, as xi's state.json writes it
+        printf '{"version": 2, "installation": {"root": "%s", "target": "iw4x", "depots": [], "phase": "%s", "retry_at_ms": null, "installed": null, "shortcuts": []}}\n' "$1" "$2" > "$XIST/state.json"
+    }
+    xi_tree() { (cd "$XIR/.xi" 2>/dev/null && find . | sort | while IFS= read -r f; do if [ -f "$f" ]; then sha256sum "$f"; else echo "d $f"; fi; done); }
+    XI="IW4X32_XI_STATE=$XIST IW4X32_XI_HOME=$XIHOME"
+    xrun() { export IW4X32_XI_STATE="$XIST" IW4X32_XI_HOME="$XIHOME"; "$@"; }   # run is a function: env cannot call it
+
+    # X1. xi's game folder, found through its record: set up (no official launcher), repaired, started with xi's
+    #     own Proton (py) / directly (ps1); .xi/ untouched throughout
+    xi_state "$XIR" installed
+    T0=$(xi_tree)
+    xrun run "$R/download" "$R/x1.out" --setup "$XIR"
+    [ -f "$XIR/IW4x-32/files/iw4x32.$IMPL" ] && xok "xi: setup copied the kit into xi's game folder" || xbad "xi: kit not copied into the xi folder"
+    same "$XIR/iw4x.dll" "$KIT0/files/iw4x.dll" "xi: our x64 iw4x.dll is next to xi's iw4x.exe" || xbad "xi: dll not installed"
+    has "$R/x1.out" "installed the IW4x-32 x64 iw4x.dll next to iw4x.exe" "xi: setup says what it installed" || xbad "xi: setup said nothing"
+    hasnt "$R/x1.out" "official IW4x launcher" "xi: the official launcher is never mentioned as running" || xbad "xi: official launcher mentioned"
+    [ ! -f "$XIR/launcher-args.txt" ] && xok "xi: the old IW4x launcher never ran" || xbad "xi: the old launcher ran"
+    same "$XIR/IW4x-32/files/backup/iw4x.dll" <(printf '%s' "$OFF") "xi: the official dll xi put there is the backup" || xbad "xi: no backup of xi's official dll"
+    xrun run "$XIR/IW4x-32" "$R/x1b.out" --play
+    has "$R/x1b.out" "command:" "xi: --play starts xi's own iw4x.exe" || xbad "xi: nothing started"
+    grep "command:" "$R/x1b.out" | grep -q "$XIR/iw4x.exe" && xok "xi: what starts is xi's iw4x.exe" || xbad "xi: not xi's iw4x.exe that starts"
+    if [ "$IMPL" = py ]; then
+        grep "command:" "$R/x1b.out" | grep -qE "_v2-entry-point --verb=waitforexitandrun -- .*proton waitforexitandrun" \
+            && xok "xi: started through xi's Proton (_v2-entry-point --verb=waitforexitandrun -- proton waitforexitandrun)" \
+            || xbad "xi: not started through xi's Proton"
+        grep "command:" "$R/x1b.out" | grep -qF "$XIR/linux/proton/proton" && xok "xi: xi's own proton is the one used" || xbad "xi: not xi's proton"
+        grep "env:" "$R/x1b.out" | grep -qF "STEAM_COMPAT_DATA_PATH=$XIR/.xi/prefix" && xok "xi: prefix is xi's .xi/prefix" || xbad "xi: wrong prefix"
+        grep "env:" "$R/x1b.out" | grep -qF "STEAM_COMPAT_INSTALL_PATH=$XIR" && xok "xi: install path is xi's folder" || xbad "xi: wrong install path"
+        grep "env:" "$R/x1b.out" | grep -qF "STEAM_COMPAT_TOOL_PATHS=$XIR/linux/proton:$XIR/linux/runtime" \
+            && grep "env:" "$R/x1b.out" | grep -qF "STEAM_COMPAT_MOUNTS=$XIR/linux/proton:$XIR/linux/runtime" \
+            && xok "xi: tool paths and mounts are xi's proton and runtime" || xbad "xi: wrong tool paths/mounts"
+        grep "env:" "$R/x1b.out" | grep -qF "UMU_ID=umu-10190" && xok "xi: UMU_ID=umu-10190" || xbad "xi: wrong UMU_ID"
+        grep "env:" "$R/x1b.out" | grep -qF "SteamAppId=10190" && grep "env:" "$R/x1b.out" | grep -qF "SteamGameId=10190" \
+            && xok "xi: Steam's app-id environment is set" || xbad "xi: missing Steam app-id environment"
+        grep "env:" "$R/x1b.out" | grep -qF "STEAM_COMPAT_CLIENT_INSTALL_PATH=''" && xok "xi: client install path is empty" || xbad "xi: client install path not empty"
+    else
+        grep "command:" "$R/x1b.out" | grep -qF "$XIR/iw4x.exe" && xok "xi: started directly (Windows: no Proton involved)" || xbad "xi: not started directly"
+    fi
+    T1=$(xi_tree)
+    [ "$T0" = "$T1" ] && xok "xi: nothing under .xi/ was written (tree hash before/after)" || xbad "xi: .xi/ changed"
+
+    # X2. xi beside a Steam copy: both listed and labelled; nobody is asked, so the Steam copy is the default
+    xi_state "$XIR" installed
+    xrun run "$R/download" "$R/x2.out" --setup
+    has "$R/x2.out" "more than one place" "xi: both copies are listed" || xbad "xi: both copies not listed"
+    grep -qF " ($XIR" "$R/x2.out" 2>/dev/null; grep -q "(xi)" "$R/x2.out" && xok "xi: the xi copy is labelled (xi)" || xbad "xi: xi copy not labelled"
+    grep -q "(Steam)" "$R/x2.out" && xok "xi: the Steam copy is labelled (Steam)" || xbad "xi: Steam copy not labelled"
+    grep -qF "setting up IW4x-32 in $GAME" "$R/x2.out" && xok "xi: nobody asked, the Steam copy is the default" || xbad "xi: not the Steam copy by default"
+    # the counterpart: with xi's record gone, only the Steam copy is there - no question, no xi label
+    rm -f "$XIST/state.json"
+    xrun run "$R/download" "$R/x2b.out" --setup
+    hasnt "$R/x2b.out" "more than one place" "xi: no record, no xi copy: one place, no question" || xbad "xi: question without xi"
+    hasnt "$R/x2b.out" "(xi)" "xi: no record: no xi label" || xbad "xi: xi label without xi"
+    xi_state "$XIR" installed
+
+    # X3. a saved choice is never asked again: it names the xi copy, and the next setup goes straight there
+    printf '{"game": "%s"}\n' "$XIR" > "$XIR/IW4x-32/files/state.json"
+    xrun run "$XIR/IW4x-32" "$R/x3.out" --setup
+    has "$R/x3.out" "saved from last time" "xi: the saved choice is honoured" || xbad "xi: saved choice ignored"
+    grep -qF "setting up IW4x-32 in $XIR" "$R/x3.out" && xok "xi: the saved xi copy is what gets set up" || xbad "xi: saved choice not used"
+    hasnt "$R/x3.out" "more than one place" "xi: a saved choice is not asked again" || xbad "xi: asked again with a saved choice"
+    rm -f "$XIR/IW4x-32/files/state.json"
+
+    # X4. xi's record says the installation is not finished (phase "installing"): said, nothing installed, nothing started
+    xi_state "$XIR" installing
+    printf '%s' "$OFF" > "$XIR/iw4x.dll"            # as xi leaves it: the official dll, no IW4x-32 yet
+    rm -rf "$XIR/IW4x-32"
+    B=$(sha256sum < "$XIR/iw4x.dll")
+    xrun run "$R/download" "$R/x4.out" --setup "$XIR"; rc=$?
+    [ "$rc" != 0 ] && xok "xi: phase installing: the setup exits with an error" || xbad "xi: installing phase exited 0"
+    has "$R/x4.out" "xi is changing the installation" "xi: phase installing is said" || xbad "xi: installing phase not said"
+    hasnt "$R/x4.out" "command:" "xi: phase installing: nothing is started" || xbad "xi: installing phase started something"
+    [ "$(sha256sum < "$XIR/iw4x.dll")" = "$B" ] && xok "xi: phase installing: IW4x-32 is not installed (the official dll is what xi left)" || xbad "xi: installing phase installed something"
+    [ "$B" = "$(sha256sum < "$XIR/iw4x.dll")" ] && xok "xi: phase installing: the game folder is exactly as it was" || xbad "xi: installing phase changed a file"
+    # the counterpart: phase installed again, the setup goes through
+    xi_state "$XIR" installed
+    xrun run "$R/download" "$R/x4b.out" --setup "$XIR"
+    has "$R/x4b.out" "installed the IW4x-32 x64 iw4x.dll" "xi: control: phase installed sets up fine" || xbad "xi: control setup failed"
+
+    # X5. a broken / unreadable state.json never blocks a start: the Steam path is what it always was
+    printf '{"version": 2, "installation": {"root": "%s", "phase": ' "$XIR" > "$XIST/state.json"   # truncated: not valid JSON
+    xrun run "$K" "$R/x5.out" --play
+    has "$R/x5.out" "command:" "xi: broken state.json: the Steam game still starts" || xbad "xi: broken state.json blocked a start"
+    hasnt "$R/x5.out" "xi game folder" "xi: broken state.json: no xi folder found from it" || xbad "xi: broken record found a folder"
+    # and a corrupt record beside a real xi folder: the folder is still found through the default candidates
+    rm -rf "$XIHOME/Games/IW4x"; cp -a "$XIR" "$XIHOME/Games/IW4x"; rm -rf "$XIHOME/Games/IW4x/IW4x-32"
+    xrun run "$R/download" "$R/x5b.out" --setup
+    has "$R/x5b.out" "found the xi game folder: $XIHOME/Games/IW4x" "xi: broken record: the default folder is found instead" || xbad "xi: default folder not found"
+    rm -rf "$XIHOME/Games/IW4x"
+
+    # X6. xi is changing the installation (.xi/commit.json is there): said, nothing installed, .xi/ untouched
+    xi_state "$XIR" installed
+    printf '{"commit": "abc"}\n' > "$XIR/.xi/commit.json"
+    T0=$(xi_tree)
+    B=$(sha256sum < "$XIR/iw4x.dll")
+    xrun run "$R/download" "$R/x6.out" --setup "$XIR"; rc=$?
+    [ "$rc" != 0 ] && xok "xi: commit.json: the setup exits with an error" || xbad "xi: commit.json exited 0"
+    has "$R/x6.out" "xi is changing the installation" "xi: commit.json is said" || xbad "xi: commit.json not said"
+    hasnt "$R/x6.out" "command:" "xi: commit.json: nothing is started" || xbad "xi: commit.json started something"
+    [ "$B" = "$(sha256sum < "$XIR/iw4x.dll")" ] && xok "xi: commit.json: the game folder is exactly as it was" || xbad "xi: commit.json changed a file"
+    [ "$T0" = "$(xi_tree)" ] && xok "xi: commit.json: .xi/ untouched" || xbad "xi: commit.json: .xi/ changed"
+    rm -f "$XIR/.xi/commit.json"
+    # the counterpart: no journal, the setup goes through; and xi running (IW4X32_XI_RUNNING) is the same guard
+    xrun run "$R/download" "$R/x6b.out" --setup "$XIR"
+    has "$R/x6b.out" "installed the IW4x-32 x64 iw4x.dll" "xi: control: no journal, setup fine" || xbad "xi: control setup failed"
+    printf '{"commit": "abc"}\n' > "$XIR/.xi/commit.json"
+    export IW4X32_XI_RUNNING=1
+    xrun run "$XIR/IW4x-32" "$R/x6c.out" --play; rc=$?
+    unset IW4X32_XI_RUNNING
+    [ "$rc" != 0 ] && xok "xi: xi running: the start exits with an error" || xbad "xi: running xi exited 0"
+    has "$R/x6c.out" "xi is changing the installation" "xi: xi running is said" || xbad "xi: running xi not said"
+    hasnt "$R/x6c.out" "command:" "xi: xi running: nothing is started" || xbad "xi: running xi started something"
+    rm -f "$XIR/.xi/commit.json"
+
+    # X7. xi has not put IW4x's own dll here (or an older one): "open xi once", nothing changed, nothing started
+    printf 'XI-OLD-DLL IW4x r1000' > "$XIR/iw4x.dll"
+    B=$(sha256sum < "$XIR/iw4x.dll"); E=$(sha256sum < "$XIR/iw4x.exe")
+    xrun run "$XIR/IW4x-32" "$R/x7.out" --play; rc=$?
+    [ "$rc" != 0 ] && xok "xi: older IW4x: the start exits with an error" || xbad "xi: older IW4x exited 0"
+    has "$R/x7.out" "open xi once, it updates IW4x, then start IW4x-32 again" "xi: older IW4x: the player is told to open xi once" || xbad "xi: older IW4x not said"
+    hasnt "$R/x7.out" "command:" "xi: older IW4x: nothing is started" || xbad "xi: older IW4x started something"
+    [ "$B" = "$(sha256sum < "$XIR/iw4x.dll")" ] && [ "$E" = "$(sha256sum < "$XIR/iw4x.exe")" ] \
+        && xok "xi: older IW4x: the game folder is exactly as it was" || xbad "xi: older IW4x changed a file"
+    rm -f "$XIR/iw4x.dll"
+    xrun run "$XIR/IW4x-32" "$R/x7b.out" --play; rc=$?
+    [ "$rc" != 0 ] && xok "xi: no dll at all: the start exits with an error" || xbad "xi: missing dll exited 0"
+    has "$R/x7b.out" "xi has not put IW4x's own iw4x.dll here yet" "xi: no dll: said the same way" || xbad "xi: missing dll not said"
+    hasnt "$R/x7b.out" "command:" "xi: no dll: nothing is started" || xbad "xi: no dll started something"
+    # the counterpart: the official dll back at the built-for version, the start goes through
+    printf '%s' "$OFF" > "$XIR/iw4x.dll"
+    xrun run "$XIR/IW4x-32" "$R/x7c.out" --play
+    has "$R/x7c.out" "command:" "xi: control: current IW4x starts fine" || xbad "xi: control start failed"
+
+    # X8. xi restored the official dll (its file check): repaired to IW4x-32, .xi/ untouched; vanilla puts it back
+    printf '%s' "$OFF" > "$XIR/iw4x.dll"
+    T0=$(xi_tree)
+    xrun run "$XIR/IW4x-32" "$R/x8.out" --play
+    same "$XIR/iw4x.dll" "$KIT0/files/iw4x.dll" "xi: the official dll xi restored is repaired to IW4x-32" || xbad "xi: repair failed"
+    [ "$T0" = "$(xi_tree)" ] && xok "xi: repair: .xi/ untouched" || xbad "xi: repair touched .xi/"
+    ( unset IW4X32_NO_START; xrun run "$XIR/IW4x-32" "$R/x8b.out" --vanilla )
+    [ "$(cat "$XIR/iw4x.dll")" = "$OFF" ] && xok "xi: vanilla: the official dll is back" || xbad "xi: vanilla dll not restored"
+    has "$R/x8b.out" "xi's own iw4x.exe, started directly" "xi: vanilla starts xi's iw4x.exe directly" || xbad "xi: vanilla not direct"
+    hasnt "$R/x8b.out" "official IW4x launcher updates" "xi: vanilla: the official launcher never runs" || xbad "xi: vanilla ran the launcher"
+    [ ! -f "$XIR/launcher-args.txt" ] && xok "xi: vanilla: the old launcher never ran" || xbad "xi: vanilla ran the old launcher"
+    if [ "$IMPL" = py ]; then
+        grep "command:" "$R/x8b.out" | grep -qE "_v2-entry-point.*waitforexitandrun" && xok "xi: vanilla: still xi's Proton" || xbad "xi: vanilla not Proton"
+    fi
+    xrun run "$XIR/IW4x-32" "$R/x8c.out" --play
+    same "$XIR/iw4x.dll" "$KIT0/files/iw4x.dll" "xi: after vanilla, IW4x-32 puts itself back" || xbad "xi: put-back failed"
+
+    # X9. uninstall in an xi folder: the official dll is back, xi's iw4x.exe stays, .xi/ untouched
+    printf '%s' "$OFF" > "$XIR/iw4x.dll"   # (repair above already restored; make sure the backup is xi's official)
+    T0=$(xi_tree)
+    export IW4X32_YES=1
+    xrun run "$XIR/IW4x-32" "$R/x9.out" --uninstall
+    unset IW4X32_YES
+    [ "$(cat "$XIR/iw4x.dll")" = "$OFF" ] && xok "xi: uninstall: the official dll is back" || xbad "xi: uninstall dll not restored"
+    same "$XIR/iw4x.exe" "$FAKE_EXE" "xi: uninstall: xi's iw4x.exe is left exactly as it is" || xbad "xi: uninstall touched iw4x.exe"
+    [ "$T0" = "$(xi_tree)" ] && xok "xi: uninstall: .xi/ untouched" || xbad "xi: uninstall touched .xi/"
+    has "$R/x9.out" "official IW4x files are back" "xi: uninstall says so" || xbad "xi: uninstall said nothing"
+    # set up again for the cases after
+    xrun run "$R/download" "$R/x9b.out" --setup "$XIR"
+
+    # X10. an unknown xi iw4x.exe hash: nothing changed, nothing started (same gate as a Steam folder)
+    cp "$T/iw4x-other.exe" "$XIR/iw4x.exe"
+    B=$(sha256sum < "$XIR/iw4x.dll")
+    xrun run "$XIR/IW4x-32" "$R/x10.out" --play; rc=$?
+    [ "$rc" != 0 ] && xok "xi: unknown iw4x.exe hash: the start exits with an error" || xbad "xi: unknown hash exited 0"
+    has "$R/x10.out" "unknown hash" "xi: unknown hash changes nothing and starts nothing of ours" || xbad "xi: unknown hash not refused"
+    hasnt "$R/x10.out" "command:" "xi: unknown hash: nothing is started" || xbad "xi: unknown hash started something"
+    [ "$B" = "$(sha256sum < "$XIR/iw4x.dll")" ] && xok "xi: unknown hash: the dll is exactly as it was" || xbad "xi: unknown hash changed the dll"
+    cp "$FAKE_EXE" "$XIR/iw4x.exe"             # the pin comes back: everything works again
+    xrun run "$XIR/IW4x-32" "$R/x10b.out" --play
+    has "$R/x10b.out" "command:" "xi: control: it starts again once iw4x.exe is the pinned one" || xbad "xi: control after pin failed"
+
+    # X11. a second xi folder with no Proton: Wine only when xi has no Proton here (py); the folder is found either way
+    xi_state "$XDK" installed
+    xrun run "$R/download" "$R/x11.out" --setup "$XDK"
+    has "$R/x11.out" "installed the IW4x-32 x64 iw4x.dll" "xi: a folder without Proton still sets up (after xi put its dll)" || xbad "xi: no-Proton setup failed"
+    if [ "$IMPL" = py ]; then
+        xrun run "$XDK/IW4x-32" "$R/x11b.out" --play
+        if command -v wine >/dev/null 2>&1; then
+            has "$R/x11b.out" "starting with Wine" "xi: no Proton here: says Wine" || xbad "xi: no-Proton not said"
+            grep "command:" "$R/x11b.out" | grep -qE "^  command: wine " && xok "xi: no Proton here: starts with Wine" || xbad "xi: no-Proton not Wine"
+            grep "command:" "$R/x11b.out" | grep -qF "$XDK/iw4x.exe" && xok "xi: no Proton: it is xi's iw4x.exe that Wine starts" || xbad "xi: wrong exe for Wine"
+        else
+            has "$R/x11b.out" "wine is not installed" "xi: no Proton and no wine: said, nothing started" || xbad "xi: no-wine not said"
+        fi
+    fi
+    # the counterpart: with xi's Proton there, it is Proton that starts - never Wine
+    xi_state "$XIR" installed
+    xrun run "$XIR/IW4x-32" "$R/x11c.out" --play
+    hasnt "$R/x11c.out" "command: wine" "xi: with Proton there, Wine is not used" || xbad "xi: Wine used with Proton present"
+    # and a folder xi's record names but with no iw4x.exe is not a valid xi folder: not found, Steam path unchanged
+    rm -f "$XDK/iw4x.exe"
+    xi_state "$XDK" installed
+    xrun run "$R/download" "$R/x11d.out" --setup
+    hasnt "$R/x11d.out" "xi game folder" "xi: record without iw4x.exe: not an xi folder, not found" || xbad "xi: invalid folder found"
+    hasnt "$R/x11d.out" "more than one place" "xi: invalid xi record: only the Steam copy, no question" || xbad "xi: question with invalid record"
+    has "$R/x11d.out" "found Modern Warfare 2: $GAME" "xi: the Steam copy is what is found" || xbad "xi: Steam copy not found"
+    rm -f "$XIST/state.json"
+
+    # X12. --fix closes the leftovers of an xi Proton launch: xi's prefix in their environment is what gives them
+    #     away (no SteamAppId on them); a server never (py)
+    if [ "$IMPL" = py ]; then
+        xi_state "$XIR" installed
+        if grep -lzs "^STEAM_COMPAT_DATA_PATH=$XIR/.xi/prefix$" /proc/[0-9]*/environ >/dev/null 2>&1; then
+            echo "  skip xi --fix test: a real xi Proton process runs on this machine"
+        else
+            env STEAM_COMPAT_DATA_PATH="$XIR/.xi/prefix" sleep 300 & XLEFT=$!
+            sleep 0.5
+            ( export IW4X32_GAME="$XIR"; unset IW4X32_NO_START; xrun run "$XIR/IW4x-32" "$R/x12.out" --fix )
+            sleep 0.3
+            kill -0 $XLEFT 2>/dev/null && xbad "--fix: an xi Proton leftover is still there" || xok "--fix: xi Proton leftover closed"
+            kill $XLEFT 2>/dev/null; wait $XLEFT 2>/dev/null
+            xrun run "$XIR/IW4x-32" "$R/x12b.out" --fix
+            has "$R/x12b.out" "nothing of the game is running" "--fix: nothing left says so" || xbad "--fix: nothing-left not said"
+        fi
+        rm -f "$XIST/state.json"
+    fi
+    echo "KIT_XI;impl=$IMPL;cases=$XI_CASE;failed=$XI_FAIL"
+    unset IW4X32_XI_STATE IW4X32_XI_HOME   # the xi hooks stop at this block: the other impl's cases start clean
 done
 
 # the kit itself, both launchers included: no 32-bit PE anywhere in the tree (backup/ is player data, never shipped)

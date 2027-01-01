@@ -38,8 +38,14 @@
 # vanilla IW4x - at most every 15 minutes with its online check, in between with --skip-remote.
 # A crash: a hung game or its crash reporter keeps Steam saying MW2 is running. Before every start they are
 # closed (a game that still runs only after a yes); [4] in the menu / --fix does it on its own.
+# xi: IW4x's own installer keeps IW4x in a folder of its own (default %USERPROFILE%\Games\IW4x) and a record of it
+# in state.json inside its Electron userData. IW4x-32 works with such a folder like any other: it puts its iw4x.dll
+# next to xi's iw4x.exe and starts it directly. The old IW4x launcher never runs in an xi folder and nothing under
+# its .xi\ is written - xi updates IW4x itself, when the player opens xi.
 # Test hooks: IW4X32_GAME, IW4X32_STEAM, IW4X32_UPDATE_URL, IW4X32_LAUNCHER_RELEASE_URL,
-# IW4X32_NO_START=1 (print the command, start nothing), IW4X32_NO_SHORTCUTS=1, IW4X32_YES=1 (uninstall without asking).
+# IW4X32_NO_START=1 (print the command, start nothing), IW4X32_NO_SHORTCUTS=1, IW4X32_YES=1 (uninstall without asking),
+# IW4X32_XI_STATE=<dir> (a dir whose state.json stands in for xi's record), IW4X32_XI_HOME=<dir> (home for xi's
+# default-folder candidates), IW4X32_XI_RUNNING=1 (xi counts as running).
 # IW4X32_TEST_RELEASE_KEY / IW4X32_TEST_X64_EXE_SHA are honoured only with an http://127.0.0.1: update URL (kit_test.sh).
 $ErrorActionPreference = 'Stop'
 $Repo = 'shaunypnz/iw4x-32'
@@ -54,6 +60,14 @@ $OFFICIAL_VER = 'r5562'
 $X64_EXE = 'iw4x.exe'
 $X64_EXE_SHA = '76218b4965cb91de4577883effd77086dc6a51a7317e77275301a10b7b39bfde'
 $V1_EXE = '2609c2687dd2ffb3f32c7687ed04f57b38ef6879c14b1c546faf8bfd8f35ea6b'   # iw4x.exe of an IW4x-32 v1.x install
+# IW4x-32: xi - IW4x's own installer. It installs IW4x into a folder of its own (default %USERPROFILE%\Games\IW4x)
+# and keeps a record of it in state.json inside its Electron userData (%APPDATA%\<name>). An xi game folder is a
+# game folder like any other for IW4x-32: our iw4x.dll goes next to xi's iw4x.exe. The old IW4x launcher never runs
+# in it, nothing under its .xi\ is written, and xi updates IW4x itself - when the player opens xi.
+$XiMarker = '.xi'
+$XiNames = @('Xi', 'xi', 'IW4x', 'iw4x')     # the userData folder names xi's record may be under (app / product name)
+$XiCommit = 'commit.json'                   # xi's journal: there while xi is changing the installation
+$XiAppId = '10190'
 # the IW4x-32 release keys (RSA-3072 moduli, exponent 65537): an update is taken only from a latest.json signed
 # with one of them (latest.json.sig next to it) - a release that is not signed by the owner's key never reaches
 # this PC. A list so a key rotation can ship the new key with a release while the old one still signs a published
@@ -358,6 +372,12 @@ function Remote-Due {
     $at = if ($s -and $s.launcher_remote_at) { [double]$s.launcher_remote_at } else { 0 }
     return ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $at) -gt $RemoteEvery
 }
+function Save-GameChoice($g) {
+    # files\state.json: the game folder the player picked when MW2 is in more than one place - never asked again
+    try { $h = @{}; $s = Get-State; if ($s) { foreach ($pr in $s.PSObject.Properties) { $h[$pr.Name] = $pr.Value } }
+        $h['game'] = "$g"
+        Set-Content -LiteralPath (F 'state.json') -Value ($h | ConvertTo-Json) -Encoding ASCII } catch { }
+}
 $DllCache = @{}
 function Dll-Info($p) {
     # (the IW4x release an iw4x.dll is, whether it is IW4x-32's): both are in its strings ("IW4x-32 r5510-244" /
@@ -448,7 +468,14 @@ function Check-Exe($m) {
 function Ensure-Exe($m) {
     # IW4x's 64-bit iw4x.exe in the game folder. None there, a 32-bit one, or one of an IW4x older than the one IW4x-32
     # is built for: the official launcher installs / updates IW4x. A 64-bit one we do not know next to an IW4x that is
-    # new enough is left alone (Check-Exe refuses).
+    # new enough is left alone (Check-Exe refuses). In an xi game folder the old launcher never runs: xi updates
+    # IW4x itself, so a missing or older one is said and nothing is changed (Xi-Startable).
+    if (Xi-IsGame) {
+        $why = Xi-Startable
+        if ($why) { Say $why; $script:UnknownExe = $true; throw $why }
+        Check-Exe $m                                   # xi's iw4x.exe: the pinned one runs, an unknown one refuses
+        return
+    }
     if ((Sha (G $X64_EXE)) -eq (X64-Pin $m)) { return }
     $y = Iw4x-Version
     if ((Pe-Machine (G $X64_EXE)) -ne 'x64' -or ($y -and (VNum $y) -lt (VNum (Built-For)))) {
@@ -489,6 +516,100 @@ function Migrate-X86 {
     Say 'the official files are back (32-bit copies in files\backup-x86\)'
     return $true
 }
+# ---- xi: IW4x's own installer - a game folder xi made (state.json record, .xi\, its own Proton) ----------------------
+function Xi-UserDataDirs {
+    # the Electron userData folders xi's record (state.json) may be in - its app / product name. Nothing here may
+    # throw: it runs on every start, and a folder that is not there simply has no record in it.
+    $h = if ($env:IW4X32_XI_HOME) { $env:IW4X32_XI_HOME }
+         elseif ($env:USERPROFILE) { $env:USERPROFILE }
+         else { [Environment]::GetFolderPath('UserProfile') }
+    if (-not $h) { return @() }
+    # xi's userData per platform: %APPDATA%\<name> on Windows, $XDG_CONFIG_HOME/<name> (or ~/.config) elsewhere
+    $base = if ($env:OS -eq 'Windows_NT') {
+        if ($env:APPDATA) { $env:APPDATA } else { Join-Path (Join-Path $h 'AppData') 'Roaming' }
+    } else {
+        if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $h '.config' }
+    }
+    return @($XiNames | ForEach-Object { Join-Path $base $_ })
+}
+function Xi-State {
+    # xi's record: {"version": 2, "installation": {"root": ..., "phase": "installed" | "installing"}} -> the
+    # installation block, or $null. A record that is missing, corrupt or unreadable counts as none: it never blocks
+    # a start, the search simply goes on.
+    $paths = @()
+    if ($env:IW4X32_XI_STATE) { $paths = @(Join-Path $env:IW4X32_XI_STATE 'state.json') }
+    else { $paths = @(Xi-UserDataDirs | ForEach-Object { Join-Path $_ 'state.json' }) }
+    foreach ($p in $paths) {
+        try { $j = Get-Content -LiteralPath $p -Raw -ErrorAction Stop | ConvertFrom-Json } catch { continue }
+        if (-not $j -or -not $j.installation) { continue }
+        if ("$($j.installation.root)") { return $j.installation }
+    }
+    return $null
+}
+function Xi-Candidates {
+    # the game folders to look at for xi, most likely first: the one xi's record names, then the defaults
+    # %USERPROFILE%\Games\IW4x and <drive>\Games\IW4x (xi's own defaults). Only these - never a whole-drive scan.
+    $out = @()
+    $i = Xi-State
+    if ($i -and "$($i.root)") {
+        $r = [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables("$($i.root)"))
+        if ($out -notcontains $r) { $out += $r }
+    }
+    $h = if ($env:IW4X32_XI_HOME) { $env:IW4X32_XI_HOME }
+         elseif ($env:USERPROFILE) { $env:USERPROFILE }
+         else { [Environment]::GetFolderPath('UserProfile') }
+    if ($h) {
+        $d = [IO.Path]::GetFullPath((Join-Path (Join-Path $h 'Games') 'IW4x'))
+        if ($out -notcontains $d) { $out += $d }
+    }
+    # Windows only: xi also defaults to <drive>\Games\IW4x on the other drives. Only drive-letter drives are
+    # looked at - never a whole-drive scan, and never another platform's mounts.
+    if ($env:OS -eq 'Windows_NT') {
+        foreach ($drv in @([IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.DriveType -eq 'Fixed' -and $_.Name -match '^[A-Za-z]:' })) {
+            $d = [IO.Path]::GetFullPath((Join-Path $drv.Name 'Games\IW4x'))
+            if ($out -notcontains $d) { $out += $d }
+        }
+    }
+    return @($out)
+}
+function Xi-Folder {
+    # xi's game folder, or $null: a candidate counts only with .xi\ in it AND xi's iw4x.exe in it
+    foreach ($r in @(Xi-Candidates)) {
+        if ((Test-Path -LiteralPath (Join-Path $r $XiMarker) -PathType Container -ErrorAction Ignore) -and
+            (Test-Path -LiteralPath (Join-Path $r $X64_EXE) -PathType Leaf -ErrorAction Ignore)) { return $r }
+    }
+    return $null
+}
+function Xi-IsGame { $Game -and (Xi-Folder) -and ((Xi-Folder) -ieq $Game) }
+function Xi-Busy {
+    # xi is changing the installation right now: its journal (.xi\commit.json) is there, xi itself runs, or its
+    # record says the installation is not finished (phase "installing")
+    if ($env:IW4X32_XI_RUNNING -eq '1') { return $true }
+    $i = Xi-State
+    if ($i -and "$($i.phase)" -eq 'installing') { return $true }
+    foreach ($r in @(Xi-Candidates)) {
+        if (Test-Path -LiteralPath (Join-Path $r (Join-Path $XiMarker $XiCommit)) -ErrorAction Ignore) { return $true }
+    }
+    return $false
+}
+function Xi-Startable {
+    # $null = an xi game folder IW4x-32 may put itself in; otherwise why it may not. xi updates IW4x itself - the
+    # old IW4x launcher never runs here - so a missing or older IW4x is the player's one step in xi, not ours.
+    $r = Xi-Folder
+    if (-not $r) { return $null }
+    if (Xi-Busy) {
+        return 'xi is changing the installation (.xi\commit.json is there, xi is running, or its record says the installation is not finished) - IW4x-32 installs nothing while that goes on'
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $r 'iw4x.dll') -PathType Leaf)) {
+        return 'xi has not put IW4x''s own iw4x.dll here yet - open xi once, it updates IW4x, then start IW4x-32 again'
+    }
+    $y = (Dll-Info (Join-Path $r 'iw4x.dll'))[0]
+    if ($y -and (VNum $y) -lt (VNum (Built-For))) {
+        return "your IW4x $y is older than $(Built-For) (IW4x-32 is built for it) - open xi once, it updates IW4x, then start IW4x-32 again"
+    }
+    return $null
+}
+
 # ---- the official IW4x launcher: it installs and updates IW4x itself -------------------------------------------
 function Ensure-Launcher {
     $p = @('iw4x-launcher', 'iw4x-launcher.exe') | ForEach-Object { G $_ } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
@@ -515,7 +636,9 @@ function Ensure-Launcher {
 }
 function Run-Launcher($launcherArgs, $remote = $true) {
     # the official IW4x launcher; $remote = $false: --skip-remote (no GitHub, no file check). The official iw4x.dll
-    # goes back in first - its file check finds IW4x-32's and downloads the official one again otherwise.
+    # goes back in first - its file check finds IW4x-32's and downloads the official one again otherwise. Never in an
+    # xi game folder: xi keeps and updates its own IW4x, the old launcher has no part there.
+    if (Xi-IsGame) { Say 'the official IW4x launcher never runs in an xi game folder - open xi once, it updates IW4x'; return $null }
     $launcher = Ensure-Launcher
     if (-not $launcher) { return $null }
     Put-OfficialDll | Out-Null
@@ -551,6 +674,10 @@ function Repair($m) {
     # for is updated first; a newer one stays (vanilla runs it, IW4x-32 runs its own build).
     Migrate-X86 | Out-Null
     Ensure-Exe $m
+    if ((Xi-IsGame) -and -not (Test-Path -LiteralPath (G 'iw4x.dll'))) {
+        $script:UnknownExe = $true
+        throw "xi has not put IW4x's iw4x.dll here - open xi once, it updates IW4x, then start IW4x-32 again"
+    }
     if (-not (Test-Path -LiteralPath (G 'iw4x.dll')) -and -not (Sha (F 'backup/iw4x.dll'))) {
         Say 'IW4x is not installed here - the official IW4x launcher installs it'; Install-Official | Out-Null
         if (-not (Test-Path -LiteralPath (G 'iw4x.dll'))) { throw 'IW4x is not installed in the game folder' }
@@ -558,7 +685,7 @@ function Repair($m) {
     $ours = Sha (F 'iw4x.dll')
     $gh = Sha (G 'iw4x.dll')
     if ($gh -and $gh -ne $ours -and -not (Dll-Info (G 'iw4x.dll'))[1]) {
-        if ($gh -eq (Sha (F 'backup/iw4x.dll'))) { Say 'the official IW4x iw4x.dll is back (IW4x launcher?) - putting IW4x-32 back' }
+        if ($gh -eq (Sha (F 'backup/iw4x.dll'))) { $w = if (Xi-IsGame) { '(xi restored it?)' } else { '(IW4x launcher?)' }; Say "the official IW4x iw4x.dll is back $w - putting IW4x-32 back" }
         elseif ((Pe-Machine (G 'iw4x.dll')) -eq 'x86') { Say 'the game folder has the old 32-bit IW4x iw4x.dll - kept in files\backup-x86\, IW4x-32 x64 goes in' }
         else {
             $v = Iw4x-Version; if (-not $v) { $v = '(unknown version)' }
@@ -569,9 +696,11 @@ function Repair($m) {
     if ((Sha (G 'iw4x.dll')) -ne $ours) { Install-Ours }
 }
 function Update-Iw4x {
-    # y older than x: the official IW4x launcher updates IW4x (at most every 15 min - it asks GitHub)
+    # y older than x: the official IW4x launcher updates IW4x (at most every 15 min - it asks GitHub). Never in an
+    # xi game folder: xi updates IW4x itself - the player opens xi once (Xi-Startable says so).
     $x = Built-For; $y = Iw4x-Version
     if (-not $y -or (VNum $y) -ge (VNum $x)) { return }
+    if (Xi-IsGame) { Say "your IW4x $y is older than $x (IW4x-32 is built for it) - open xi once, it updates IW4x, then start IW4x-32 again"; return }
     if (-not (Remote-Due)) { Say "your IW4x $y is older than $x (IW4x-32 is built for it) - the IW4x launcher tried less than 15 min ago"; return }
     Say "your IW4x $y is older than $x (IW4x-32 is built for it) - the official IW4x launcher updates it ..."
     $p = Run-Launcher '--skip-launch'
@@ -733,6 +862,9 @@ function Steam-Libraries {
     return @($libs | Select-Object -Unique)
 }
 function Pick-Game {
+    # the game folder to set up: a Steam copy, an xi copy (xi's state.json record, then the default folders), or
+    # both. Both: the player chooses - the Steam copy is the default when nobody is asked. A saved choice (files\
+    # state.json's "game") is never asked again.
     $found = @()
     foreach ($lib in Steam-Libraries) {
         $common = P $lib 'steamapps/common'
@@ -741,13 +873,26 @@ function Pick-Game {
             if ((Is-Game $d.FullName) -and $found -notcontains $d.FullName) { $found += $d.FullName }
         }
     }
+    $xi = Xi-Folder
+    $saved = (Get-State).game
+    if ($saved -and ($found -contains $saved -or ($xi -and $saved -ieq $xi))) {
+        Say "using the game folder saved from last time: $saved"; return $saved
+    }
+    if ($xi -and $found -notcontains $xi) { $found += $xi }
     if ($found.Count -eq 1) { Say "found Modern Warfare 2: $($found[0])"; return $found[0] }
     if ($found.Count -gt 1) {
         Write-Host 'Modern Warfare 2 is installed in more than one place:'
-        for ($n = 0; $n -lt $found.Count; $n++) { Write-Host "  [$($n + 1)] $($found[$n])" }
-        $a = if (Interactive) { Read-Host 'Which one? (Enter = 1)' } else { '' }
+        for ($n = 0; $n -lt $found.Count; $n++) {
+            $label = if ($xi -and $found[$n] -ieq $xi) { ' (xi)' } else { ' (Steam)' }
+            Write-Host "  [$($n + 1)] $($found[$n])$label"
+        }
+        $a = if (Interactive) { Read-Host 'Which one? (Enter = the Steam copy)' } else { '' }
         if (-not $a) { $a = '1' }
-        if ($a -match '^\d+$' -and [int]$a -ge 1 -and [int]$a -le $found.Count) { return $found[[int]$a - 1] }
+        if ($a -match '^\d+$' -and [int]$a -ge 1 -and [int]$a -le $found.Count) {
+            $pick = $found[[int]$a - 1]
+            if (Interactive) { Save-GameChoice $pick }   # the choice is saved: never asked again
+            return $pick
+        }
         return $null
     }
     Write-Host 'Modern Warfare 2 was not found in your Steam libraries.'
@@ -796,16 +941,24 @@ function Remove-Shortcuts {
     Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Programs')) 'IW4x-32') -Recurse -Force -ErrorAction SilentlyContinue
 }
 function Install-Here {
-    # IW4x (official launcher) + IW4x-32 x64 into $Game, then the shortcuts
+    # IW4x (official launcher) + IW4x-32 x64 into $Game, then the shortcuts. An xi game folder: no official
+    # launcher at all - xi put IW4x there and updates it itself; IW4x-32 only puts its own dll in.
     Say "setting up IW4x-32 in $Game"
     if (Game-Running) { Say 'ERROR: the game is running - close it and try again'; return $false }
+    $xi = Xi-IsGame
+    if ($xi) {
+        $why = Xi-Startable
+        if ($why) { Say $why; return $false }
+    }
     Migrate-X86 | Out-Null
     Ensure-Exe $null                                 # IW4x's 64-bit game; an unknown one: nothing changed
-    # the official launcher only when there is no official IW4x here (it asks GitHub and checks every file)
-    if (-not (Sha (Official-Dll))) { Install-Official | Out-Null }
-    if (-not (Sha (Official-Dll))) {
-        Say 'ERROR: IW4x could not be installed - is the internet working? Start IW4x-32 again to retry.'
-        return $false
+    if (-not $xi) {
+        # the official launcher only when there is no official IW4x here (it asks GitHub and checks every file)
+        if (-not (Sha (Official-Dll))) { Install-Official | Out-Null }
+        if (-not (Sha (Official-Dll))) {
+            Say 'ERROR: IW4x could not be installed - is the internet working? Start IW4x-32 again to retry.'
+            return $false
+        }
     }
     Backup-Dll
     Update-Iw4x
@@ -1115,6 +1268,10 @@ try {
     }
     $migrated = Migrate-Legacy
     if ($env:IW4X32_GAME) { $Game = $env:IW4X32_GAME } elseif (Is-Game (Split-Path -Parent $Kit)) { $Game = Split-Path -Parent $Kit }
+    if (-not $Game) {
+        $x = Xi-Folder                               # xi's game folder (its state.json record, then the defaults)
+        if ($x) { $Game = $x; Say "IW4x-32 found the xi game folder: $Game" }
+    }
     if ($Setup -or -not $Game) {
         if (-not (Do-Setup)) { Wait-Close; exit 1 }
         if (-not $Mode -and $Setup) { exit 0 }
@@ -1128,6 +1285,20 @@ try {
         'vanilla' {
             Restore-Official
             if ($Dry -or $env:IW4X32_NO_START -eq '1') { Say "starting vanilla IW4x $(Iw4x-Version)" }
+            elseif (Xi-IsGame) {
+                # xi folder: the official dll is back (Restore-Official above); xi's own iw4x.exe is started
+                # directly - never through the official IW4x launcher
+                if (Clear-Leftovers) {
+                    Say "starting vanilla IW4x $(Iw4x-Version) - xi's own iw4x.exe, started directly (never through the official IW4x launcher)"
+                    $exe = G $X64_EXE
+                    $sa = @(Start-Args)
+                    Write-Host "  command: `"$exe`" $($sa -join ' ')"
+                    if (-not $Dry) {
+                        $env:SteamAppId = $XiAppId; $env:SteamGameId = $XiAppId
+                        if ($sa.Count) { Start-Process -FilePath $exe -WorkingDirectory $Game -ArgumentList $sa } else { Start-Process -FilePath $exe -WorkingDirectory $Game }
+                    }
+                }
+            }
             elseif (Clear-Leftovers) {
                 $remote = Remote-Due
                 Say ("starting vanilla IW4x $(Iw4x-Version) (the official IW4x launcher" + $(if ($remote) { ' updates it first) ...' } else { ', no online check - it checked less than 15 min ago) ...' }))

@@ -147,7 +147,7 @@ namespace Components
 
 		PC_OPTIONS_STRLIST_RAW(0, "Renderer", "r_backend", {"Direct3D 9 (original)" "d3d9" "Vulkan (IW4x-32)" "vulkan"}, NEEDS_RESTART, "The graphics upgrades below need Vulkan; Direct3D 9 is the original look. Apply now restarts the game.", when(0), 1)
 		PC_OPTIONS_FLOATLIST_RAW(1, "Anti-aliasing", "r_aa", {"Off" 0 "SMAA" 1}, ;, "Smooths jagged edges, the HUD stays sharp.", NEEDS_VULKAN, 1)
-		PC_OPTIONS_FLOATLIST_RAW(2, "Textures", "r_texturePack", {"Original" 0 "HD" 1}, NEEDS_RESTART, "Sharper ground, grass, walls, wood, concrete and metal on every stock map.", NEEDS_VULKAN, 1)
+		PC_OPTIONS_FLOATLIST_RAW(2, "Textures", "r_texturePack", {"Original" 0 "HD" 1 "Ultra" 2}, NEEDS_RESTART, "Sharper ground, grass, walls, wood, concrete and metal on every stock map. Ultra adds the 4096-pixel Rust pictures: it wants about 6 GB of video memory, and a card with less than 6 GB runs out of memory or crawls.", NEEDS_VULKAN, 1)
 		PC_OPTIONS_FLOATLIST_RAW(3, "Detail", "r_detailQuality", {"Original" 0 "High" 1 "Ultra" 2}, ;, "Sharper floors and walls at an angle, and grass, props and players keep their full shape further away.", NEEDS_VULKAN, 1)
 		PC_OPTIONS_FLOATLIST_RAW(4, "Sun shadows", "r_shadowQuality", {"Stock" 0 "High (2048)" 1 "Ultra (4096)" 2 "Ultra + soft (4096)" 3}, NEEDS_APPLY, "Sharper sun shadows from a bigger shadow map. Applies when the renderer restarts.", NEEDS_VULKAN, 1)
 
