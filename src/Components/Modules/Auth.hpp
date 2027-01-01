@@ -59,6 +59,7 @@ namespace Components
 
     static void SendConnectDataStub(Game::netsrc_t sock, Game::netadr_t adr, const char* format, int len);
     static void ParseConnectData(Game::msg_t* msg, Game::netadr_t* addr);
+    static void RefuseNormalClient(const Network::Address& address);
     static const char* ProtocolMismatchMessage(int clientProtocol);
     static char* Info_ValueForKeyStub(const char* s, const char* key);
 

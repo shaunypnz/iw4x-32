@@ -217,6 +217,13 @@ namespace Components
     Network::SendCommand(sock, adr, "connect", connectData.SerializeAsString());
   }
 
+  // IW4x-32: tell a client that cannot draw the 32-player layout what it needs
+  void Auth::RefuseNormalClient(const Network::Address& address)
+  {
+    Logger::Print("iw4x32: refused a connect from {}: the client does not support the 32-player layout\n", address.getString());
+    Network::Send(address, "error\nThis server has room for more than 18 players and needs the free IW4x-32 mod. Get it at github.com/shaunypnz/iw4x-32 - it works on normal servers too. Already have it? Restart it to update.");
+  }
+
   void Auth::ParseConnectData(Game::msg_t* msg, Game::netadr_t* addr)
   {
     Network::Address address(addr);
@@ -251,6 +258,13 @@ namespace Components
     {
       if (!connectData.infostring().empty())
       {
+        // IW4x-32: a player on the same machine needs the 32-player layout as much as anyone else
+        if (IW4x32X64::IsWide() && connectData.infostring().find("\\iw4x32\\1") == std::string::npos)
+        {
+          RefuseNormalClient(address);
+          return;
+        }
+
         Game::SV_Cmd_EndTokenizedString();
         Game::SV_Cmd_TokenizeString(connectData.infostring().data());
         Game::SV_DirectConnect(*address.get());
@@ -385,8 +399,7 @@ namespace Components
       // draw that (it does not send iw4x32\1) would misdraw or crash, so it is told why instead.
       if (IW4x32X64::IsWide() && connectData.infostring().find("\\iw4x32\\1") == std::string::npos)
       {
-        Logger::Print("iw4x32: refused a connect from {}: the client does not support the 32-player layout\n", address.getString());
-        Network::Send(address, "error\nThis server has more than 18 player slots and needs IW4x-32 v3.7 or newer. If you have IW4x-32, restart it to update it.");
+        RefuseNormalClient(address);
         return;
       }
 
@@ -395,7 +408,7 @@ namespace Components
       if ((*Game::sv_maxclients)->current.integer > 32 && connectData.infostring().find("\\iw4x32n\\128") == std::string::npos)
       {
         Logger::Print("iw4x32: refused a connect from {}: the client is older than servers with more than 32 slots\n", address.getString());
-        Network::Send(address, "error\nThis server has more than 32 player slots and needs IW4x-32 v3.7 or newer. Restart IW4x-32 to update it.");
+        Network::Send(address, "error\nThis server has room for more than 32 players and needs IW4x-32 v3.7 or newer. Restart IW4x-32 to update it, or get it at github.com/shaunypnz/iw4x-32");
         return;
       }
 

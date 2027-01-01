@@ -1041,8 +1041,12 @@ namespace Components
       RefreshContainer.servers.push_back(c);
   }
 
-  void ServerList::Insert(const Network::Address& address, const Utils::InfoString& info)
+  void ServerList::Insert(const Network::Address& address, const Utils::InfoString& answer)
   {
+    // IW4x-32: a server that lists itself for everyone sends its real counts beside the ones normal IW4x reads
+    auto info = answer;
+    Party::UseRealCounts(info);
+
     std::lock_guard _(RefreshContainer.mutex);
 
     for (auto i = RefreshContainer.servers.begin(); i != RefreshContainer.servers.end();)

@@ -25,6 +25,7 @@ extern "C"
 
   // needsSnapshot of SV_SendClientMessages, one per client slot (it was a bool[18] on the game's stack)
   unsigned char IW4x32X64_NeedSnapshot[IW4x32X64::PLAYERS];
+  extern const std::uint32_t IW4x32X64_NeedSnapshotBytes = sizeof(IW4x32X64_NeedSnapshot); // what the stub clears
   // the client slots G_FreeEntity walks: the layout's live player count (the sv_maxclients profile)
   int IW4x32X64_LayoutClients = IW4x32X64::STOCK_PLAYERS;
 

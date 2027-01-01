@@ -4,6 +4,7 @@ option casemap:none
 ; instructions its row pins and jumps back through a qword, so no register the game reads afterwards changes.
 
 EXTERN IW4x32X64_NeedSnapshot:BYTE
+EXTERN IW4x32X64_NeedSnapshotBytes:DWORD
 EXTERN IW4x32X64_LayoutClients:DWORD
 EXTERN IW4x32X64_ModelBits:DWORD
 EXTERN IW4x32X64_ModelBitsHigh:DWORD
@@ -107,7 +108,7 @@ IW4x32X64_FreeEntityClients_Stub ENDP
 ;   lea rcx, [rsp+28h]  (r8d = 18 already)  ->  memset(IW4x32X64_NeedSnapshot, 0, PLAYERS)
 IW4x32X64_NeedSnapshotClear_Stub PROC
   lea         rcx, [IW4x32X64_NeedSnapshot]
-  mov         r8d, 0A0h          ; PLAYERS = 128 (IW4x32X64.cpp static_asserts the two agree)
+  mov         r8d, dword ptr [IW4x32X64_NeedSnapshotBytes] ; the array's own size: a number here once cleared 32 bytes too many
   jmp         qword ptr [IW4x32X64_NeedSnapshotClear_Return]
 IW4x32X64_NeedSnapshotClear_Stub ENDP
 

@@ -10,6 +10,12 @@ You need Call of Duty: Modern Warfare 2 (2009) from Steam.
 
 That file downloads everything else and makes a shortcut. If you'd rather have a zip, take `IW4x-32-@VERSION@.zip`.
 
+### New in v3.19
+- Fixed a memory bug on servers. It cleared a little too much memory many times a second, and it let normal IW4x join servers with more than 18 slots
+- Normal IW4x players who try to join a server with more than 18 slots now see where to download IW4x-32
+- The loading screen shows the server's own message when it has one, instead of a random tip
+- For server owners: sv_listForEveryone 1 shows a server with more than 18 slots in normal IW4x too, listed with 18 slots. Off by default
+
 ### New in v3.18
 - If you installed IW4x with xi, its own new installer, IW4x-32 now finds that folder and works in it
 - The Textures setting has a new Ultra choice. Its pictures are a separate download that is not out yet, so for now it looks the same as HD
@@ -124,10 +130,12 @@ game folder. Set the server name, rcon password and maps there and restart. Forw
 <summary>IW4x changes included in this version</summary>
 
 <!-- whats-new -->
-### What's new in v3.18-r5562
+### What's new in v3.19-r5562
 A kit / launcher update on the same official **IW4x r5562**, live-tested on a 128-slot server (127 bots + a real client), and 32 slots with 31 bots, 96 slots with 48 bots.
-- If you installed IW4x with xi, its own new installer, IW4x-32 now finds that folder and works in it
-- The Textures setting has a new Ultra choice. Its pictures are a separate download that is not out yet, so for now it looks the same as HD
+- Fixed a memory bug on servers. It cleared a little too much memory many times a second, and it let normal IW4x join servers with more than 18 slots
+- Normal IW4x players who try to join a server with more than 18 slots now see where to download IW4x-32
+- The loading screen shows the server's own message when it has one, instead of a random tip
+- For server owners: sv_listForEveryone 1 shows a server with more than 18 slots in normal IW4x too, listed with 18 slots. Off by default
 <!-- /whats-new -->
 
 </details>

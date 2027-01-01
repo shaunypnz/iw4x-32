@@ -39,6 +39,7 @@ namespace Components
     std::string challenge;
     std::string motd;
     DWORD joinTime;
+    DWORD askTime; // IW4x-32 (PR-470): when we last sent getinfo
     bool valid;
     bool downloadOnly;
     MatchType matchType;
@@ -53,8 +54,18 @@ namespace Components
   static JoinContainer Container;
   std::map<std::uint64_t, Network::Address> Party::LobbyMap;
 
+  // IW4x-32 (PR-470): what connectstat reads back - the asks of the join in
+  // flight and the answers it kept out, so a timeout that was really a dropped
+  // or mis-challenged answer says so on the console.
+  //
+  static int g_ConnectAsks;
+  static int g_WrongChallenge;
+  static int g_GatewayHeld;
+
   Dvar::Var Party::PartyEnable;
+  Dvar::Var Party::ListForEveryone;
   Dvar::Var Party::ServerVersion;
+  Dvar::Var Party::IW4x32ConnectStatLog; // IW4x-32: the connectstat long form
 
   SteamID Party::GenerateLobbyId()
   {
@@ -132,9 +143,14 @@ namespace Components
     Container.valid = true;
     Container.awaitingPlaylist = false;
     Container.joinTime = Game::Sys_Milliseconds();
+    Container.askTime = Container.joinTime; // IW4x-32 (PR-470)
     Container.target = target;
     Container.challenge = Utils::Cryptography::Rand::GenerateChallenge();
     Container.downloadOnly = downloadOnly;
+
+    g_ConnectAsks = 1; // IW4x-32 (PR-470): the first ask; connectstat reads this
+    g_WrongChallenge = 0;
+    g_GatewayHeld = 0;
 
     Network::SendCommand(Container.target, "getinfo", Container.challenge);
 
@@ -171,6 +187,17 @@ namespace Components
     Command::Execute("closemenu popup_reconnectingtoparty");
     Dvar::Var("partyend_reason").set(message);
     Command::Execute("openmenu menu_xboxlive_partyended");
+  }
+
+  void Party::UseRealCounts(Utils::InfoString& info)
+  {
+    const auto slots = info.get("iw4x32slots");
+    if (!slots.empty())
+    {
+      info.set("sv_maxclients", slots);
+      info.set("clients", info.get("iw4x32clients"));
+      info.set("bots", info.get("iw4x32bots"));
+    }
   }
 
   std::string Party::GetMotd()
@@ -292,7 +319,11 @@ namespace Components
     });
 
     PartyEnable = Dvar::Register<bool>("party_enable", Dedicated::IsEnabled(), Game::DVAR_NONE, "Enable party system");
+    ListForEveryone = Dvar::Register<bool>("sv_listForEveryone", false, Game::DVAR_NONE,
+                                           "Show a server with more than 18 slots in the browser of normal IW4x too. Say in sv_hostname that it needs IW4x-32");
     Dvar::Register<bool>("xblive_privatematch", true, Game::DVAR_INIT, "private match");
+    IW4x32ConnectStatLog = Dvar::Register<bool>("iw4x32_connectstat_log", false, Game::DVAR_NONE, // IW4x-32: the connectstat long form
+      "While on, print every getinfo ask of a join and every infoResponse kept out of it");
 
     // Kill the party migrate handler - it's not necessary and has apparently been used in the past for trickery?
     Utils::Hook(0x1401152E0, PartyMigrate_HandlePacket, HOOK_JUMP).install()->quick();
@@ -481,16 +512,57 @@ namespace Components
       Connect(Container.target);
     });
 
+    // IW4x-32 (PR-470): the join in flight, read back - how long it has been
+    // asking, how many getinfo asks it sent, and which answers of the target it
+    // kept out (another challenge, or held for the edge route). Read-only: it
+    // prints what the join already knows and sends nothing.
+    //
+    Command::Add("connectstat", []()
+    {
+      if (!Container.valid)
+      {
+        Logger::Print("connectstat: no join in progress\n");
+        return;
+      }
+
+      const auto elapsed = Game::Sys_Milliseconds() - Container.joinTime;
+
+      Logger::Print("connectstat: joining {} - {} ms into the 10 s window, {} getinfo asks\n",
+                    Network::AdrToString(Container.target, true), elapsed, g_ConnectAsks);
+      Logger::Print("connectstat: answers of the target kept out: {} another challenge, {} held for the edge route\n",
+                    g_WrongChallenge, g_GatewayHeld);
+    });
+
     if (!Dedicated::IsEnabled())
     {
       Scheduler::Loop([]
       {
         if (Container.valid)
         {
-          if ((Game::Sys_Milliseconds() - Container.joinTime) > 10'000)
+          // IW4x-32 (PR-470): ask again every second, same challenge - either
+          // packet may get lost, and we read nothing during the vid_restart of
+          // a mod download, so the socket can fill with node traffic and drop
+          // the server's answer. A late answer to an earlier ask still counts.
+          //
+          const DWORD now = Game::Sys_Milliseconds();
+
+          if ((now - Container.joinTime) > 10'000)
           {
             Container.valid = false;
             ConnectError("Server connection timed out.");
+          }
+          else if ((now - Container.askTime) > 1'000)
+          {
+            Container.askTime = now;
+            ++g_ConnectAsks; // IW4x-32 (PR-470)
+
+            if (IW4x32ConnectStatLog.get<bool>())
+            {
+              Logger::Print("iw4x32: connectstat: getinfo ask {} to {} ({} ms in)\n",
+                            g_ConnectAsks, Network::AdrToString(Container.target, true), now - Container.joinTime);
+            }
+
+            Network::SendCommand(Container.target, "getinfo", Container.challenge);
           }
         }
 
@@ -581,6 +653,26 @@ namespace Components
       info.set("clients", std::to_string(effectiveClientCount));
       info.set("bots", std::to_string(botCount));
       info.set("sv_maxclients", std::to_string(maxClientCount));
+
+      // IW4x-32: normal IW4x leaves a server with more than 18 slots out of its browser. An owner who wants those
+      // players to find it, and to be told where to get IW4x-32 when they join, sets sv_listForEveryone 1: the answer
+      // then stays within 18 and carries the real counts beside it for our own browser. The name should say what the
+      // server needs. A tool on the box itself always gets the real counts.
+      //
+      constexpr int NormalSlots = 18;
+      if (maxClientCount > NormalSlots && ListForEveryone.get<bool>() && !address.isLoopback())
+      {
+        info.set("iw4x32slots", std::to_string(maxClientCount));
+        info.set("iw4x32clients", std::to_string(effectiveClientCount));
+        info.set("iw4x32bots", std::to_string(botCount));
+
+        // one place is always shown free: a full server is hidden, and refuses before it can say why
+        const auto shown = std::min<int>(effectiveClientCount, NormalSlots - 1);
+        info.set("sv_maxclients", std::to_string(NormalSlots));
+        info.set("clients", std::to_string(shown));
+        info.set("bots", std::to_string(std::min<int>(botCount, NormalSlots - 1 - shown)));
+      }
+
       info.set("protocol", std::to_string(PROTOCOL));
       info.set("version", REVISION_STR);
       info.set("checksum", std::to_string(Game::Sys_Milliseconds()));
@@ -672,15 +764,43 @@ namespace Components
       // with no iw4x32gw key is never held - the stock conversation is untouched.
       if (GatewayRoute::RouteHold(address, data, Game::Sys_Milliseconds()))
       {
+        if (Container.valid)
+        {
+          ++g_GatewayHeld; // IW4x-32 (PR-470): the route holds this address's answers
+
+          if (IW4x32ConnectStatLog.get<bool>())
+          {
+            Logger::Print("iw4x32: connectstat: held an infoResponse from {} for the edge route\n",
+                          Network::AdrToString(address, true));
+          }
+        }
+
         return;
       }
 
-      const Utils::InfoString info(data);
+      Utils::InfoString info(data);
+      UseRealCounts(info); // IW4x-32
 
       // Handle connection
       if (Container.valid)
       {
-        if (Container.target == address)
+        // IW4x-32 (PR-470): count the answers of the target that carry another
+        // challenge - a browser query's, or an ask before the vid_restart. They
+        // are not errors any more (the join keeps waiting for ours), but a join
+        // that ends in a timeout after many of them was really a dropped answer.
+        //
+        if (Container.target == address && info.get("challenge") != Container.challenge)
+        {
+          ++g_WrongChallenge;
+
+          if (IW4x32ConnectStatLog.get<bool>())
+          {
+            Logger::Print("iw4x32: connectstat: infoResponse from {} has another challenge - still waiting for ours\n",
+                          Network::AdrToString(address, true));
+          }
+        }
+
+        if (Container.target == address && info.get("challenge") == Container.challenge)
         {
           // Invalidate handler for future packets
           Container.valid = false;
@@ -705,11 +825,7 @@ namespace Components
             Download::SV_wwwBaseUrl.set("");
           }
 
-          if (info.get("challenge") != Container.challenge)
-          {
-            ConnectError("Invalid join response: Challenge mismatch.");
-          }
-          else if (securityLevel > Auth::GetSecurityLevel())
+          if (securityLevel > Auth::GetSecurityLevel())
           {
             Command::Execute("closemenu popup_reconnectingtoparty");
             Auth::IncreaseSecurityLevel(securityLevel, "reconnect");
@@ -818,6 +934,12 @@ namespace Components
 
                     Game::_XSESSION_INFO hostInfo;
                     Game::CL_ConnectFromParty(0, &hostInfo, *Container.target.get(), 0, 0, Container.info.get("mapname").data(), Container.info.get("gametype").data());
+
+                    // IW4x-32: the loading screen draws this dvar, which holds a random tip. Show the server's own message.
+                    if (!Container.motd.empty())
+                    {
+                      Dvar::Var("didyouknow").set(Container.motd);
+                    }
                   }
                 }
 
