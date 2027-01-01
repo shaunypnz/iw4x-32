@@ -34,6 +34,12 @@ namespace Components
   long Security::AtolAdjustPlayerLimit(const char* string)
   {
     // IW4x-32: a party host may join up to our slot count, not the stock 18.
+    //
+    // Verified against the pinned x64 image (CVE-2019-20893): the game checks
+    // the parsed count itself right after this call - PartyHost_HandleJoinPartyRequest
+    // requires (count - 1) <= 17 unsigned (0x14010CE49) before it copies the
+    // members into the 20-int stack array - so the clamp here is defence in
+    // depth, and the 1..18 range check is what actually bounds the copy.
     return std::min<long>(std::atol(string), static_cast<long>(Game::MAX_CLIENTS));
   }
 
@@ -161,6 +167,11 @@ namespace Components
     //
     // Note that on x86 we also disable Svcmd_EntityList_f, which x64 compiles
     // out.
+    //
+    // Verified against the pinned x64 image: 0x1400F96F3 is the "return true"
+    // epilogue of CL_ConnectionlessPacket (MOV AL, 1), the same path every
+    // other handled-packet branch jumps to, so a relay packet is consumed and
+    // never forwarded to anyone.
     //
     Utils::Hook(0x1400F97FE, 0x1400F96F3, HOOK_JUMP).install()->quick();
 
