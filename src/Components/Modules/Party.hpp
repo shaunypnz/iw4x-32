@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Utils/InfoString.hpp>
+
 namespace Components
 {
   class Party : public Component
@@ -24,6 +26,9 @@ namespace Components
     static bool IsEnabled();
 
     static std::string GetMotd();
+
+    // IW4x-32: put the real slot and player counts back into a server's getinfo answer (see sv_listForEveryone).
+    static void UseRealCounts(Utils::InfoString& info);
     static std::string GetHostName();
     static int GetMaxClients();
 
@@ -31,7 +36,9 @@ namespace Components
     static std::map<std::uint64_t, Network::Address> LobbyMap;
 
     static Dvar::Var PartyEnable;
+    static Dvar::Var ListForEveryone;
     static Dvar::Var ServerVersion;
+    static Dvar::Var IW4x32ConnectStatLog; // IW4x-32: the connectstat long form
 
     static SteamID GenerateLobbyId();
 

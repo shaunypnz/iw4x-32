@@ -1,3 +1,9 @@
+v3.19-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+    - Fixed a memory bug on servers. It cleared a little too much memory many times a second, and it let normal IW4x join servers with more than 18 slots
+    - Normal IW4x players who try to join a server with more than 18 slots now see where to download IW4x-32
+    - The loading screen shows the server's own message when it has one, instead of a random tip
+    - For server owners: sv_listForEveryone 1 shows a server with more than 18 slots in normal IW4x too, listed with 18 slots. Off by default
+
 v3.17-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
 v3.18-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
     - If you installed IW4x with xi, its own new installer, IW4x-32 now finds that folder and works in it
