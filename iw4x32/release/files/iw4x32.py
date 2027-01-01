@@ -41,9 +41,15 @@ swapped in; an older release than the installed one is never installed. A signed
 "files"/"legacy" path leaves the kit folder, its base_url is not this repo on GitHub (https), its "expires" is in
 the past, or its "issued" predates the last install. A failed check never blocks a start.
 Steam (Proton): IW4x-32 starts iw4x.exe with the game's own Proton. The Play button in Steam starts plain MW2.
+xi: IW4x's own installer keeps IW4x in a folder of its own (default ~/Games/IW4x) and a record of it in
+state.json inside its Electron userData. IW4x-32 works with such a folder like any other: it puts its iw4x.dll
+next to xi's iw4x.exe and starts it with xi's own Proton on Linux. The old IW4x launcher never runs in an xi
+folder and nothing under its .xi/ is written - xi updates IW4x itself, when the player opens xi.
 Test hooks: IW4X32_GAME, IW4X32_STEAM, IW4X32_UPDATE_URL, IW4X32_LAUNCHER_RELEASE_URL,
 IW4X32_NO_START=1 (print the command, start nothing), IW4X32_NO_SHORTCUTS=1, IW4X32_YES=1 (uninstall without asking),
-IW4X32_DESKTOP_DIR=<dir> (where the menu entries go). IW4X32_TEST_RELEASE_KEY / IW4X32_TEST_X64_EXE_SHA are honoured
+IW4X32_DESKTOP_DIR=<dir> (where the menu entries go), IW4X32_XI_STATE=<dir> (a dir whose state.json stands in for
+xi's record), IW4X32_XI_HOME=<dir> (home for xi's default-folder candidates), IW4X32_XI_RUNNING=1 (xi counts as
+running). IW4X32_TEST_RELEASE_KEY / IW4X32_TEST_X64_EXE_SHA are honoured
 only with an http://127.0.0.1: update URL (kit_test.sh's and --self-test's fake GitHub)."""
 import base64, contextlib, glob, hashlib, io, json, os, re, select, shlex, shutil, signal, subprocess, sys, tarfile, tempfile, time
 import urllib.parse, urllib.request
@@ -61,6 +67,15 @@ SLOT_RUNGS = (32, 64, 96, 128)          # IW4x-32: what "host" may be asked for;
 X64_EXE = "iw4x.exe"
 X64_EXE_SHA = "76218b4965cb91de4577883effd77086dc6a51a7317e77275301a10b7b39bfde"
 V1_EXE = "2609c2687dd2ffb3f32c7687ed04f57b38ef6879c14b1c546faf8bfd8f35ea6b"   # iw4x.exe of an IW4x-32 v1.x install
+# IW4x-32: xi - IW4x's own installer. It installs IW4x into a folder of its own (default ~/Games/IW4x) and keeps a
+# record of it in state.json inside its Electron userData (~/.config/<name> on Linux, %APPDATA%\<name> on Windows).
+# An xi game folder is a game folder like any other for IW4x-32: our iw4x.dll goes next to xi's iw4x.exe. The old
+# IW4x launcher never runs in it, nothing under its .xi/ is written, and xi updates IW4x itself - when the player
+# opens xi.
+XI_MARKER = ".xi"
+XI_NAMES = ("Xi", "xi", "IW4x", "iw4x")     # the userData folder names xi's record may be under (app / product name)
+XI_COMMIT = "commit.json"                  # xi's journal: there while xi is changing the installation
+XI_APP_ID = "10190"
 # the IW4x-32 release keys (RSA-3072, "modulus:exponent" in hex): an update is taken only from a latest.json
 # signed with one of them (latest.json.sig next to it) - a release that is not signed by the owner's key never
 # reaches this PC. A list so a key rotation can ship the new key with a release while the old one still signs a
@@ -592,7 +607,15 @@ def check_exe(m=None):
 def ensure_exe(m=None):
     """IW4x's 64-bit iw4x.exe in the game folder. None there, a 32-bit one, or one of an IW4x older than the one
     IW4x-32 is built for: the official launcher installs / updates IW4x. A 64-bit one we do not know next to an IW4x
-    that is new enough is left alone (check_exe refuses)."""
+    that is new enough is left alone (check_exe refuses). In an xi game folder the old launcher never runs: xi
+    updates IW4x itself, so a missing or older one is said and nothing is changed (xi_startable)."""
+    if GAME and xi_folder() == os.path.realpath(GAME):
+        why = xi_startable()
+        if why:
+            say(why)
+            raise UnknownExe(why)
+        check_exe(m)                                    # xi's iw4x.exe: the pinned one runs, an unknown one refuses
+        return
     if sha(G(X64_EXE)) == x64_pin(m):
         return
     y = iw4x_version()
@@ -674,6 +697,106 @@ def migrate_x86():
     return True
 
 
+# ---- xi: IW4x's own installer - a game folder xi made (state.json record, .xi/, its own Proton) ----------------------
+def xi_userdata_dirs():
+    """the Electron userData folders xi's record (state.json) may be in - its app / product name, per platform"""
+    h = os.environ.get("IW4X32_XI_HOME") or os.path.expanduser("~")
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or os.path.join(h, "AppData", "Roaming")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(h, ".config")
+    return [os.path.join(base, n) for n in XI_NAMES]
+
+
+def xi_state():
+    """xi's record: {"version": 2, "installation": {"root": ..., "phase": "installed" | "installing"}} -> the
+    installation block, or None. A record that is missing, corrupt or unreadable counts as none: it never blocks a
+    start, the search simply goes on."""
+    d = os.environ.get("IW4X32_XI_STATE")
+    paths = [os.path.join(d, "state.json")] if d else [os.path.join(p, "state.json") for p in xi_userdata_dirs()]
+    for p in paths:
+        try:
+            j = json.load(open(p))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(j, dict):
+            continue
+        i = j.get("installation")
+        if isinstance(i, dict) and isinstance(i.get("root"), str) and i["root"]:
+            return i
+    return None
+
+
+def xi_candidates():
+    r"""the game folders to look at for xi, most likely first: the one xi's record names, then the default
+    ~/Games/IW4x (Windows: %USERPROFILE%\Games\IW4x and <drive>:\Games\IW4x on the other drives). Only these -
+    never a whole-drive scan."""
+    out = []
+    i = xi_state()
+    if i:
+        r = os.path.realpath(os.path.expanduser(i["root"]))
+        if r not in out:
+            out.append(r)
+    d = os.path.realpath(os.path.join(os.environ.get("IW4X32_XI_HOME") or os.path.expanduser("~"), "Games", "IW4x"))
+    if d not in out:
+        out.append(d)
+    if os.name == "nt":
+        # Windows only: xi also defaults to <drive>:\Games\IW4x on the other drives. Only drive-letter drives
+        # are looked at - never a whole-drive scan.
+        for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+            if os.path.isdir(letter + ":\\"):
+                p = os.path.realpath(os.path.join(letter + ":\\", "Games", "IW4x"))
+                if p not in out:
+                    out.append(p)
+    return out
+
+
+def xi_folder():
+    """xi's game folder, or None: a candidate counts only with .xi/ in it AND xi's iw4x.exe in it"""
+    for r in xi_candidates():
+        if os.path.isdir(os.path.join(r, XI_MARKER)) and os.path.isfile(os.path.join(r, X64_EXE)):
+            return r
+    return None
+
+
+def xi_busy():
+    """xi is changing the installation right now: its journal (.xi/commit.json) is there, xi itself runs, or its
+    record says the installation is not finished (phase "installing")"""
+    if os.environ.get("IW4X32_XI_RUNNING") == "1":
+        return True
+    i = xi_state()
+    if i and i.get("phase") == "installing":
+        return True
+    for r in xi_candidates():
+        if os.path.isfile(os.path.join(r, XI_MARKER, XI_COMMIT)):
+            return True
+    return False
+
+
+def xi_startable():
+    """an xi game folder IW4x-32 may put itself in, or why it may not (None = fine). xi updates IW4x itself - the
+    old IW4x launcher never runs here - so a missing or older IW4x is the player's one step in xi, not ours."""
+    r = xi_folder()
+    if not r:
+        return None
+    if xi_busy():
+        return ("xi is changing the installation (.xi/commit.json is there, xi is running, or its record says the "
+                "installation is not finished) - IW4x-32 installs nothing while that goes on")
+    if not os.path.isfile(G_(r, "iw4x.dll")):
+        return ("xi has not put IW4x's own iw4x.dll here yet - open xi once, it updates IW4x, then start IW4x-32 "
+                "again")
+    y = dll_info(G_(r, "iw4x.dll"))[0]
+    if y and vtuple(y) < vtuple(built_for()):
+        return (f"your IW4x {y} is older than {built_for()} (IW4x-32 is built for it) - open xi once, it updates "
+                "IW4x, then start IW4x-32 again")
+    return None
+
+
+def G_(root, name):
+    """G() for a folder other than the current game (xi: before GAME is set)"""
+    return os.path.join(root, name)
+
+
 # ---- the official IW4x launcher: it installs and updates IW4x itself --------------------------------------------
 def ensure_launcher():
     for name in ("iw4x-launcher", "iw4x-launcher.exe"):
@@ -712,7 +835,11 @@ def remote_due():
 
 def run_launcher(args, remote=True):
     """the official IW4x launcher; remote=False: --skip-remote (no GitHub, no file check). The official iw4x.dll goes
-    back in first - its file check finds IW4x-32's and downloads the official one again otherwise."""
+    back in first - its file check finds IW4x-32's and downloads the official one again otherwise. Never in an xi
+    game folder: xi keeps and updates its own IW4x, the old launcher has no part there."""
+    if GAME and xi_folder() == os.path.realpath(GAME):
+        say("the official IW4x launcher never runs in an xi game folder - open xi once, it updates IW4x")
+        return None
     launcher = ensure_launcher()
     if not launcher:
         return None
@@ -754,6 +881,10 @@ def repair(m):
     built for is updated first; a newer one stays (vanilla runs it, IW4x-32 runs its own build)."""
     migrate_x86()
     ensure_exe(m)                                        # an unknown iw4x.exe changes nothing from here on
+    xi = bool(GAME and xi_folder() == os.path.realpath(GAME))
+    if xi and not os.path.isfile(G("iw4x.dll")):
+        raise UnknownExe("xi has not put IW4x's iw4x.dll here - open xi once, it updates IW4x, then start "
+                         "IW4x-32 again")
     if not os.path.isfile(G("iw4x.dll")) and not sha(F("backup/iw4x.dll")):
         say("IW4x is not installed here - the official IW4x launcher installs it")
         install_official()
@@ -763,7 +894,8 @@ def repair(m):
     g = sha(G("iw4x.dll"))
     if g and g != ours and not dll_info(G("iw4x.dll"))[1]:
         if g == sha(F("backup/iw4x.dll")):
-            say("the official IW4x iw4x.dll is back (IW4x launcher?) - putting IW4x-32 back")
+            say("the official IW4x iw4x.dll is back "
+                + ("(xi restored it?)" if xi else "(IW4x launcher?)") + " - putting IW4x-32 back")
         elif pe_machine(G("iw4x.dll")) == "x86":
             say("the game folder has the old 32-bit IW4x iw4x.dll - kept in files/backup-x86/, IW4x-32 x64 goes in")
         else:
@@ -776,9 +908,14 @@ def repair(m):
 
 
 def update_iw4x():
-    """y older than x: the official IW4x launcher updates IW4x (at most every 15 min - it asks GitHub)"""
+    """y older than x: the official IW4x launcher updates IW4x (at most every 15 min - it asks GitHub). Never in an
+    xi game folder: xi updates IW4x itself - the player opens xi once (xi_startable says so)."""
     x, y = built_for(), iw4x_version()
     if not y or vtuple(y) >= vtuple(x):
+        return
+    if GAME and xi_folder() == os.path.realpath(GAME):
+        say(f"your IW4x {y} is older than {x} (IW4x-32 is built for it) - open xi once, it updates IW4x, then start "
+            "IW4x-32 again")
         return
     if not remote_due():
         say(f"your IW4x {y} is older than {x} (IW4x-32 is built for it) - the IW4x launcher tried less than 15 min ago")
@@ -1008,21 +1145,39 @@ def steam_libraries():
 
 
 def pick_game():
+    """the game folder to set up: a Steam copy, an xi copy (xi's state.json record, then ~/Games/IW4x), or both.
+    Both: the player chooses - the Steam copy is the default when nobody is asked. A saved choice (state.json's
+    "game") is never asked again."""
     found = []
     for lib in steam_libraries():
         for d in sorted(glob.glob(os.path.join(glob.escape(lib), "steamapps", "common", MW2 + "*"))):
             r = os.path.realpath(d)
             if is_game(r) and r not in found:
                 found.append(r)
+    xi = xi_folder()
+    saved = state().get("game")
+    if saved in found + ([xi] if xi else []):
+        say(f"using the game folder saved from last time: {saved}")
+        return saved
+    if xi:
+        found.append(xi)
     if len(found) == 1:
         say(f"found Modern Warfare 2: {found[0]}")
         return found[0]
     if found:
+        steam_set = set()
+        for lib in steam_libraries():
+            for d in glob.glob(os.path.join(glob.escape(lib), "steamapps", "common", MW2 + "*")):
+                steam_set.add(os.path.realpath(d))
         print("Modern Warfare 2 is installed in more than one place:")
         for n, d in enumerate(found, 1):
-            print(f"  [{n}] {d}")
-        a = (input("Which one? (Enter = 1) ") if interactive() else "").strip() or "1"
-        return found[int(a) - 1] if a.isdigit() and 1 <= int(a) <= len(found) else None
+            label = " (xi)" if d == xi else (" (Steam)" if d in steam_set else "")
+            print(f"  [{n}] {d}{label}")
+        a = (input("Which one? (Enter = the Steam copy) ") if interactive() else "").strip() or "1"
+        pick = found[int(a) - 1] if a.isdigit() and 1 <= int(a) <= len(found) else None
+        if pick and interactive():
+            save_state(game=pick)                         # the choice is saved: never asked again
+        return pick
     print("Modern Warfare 2 was not found in your Steam libraries.")
     print('  You need "Call of Duty: Modern Warfare 2" (2009) - the multiplayer part - from Steam.')
     if not interactive():
@@ -1101,20 +1256,28 @@ def remove_shortcuts():
 
 
 def install_here():
-    """IW4x (official launcher) + IW4x-32 x64 into GAME, then the menu entries"""
+    """IW4x (official launcher) + IW4x-32 x64 into GAME, then the menu entries. An xi game folder: no official
+    launcher at all - xi put IW4x there and updates it itself; IW4x-32 only puts its own dll in."""
     say(f"setting up IW4x-32 in {GAME}")
     if game_running():
         say("ERROR: the game is running - close it and try again")
         return False
+    xi = bool(GAME and xi_folder() == os.path.realpath(GAME))
+    if xi:
+        why = xi_startable()
+        if why:
+            say(why)
+            return False
     migrate_x86()
     ensure_exe(None)                                     # IW4x's 64-bit game; an unknown one: UnknownExe, nothing changed
-    # the official launcher only when there is no official IW4x here (it asks GitHub and checks every file)
-    if not sha(official_dll()):
-        install_official()
-    if not sha(official_dll()):
-        say("ERROR: IW4x could not be installed - is the internet working? Start IW4x-32 again to retry.")
-        return False
-    backup_dll()
+    if not xi:
+        # the official launcher only when there is no official IW4x here (it asks GitHub and checks every file)
+        if not sha(official_dll()):
+            install_official()
+        if not sha(official_dll()):
+            say("ERROR: IW4x could not be installed - is the internet working? Start IW4x-32 again to retry.")
+            return False
+    backup_dll()                                        # xi's folder: the official dll xi put there is the backup
     update_iw4x()
     if sha(G("iw4x.dll")) != sha(F("iw4x.dll")):
         install_ours()
@@ -1447,6 +1610,8 @@ def leftovers():
     envs = {f"{k}={i}".encode() for k in ("SteamAppId", "SteamGameId") for i in ids}
     if compat:
         envs.add(f"STEAM_COMPAT_DATA_PATH={compat}".encode())
+    if GAME and xi_folder() == os.path.realpath(GAME):    # an xi launch: xi's prefix, Steam's app-id environment
+        envs.add(f"STEAM_COMPAT_DATA_PATH={os.path.join(GAME, XI_MARKER, 'prefix')}".encode())
     skip, p = set(), os.getpid()
     while p > 1 and p not in skip:                       # this launcher and what started it
         skip.add(p)
@@ -1557,15 +1722,59 @@ def play(start):
             return 0                                     # seen and answered: no "Press Enter to close" on top
 
 
+def xi_launch(vanilla=False):
+    """xi's game folder: start xi's own iw4x.exe with xi's own Proton - the command and the environment xi itself
+    uses (linux/proton/proton, runtime/_v2-entry-point --verb=waitforexitandrun, prefix .xi/prefix, Steam's app-id
+    environment, UMU_ID). Wine only when xi has no Proton here. Never the official IW4x launcher, never Steam's
+    Play / -applaunch."""
+    args = start_args()
+    if vanilla:
+        args = list(O.game_args)                                     # vanilla: the player's own arguments, the renderer setting never goes to vanilla
+    exe = G(X64_EXE)
+    proton = os.path.join(GAME, "linux", "proton", "proton")
+    entry = os.path.join(GAME, "linux", "runtime", "_v2-entry-point")
+    prefix = os.path.join(GAME, XI_MARKER, "prefix")
+    if not O.dry and not os.path.isfile(G("steam_appid.txt")):       # the game has to know its app id - xi writes this file on every start too
+        open(G("steam_appid.txt"), "w", newline="").write(XI_APP_ID + "\r\n")
+    if os.name != "nt" and os.path.isfile(proton) and os.path.isfile(entry):
+        mounts = f"{os.path.join(GAME, 'linux', 'proton')}:{os.path.join(GAME, 'linux', 'runtime')}"
+        env = dict(os.environ,
+                   SteamAppId=XI_APP_ID, SteamGameId=XI_APP_ID,
+                   STEAM_COMPAT_DATA_PATH=prefix,
+                   STEAM_COMPAT_CLIENT_INSTALL_PATH="",
+                   STEAM_COMPAT_INSTALL_PATH=GAME,
+                   STEAM_COMPAT_TOOL_PATHS=mounts,
+                   STEAM_COMPAT_MOUNTS=mounts,
+                   UMU_ID=f"umu-{XI_APP_ID}",
+                   PROTON_FORCE_LARGE_ADDRESS_AWARE="1")
+        # nothing under .xi/ is written by the kit: xi makes the prefix itself when it launches (its launch.ts)
+        if O.dry or os.environ.get("IW4X32_NO_START") == "1":      # the exact command and environment, for the tests
+            keys = ("SteamAppId", "SteamGameId", "STEAM_COMPAT_DATA_PATH", "STEAM_COMPAT_CLIENT_INSTALL_PATH",
+                    "STEAM_COMPAT_INSTALL_PATH", "STEAM_COMPAT_TOOL_PATHS", "STEAM_COMPAT_MOUNTS", "UMU_ID",
+                    "PROTON_FORCE_LARGE_ADDRESS_AWARE")
+            print("  env: " + " ".join(f"{k}={shlex.quote(env[k])}" for k in keys))
+        say("starting " + ("vanilla IW4x" if vanilla else "IW4x-32") + " with xi's own Proton")
+        return run([entry, "--verb=waitforexitandrun", "--", proton, "waitforexitandrun", exe] + args,
+                   cwd=GAME, env=env)
+    if not O.dry and os.environ.get("IW4X32_NO_START") != "1" and not shutil.which("wine"):
+        say("ERROR: xi has no Proton here and wine is not installed (Debian/Ubuntu: sudo apt install wine)")
+        return 1
+    say("xi has no Proton here - starting with Wine"
+        + (f" (prefix {os.environ['WINEPREFIX']})" if os.environ.get("WINEPREFIX") else ""))
+    return run(["wine", exe] + args, cwd=GAME, env=dict(os.environ, SteamAppId=XI_APP_ID, SteamGameId=XI_APP_ID))
+
+
 def start_game():
     """IW4x's iw4x.exe with IW4x-32's iw4x.dll next to it: with the game's own Proton in its own prefix, through the
     official launcher when Steam has not made those yet, or with Wine outside a Steam library. Never through Steam's
     Play / -applaunch: that starts Steam's iw4mp.exe, plain MW2. Without steam_appid.txt / SteamAppId Steam takes over
-    and does the same."""
+    and does the same. An xi game folder: xi's own iw4x.exe with xi's own Proton (xi_launch)."""
     args = start_args()
     if not os.path.isfile(G(X64_EXE)):
         say(f"ERROR: no {X64_EXE} in {GAME} - run ./IW4x-32.sh --setup")
         return 1
+    if GAME and xi_folder() == os.path.realpath(GAME):
+        return xi_launch()
     if not O.dry and not os.path.isfile(G("steam_appid.txt")):
         open(G("steam_appid.txt"), "w", newline="").write("10190\r\n")
     if "/steamapps/common/" not in GAME:                         # not a Steam library: plain Wine
@@ -2024,6 +2233,11 @@ def main():
         update_kit(get_manifest(timeout=30))
     migrated = migrate_legacy()
     GAME = os.environ.get("IW4X32_GAME") or (os.path.dirname(KIT) if is_game(os.path.dirname(KIT)) else None)
+    if not GAME:
+        x = xi_folder()                               # xi's game folder (its state.json record, then ~/Games/IW4x)
+        if x:
+            GAME = x
+            say(f"IW4x-32 found the xi game folder: {GAME}")
     if O.setup or not GAME:
         if not do_setup():
             return 1
@@ -2046,6 +2260,13 @@ def main():
         if O.dry or os.environ.get("IW4X32_NO_START") == "1":
             say("starting vanilla IW4x " + (iw4x_version() or ""))
             return 0
+
+        if GAME and xi_folder() == os.path.realpath(GAME):
+            def vanilla():                            # xi folder: the official dll is back (restore_official above),
+                say(f"starting vanilla IW4x {iw4x_version() or ''} - xi's own iw4x.exe, started directly"
+                    " (never through the official IW4x launcher)")
+                return xi_launch(vanilla=True)
+            return play(vanilla)
 
         def vanilla():
             remote = remote_due()

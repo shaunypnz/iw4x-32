@@ -1,4 +1,4 @@
-IW4x-32 v3.17-r5562 - Modern Warfare 2 (2009) multiplayer with up to 128 players instead of 18
+IW4x-32 v3.18-r5562 - Modern Warfare 2 (2009) multiplayer with up to 128 players instead of 18
 ==================================================================================
 
   WINDOWS:  double-click  IW4x-32.bat
@@ -34,6 +34,16 @@ WHAT IT IS
   Coming from the old 32-bit IW4x-32? Start it twice: the first start gets the new launcher
   and still plays the old version, the second moves you to 64-bit. The old 32-bit files
   are kept in IW4x-32\files\backup-x86\.
+
+XI (IW4X'S OWN INSTALLER)
+  IW4x also has its own installer, xi (alpha, github.com/iw4x/xi): it keeps IW4x in a folder
+  of its own and updates IW4x itself. IW4x-32 finds that folder (through xi's record, or the
+  default ones) and works with it like any other: its iw4x.dll goes next to xi's iw4x.exe and
+  starts it directly - the official IW4x launcher never runs in an xi folder, and nothing
+  under xi's .xi folder is written. xi updating, or an IW4x older than this IW4x-32? It says
+  "open xi once, it updates IW4x, then start IW4x-32 again" and changes nothing. On Linux it
+  starts with xi's own Proton (Wine only when xi has none). Have both copies? It lists them
+  and asks which one. Start IW4x-32 with its shortcut, not from xi.
 
 HOSTING A SERVER
   In a terminal:  IW4x-32.bat --server  (Linux: ./IW4x-32.sh --server; it runs under Wine).

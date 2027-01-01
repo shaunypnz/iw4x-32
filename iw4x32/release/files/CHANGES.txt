@@ -1,4 +1,8 @@
 v3.17-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+v3.18-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
+    - If you installed IW4x with xi, its own new installer, IW4x-32 now finds that folder and works in it
+    - The Textures setting has a new Ultra choice. Its pictures are a separate download that is not out yet, so for now it looks the same as HD
+
 
 v3.15-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
 v3.16-r5562: IW4x r5562 (kit / launcher update) - this kit is built for official IW4x r5562 and passed the live 128-player test.
