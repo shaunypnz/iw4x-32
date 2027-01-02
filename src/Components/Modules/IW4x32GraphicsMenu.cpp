@@ -18,7 +18,7 @@ namespace Components
   const char* const IW4x32GraphicsMenu::SETTINGS_ROW =
       // in page order - check_graphics_menu.py's row gate wants the row equal to the order the
       // controls appear on the page
-      "IW4X32-GFX r_backend r_aa r_texturePack r_detailQuality r_shadowQuality r_movingShadows r_rtEffects r_upscaler r_renderScale r_sharpness r_framegen r_hdr r_hdrPaperWhite r_hdrPeak cg_goreLevel cg_blood iw4x32_photoMode";
+      "IW4X32-GFX r_backend r_aa r_texturePack r_detailQuality r_shadowQuality r_movingShadows r_rtEffects r_upscaler r_renderScale r_sharpness r_framegen r_hdr r_hdrPaperWhite r_hdrPeak cg_goreLevel cg_blood iw4x32_photoMode cg_matchSummary";
 
   namespace
   {
@@ -50,6 +50,7 @@ namespace Components
         {"cg_goreLevel", "gore", true},
         {"cg_blood", "blood", true},
         {"iw4x32_photoMode", "photo", true},
+        {"cg_matchSummary", "matchSummary", true},
         {"r_aa", "aa", true},
         {"r_hdr", "hdr", true},
         {"r_hdrPaperWhite", "hdrwhite", true},
@@ -66,7 +67,7 @@ namespace Components
 
 #define PC_OPTIONS_ROW_MEM							ui_row_iw4x32_graphics
 
-// the stock hint text starts at row 12 and this page has 18 rows: it was drawn over them. The stock one is moved
+// the stock hint text starts at row 12 and this page has 19 rows: it was drawn over them. The stock one is moved
 // off the screen; our own (hint_area_iw4x32) sits under the values, clear of the back button and the renderer line.
 #undef PC_OPTIONS_HINT_RECT
 #define PC_OPTIONS_HINT_RECT						-4000 -120 206 200
@@ -173,8 +174,9 @@ namespace Components
 		PC_OPTIONS_FLOATLIST_RAW(14, "Gore", "cg_goreLevel", {"Off" 0 "Wounds" 1 "Wounds + dismemberment" 2}, ;, "Wounds on dead players; at full, explosions also take limbs off.", when(0), 1)
 		PC_OPTIONS_DVARYESNO_RAW(15, "@MENU_SHOW_BLOOD", "cg_blood", ;, "Blood off also turns gore off.", when(0), 1)
 		PC_OPTIONS_FLOATLIST_RAW(16, "Photo mode", "iw4x32_photoMode", {"Off" 0 "On" 1}, ;, "Theater photo mode: pause a demo playback, fly the camera, change FOV, time and HUD, and save pictures. Keyboard or gamepad.", when(0), 1)
+		PC_OPTIONS_DVARYESNO_RAW(17, "Match summary", "cg_matchSummary", ;, "Keeps a summary of your own numbers after each match on this computer only. Nothing is sent anywhere. Delete it with the command iw4x32_deleteMatchSummary.", when(0), 1)
 
-		PC_OPTIONS_BUTTON_RIGHT_RAW(17, "buttonIw4x32Apply", "Apply now", setLocalVarBool "ui_showApply" (0); setLocalVarBool "ui_iw4x32Restart" (0); uiScript iw4x32ApplyGraphics;, "Makes the changes above take effect. A new renderer restarts the whole game.", when(0), when(localVarBool("ui_showApply") || localVarBool("ui_iw4x32Restart")))
+		PC_OPTIONS_BUTTON_RIGHT_RAW(18, "buttonIw4x32Apply", "Apply now", setLocalVarBool "ui_showApply" (0); setLocalVarBool "ui_iw4x32Restart" (0); uiScript iw4x32ApplyGraphics;, "Makes the changes above take effect. A new renderer restarts the whole game.", when(0), when(localVarBool("ui_showApply") || localVarBool("ui_iw4x32Restart")))
 
 		PC_OPTIONS_BUTTON_BACK(ON_MENU_ESC)
 	}
