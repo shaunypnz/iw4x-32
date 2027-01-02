@@ -149,6 +149,7 @@
 // "wheres ragdoll" on x64). Reads the engine's own paths; it adds no behaviour.
 #include "Modules/IW4x32RagdollProbe.hpp"
 #include "Modules/IW4x32GraphicsMenu.hpp"
+#include "Modules/MatchSummary.hpp"
 #include "Modules/Iw4x32Ident.hpp"
 // IW4x-32: the Commander page (phase 1 shell: Host, Manage, Join) on the main menu.
 #include "Modules/IW4x32CommanderMenu.hpp"
@@ -389,6 +390,10 @@ namespace Components
     Register(new IW4x32BloodProbe());
     Register(new IW4x32RagdollProbe());
     Register(new IW4x32GraphicsMenu());
+    // IW4x-32: the client's own match summary - the numbers the local player earned, kept on the
+    // player's own computer. After IW4x32GraphicsMenu() because it rides the same options page and
+    // its periodic save hangs on the Scheduler's pipeline.
+    Register(new MatchSummary());
     // IW4x-32: the Commander page. After Menus, like the graphics page it follows: its filter
     // and its file land in Menus' lists before the first UI init reads them.
     Register(new IW4x32CommanderMenu());
